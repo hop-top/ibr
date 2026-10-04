@@ -360,7 +360,7 @@ ibr upgrade preamble         # emit agent skill preamble fragment
 | `BROWSER_CHANNEL` | _(camoufox if installed, else playwright-chromium)_ | `camoufox` / `playwright-chromium` / `brave` / `chrome` / `msedge` / `arc` / `comet` / `chromium` (system) |
 | `BROWSER_ARGS` | — | Extra Chromium flags; ignored for Camoufox |
 | `BROWSER_EXECUTABLE_PATH` | — | Explicit browser binary path (overrides `BROWSER_CHANNEL`) |
-| `BROWSER_PROFILE` | `Default` | Browser profile to read cookies from |
+| `BROWSER_PROFILE` | `Default` | Browser profile to read cookies from: a profile dir name (`Profile 1`) or `last-used` (the browser's most recently used profile) |
 | `EXECUTION_TIMEOUT_MS` | _(none)_ | Global cap on a run, in ms (e.g. `60000`) |
 | `IBR_DAEMON` | `false` | Enable daemon mode |
 | `IBR_STATE_FILE` | `~/.ibr/server.json` | Daemon state file path |
