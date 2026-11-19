@@ -65,5 +65,11 @@
       "better-sqlite3",
       "esbuild"
     ]
+  },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "esbuild": true,
+    "@scarf/scarf": true,
+    "fsevents": true
   }
 }
