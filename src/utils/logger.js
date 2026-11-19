@@ -1,6 +1,6 @@
 import winston from 'winston';
 import path from 'path';
-import { mkdirSync, existsSync } from 'fs';
+import { mkdirSync, existsSync, writeSync } from 'fs';
 
 // Define log levels
 const levels = {
@@ -41,6 +41,34 @@ const fileFormat = winston.format.combine(
   winston.format.timestamp(),
   winston.format.json()
 );
+
+// Terminal sink for uncaught exceptions / unhandled rejections. winston's
+// exception/rejection handlers write only to log files and then exit 1, so a
+// module-load failure (e.g. a missing node_modules beside the SEA binary)
+// used to end as a silent exit with no terminal output. This listener runs
+// first (prependListener) and writes synchronously to stderr, with a hint for
+// dependency-load errors; winston still logs to file and performs the exit.
+const DEP_LOAD_ERROR = /Cannot find module|MODULE_NOT_FOUND|ERR_DLOPEN_FAILED|NODE_MODULE_VERSION/;
+
+export function formatFatal(kind, err) {
+  const detail = (err && err.stack) || (err && err.message) || String(err);
+  let out = `${kind}: ${detail}\n`;
+  if (DEP_LOAD_ERROR.test(`${err && err.code} ${detail}`)) {
+    out += 'hint: runtime dependency failed to load; run "npm ci" (or "npm rebuild") ' +
+      'in the directory holding node_modules beside the ibr binary\n';
+  }
+  return out;
+}
+
+function writeFatal(kind, err) {
+  try {
+    writeSync(2, formatFatal(kind, err));
+  } catch {
+    // stderr unusable; nothing more to do.
+  }
+}
+process.prependListener('uncaughtException', (err) => writeFatal('uncaughtException', err));
+process.prependListener('unhandledRejection', (err) => writeFatal('unhandledRejection', err));
 
 // Create logs directory before File transports open their streams
 const logsDir = path.join(process.cwd(), 'logs');
