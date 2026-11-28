@@ -54,19 +54,19 @@ import { Operations } from '../../src/Operations.js';
 
 // ── stubs ────────────────────────────────────────────────────────────────
 
-CacheManager.mockImplementation(() => ({
+CacheManager.mockImplementation(function () { return ({
     init: vi.fn().mockResolvedValue(undefined),
     generateKey: vi.fn().mockReturnValue('k'),
     get: vi.fn().mockResolvedValue(null),
     set: vi.fn().mockResolvedValue(undefined),
     recordSuccess: vi.fn().mockResolvedValue(undefined),
     recordFailure: vi.fn().mockResolvedValue(undefined),
-}));
+}); });
 
 let mockRepresent;
-VisualRepresenter.mockImplementation(() => ({
+VisualRepresenter.mockImplementation(function () { return ({
     represent: mockRepresent,
-}));
+}); });
 
 function makeLocator({ clickFails = false } = {}) {
     return {
@@ -293,7 +293,7 @@ describe('Operations auto-mode visual escalation', () => {
             markMap: elementMarkMap('@e2', failingVisualLocator),
             strategy: 'elements',
         });
-        VisualRepresenter.mockImplementation(() => ({ represent: mockRepresent }));
+        VisualRepresenter.mockImplementation(function () { return ({ represent: mockRepresent }); });
 
         generateAIResponse
             .mockResolvedValueOnce(aiResp(TEXT_ACTION_RESP)) // text action fails
@@ -631,7 +631,7 @@ describe('Operations auto-mode visual escalation', () => {
             markMap: gridMarkMap('r0c0', { x: 100, y: 200, width: 50, height: 60 }),
             strategy: 'grid',
         });
-        VisualRepresenter.mockImplementation(() => ({ represent: mockRepresent }));
+        VisualRepresenter.mockImplementation(function () { return ({ represent: mockRepresent }); });
 
         generateAIResponse
             .mockResolvedValueOnce(aiResp(SCROLL_MISS_RESP))
@@ -713,7 +713,7 @@ describe('Operations auto-mode visual escalation', () => {
             markMap: gridMarkMap('r0c0', { x: 100, y: 200, width: 50, height: 60 }),
             strategy: 'grid',
         });
-        VisualRepresenter.mockImplementation(() => ({ represent: mockRepresent }));
+        VisualRepresenter.mockImplementation(function () { return ({ represent: mockRepresent }); });
 
         const failingFillLocator = makeLocator();
         failingFillLocator.fill = vi.fn().mockRejectedValue(new Error('element is not visible'));
@@ -827,7 +827,7 @@ describe('Operations auto-mode visual escalation', () => {
             markMap: gridMarkMap('r0c0', { x: 100, y: 200, width: 50, height: 60 }),
             strategy: 'grid',
         });
-        VisualRepresenter.mockImplementation(() => ({ represent: mockRepresent }));
+        VisualRepresenter.mockImplementation(function () { return ({ represent: mockRepresent }); });
 
         const failingFillLocator = makeLocator();
         failingFillLocator.fill = vi.fn().mockRejectedValue(new Error('element is not visible'));

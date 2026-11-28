@@ -63,24 +63,24 @@ import { Operations } from '../../src/Operations.js';
 
 // ── stubs ────────────────────────────────────────────────────────────────
 
-CacheManager.mockImplementation(() => ({
+CacheManager.mockImplementation(function () { return ({
     init: vi.fn().mockResolvedValue(undefined),
     generateKey: vi.fn().mockReturnValue('k'),
     get: vi.fn().mockResolvedValue(null),
     set: vi.fn().mockResolvedValue(undefined),
     recordSuccess: vi.fn().mockResolvedValue(undefined),
     recordFailure: vi.fn().mockResolvedValue(undefined),
-}));
+}); });
 
 let mockCaptureAnnotated;
-AnnotationService.mockImplementation(() => ({
+AnnotationService.mockImplementation(function () { return ({
     captureAnnotatedScreenshot: mockCaptureAnnotated,
-}));
+}); });
 
 let mockRepresent;
-VisualRepresenter.mockImplementation(() => ({
+VisualRepresenter.mockImplementation(function () { return ({
     represent: mockRepresent,
-}));
+}); });
 
 function makeLocator() {
     return {

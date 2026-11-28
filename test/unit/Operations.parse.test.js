@@ -14,14 +14,14 @@ import { Operations } from '../../src/Operations.js';
 
 // ── CacheManager stub ────────────────────────────────────────────────────────
 
-CacheManager.mockImplementation(() => ({
+CacheManager.mockImplementation(function () { return ({
   init: vi.fn().mockResolvedValue(undefined),
   generateKey: vi.fn().mockReturnValue('key'),
   get: vi.fn().mockResolvedValue(null),
   set: vi.fn().mockResolvedValue(undefined),
   recordSuccess: vi.fn().mockResolvedValue(undefined),
   recordFailure: vi.fn().mockResolvedValue(undefined),
-}));
+}); });
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
