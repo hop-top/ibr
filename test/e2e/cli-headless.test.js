@@ -8,6 +8,7 @@ import { resolve, dirname } from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -61,7 +62,7 @@ describe('cli headless mode (story 014)', () => {
         LOG_LEVEL: 'error',
       },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('does not mention a visible window or display in output', async () => {
@@ -90,7 +91,7 @@ describe('cli headless mode (story 014)', () => {
     );
     await ai2.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // No Xvfb / display errors on macOS headless
     expect(result.stderr).not.toMatch(/cannot open display|xvfb/i);
   }, 30000);

@@ -17,6 +17,7 @@ import {
 } from 'vitest';
 import { startFromCassette } from './helpers/vcr.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -131,7 +132,7 @@ describe('snap current (BROWSER_REUSE_PAGE)', () => {
           OPENAI_API_KEY: '',
         },
       );
-      expect(result.code, result.stderr).toBe(0);
+      expectExitOk(result);
       expect(result.stdout).toContain('=== DOM Tree ===');
       expect(result.stdout).toContain('Email Aliases');
     },
@@ -169,7 +170,7 @@ describe('snap current (BROWSER_REUSE_PAGE)', () => {
           OPENAI_API_KEY: '',
         },
       );
-      expect(result.code).toBe(0);
+      expectExitOk(result);
       expect(result.stdout).toContain('=== DOM Tree ===');
       expect(result.stdout).toContain('Email Aliases');
     },
@@ -220,7 +221,7 @@ describe('popup preemptive switch', () => {
       expect(combined).toMatch(
         /[Ss]witching to popup/,
       );
-      expect(result.code).toBe(0);
+      expectExitOk(result);
     },
     60000,
   );
@@ -268,7 +269,7 @@ describe('strict mode scoping', () => {
       expect(combined).toMatch(
         /[Mm]ultiple matches.*scoped to prompt/,
       );
-      expect(result.code).toBe(0);
+      expectExitOk(result);
     },
     60000,
   );

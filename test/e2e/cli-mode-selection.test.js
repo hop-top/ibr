@@ -8,6 +8,7 @@ import { resolve, dirname } from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -68,7 +69,7 @@ describe('cli --mode flag (story 028)', () => {
       ['--mode', 'dom', prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 35000);
 
   it('--mode aria forces ARIA mode — exits 0', async () => {
@@ -86,7 +87,7 @@ describe('cli --mode flag (story 028)', () => {
       ['--mode', 'aria', prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 35000);
 
   it('--mode auto (explicit) uses runtime heuristics — exits 0', async () => {
@@ -104,7 +105,7 @@ describe('cli --mode flag (story 028)', () => {
       ['--mode', 'auto', prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 35000);
 
   it('invalid --mode value exits non-zero with descriptive usage error', async () => {
@@ -141,7 +142,7 @@ describe('cli --mode flag (story 028)', () => {
         LOG_LEVEL: 'info',
       },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // Auto mode should log the selected mode + reason
     const combined = result.stdout + result.stderr;
     expect(combined).toMatch(/aria mode|dom mode|falling back/i);

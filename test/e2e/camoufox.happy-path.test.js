@@ -24,6 +24,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 
 import { startStaticServer } from '../helpers/staticServer.js';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const E2E_ENABLED = process.env.BROWSER_E2E === 'camoufox' && process.platform !== 'win32';
 const CWD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -148,7 +149,7 @@ function resolvedEvent(stderr) {
           BROWSER_HEADLESS: 'true',
         }),
       );
-      expect(result.code, result.stderr).toBe(0);
+      expectExitOk(result);
       expect(resolvedEvent(result.stderr)).toMatchObject({
         event: 'browser.resolved',
         channel: 'camoufox',

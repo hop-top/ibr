@@ -8,6 +8,7 @@ import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import { resolve, dirname } from 'path';
 import { describe, it, expect } from 'vitest';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -38,7 +39,7 @@ const NO_KEY_ENV = {
 describe('cli lifecycle commands (story 034)', () => {
   it('ibr version → exits 0 with human-readable version string', async () => {
     const result = await runIbr(['version'], NO_KEY_ENV);
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // Must contain "ibr" and a semver-like token
     expect(result.stdout).toMatch(/ibr/i);
     expect(result.stdout).toMatch(/\d+\.\d+/);
@@ -46,7 +47,7 @@ describe('cli lifecycle commands (story 034)', () => {
 
   it('ibr version --short → exits 0 with only the version number', async () => {
     const result = await runIbr(['version', '--short'], NO_KEY_ENV);
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // Short output should be just a version string (no "ibr" prefix)
     const trimmed = result.stdout.trim();
     expect(trimmed).toMatch(/^\d+\.\d+/);
@@ -54,7 +55,7 @@ describe('cli lifecycle commands (story 034)', () => {
 
   it('ibr version --json → exits 0 with valid JSON including version field', async () => {
     const result = await runIbr(['version', '--json'], NO_KEY_ENV);
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     let parsed;
     expect(() => { parsed = JSON.parse(result.stdout); }).not.toThrow();
     expect(parsed).toHaveProperty('version');
@@ -64,7 +65,7 @@ describe('cli lifecycle commands (story 034)', () => {
 
   it('ibr version --json includes node and platform fields', async () => {
     const result = await runIbr(['version', '--json'], NO_KEY_ENV);
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const parsed = JSON.parse(result.stdout);
     expect(parsed).toHaveProperty('node');
     expect(parsed).toHaveProperty('platform');
@@ -72,7 +73,7 @@ describe('cli lifecycle commands (story 034)', () => {
 
   it('ibr version does not start browser or request API key', async () => {
     const result = await runIbr(['version'], NO_KEY_ENV);
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // No browser launch messages, no API key errors
     const combined = result.stdout + result.stderr;
     expect(combined).not.toMatch(/api.?key/i);
@@ -83,7 +84,7 @@ describe('cli lifecycle commands (story 034)', () => {
     'ibr upgrade preamble → exits 0 and emits preamble fragment without browser/AI',
     async () => {
       const result = await runIbr(['upgrade', 'preamble'], NO_KEY_ENV);
-      expect(result.code).toBe(0);
+      expectExitOk(result);
       // Preamble output should be non-empty text
       expect(result.stdout.length).toBeGreaterThan(0);
       // No browser or API key activity

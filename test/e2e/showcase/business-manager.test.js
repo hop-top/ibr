@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import { startFromCassette } from '../helpers/vcr.js';
+import { expectExitOk } from '../../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -84,7 +85,7 @@ instructions:
 
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 90000);
 
   it('067: OSS Contributor Enrichment (GitHub)', async () => {
@@ -106,7 +107,7 @@ instructions:
 
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 90000);
 
   it('068: ArXiv AI Research Feed (arxiv tool)', async () => {
@@ -129,7 +130,7 @@ instructions:
 
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(extractedPapers(result.stdout).length).toBeGreaterThanOrEqual(1);
   }, 180000);
 });
