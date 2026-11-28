@@ -9,6 +9,11 @@ export const PAGE_LOADING_DELAY_MS = parseEnvMs('PAGE_LOADING_DELAY_MS', 500);
 export const INSTRUCTION_EXECUTION_DELAY_MS = parseEnvMs('INSTRUCTION_EXECUTION_DELAY_MS', 500);
 export const INSTRUCTION_EXECUTION_JITTER_MS = parseEnvMs('INSTRUCTION_EXECUTION_JITTER_MS', 500);
 
+// Post-navigation settle: after the `load` event, wait at most this long for
+// network idle. Pages that never go idle (long-polling, beacons) proceed once
+// the cap elapses. 0 disables the settle wait.
+export const NAV_SETTLE_MS = parseEnvMs('BROWSER_SETTLE_MS', 3000);
+
 function parseEnvPositiveInt(name, defaultValue) {
   const val = parseInt(process.env[name] ?? String(defaultValue), 10);
   return Number.isFinite(val) && val > 0 ? val : defaultValue;

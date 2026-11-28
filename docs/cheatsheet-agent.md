@@ -530,6 +530,7 @@ routed through it. Use stateless invocation for those.
 | `BROWSER_HEADLESS=true` | Default; the headless CI/agent mode |
 | `BROWSER_SLOWMO=0` | Fastest execution (remove anti-bot delays) |
 | `BROWSER_TIMEOUT=10000` | Tighter per-action timeout for agent loops; adjust per site |
+| `BROWSER_SETTLE_MS=3000` | Default cap on post-load network-idle wait; raise for late-hydrating SPAs, `0` to skip |
 | `EXECUTION_TIMEOUT_MS=60000` | Hard global cap on a run → `TIMEOUT` error if exceeded |
 | `NDJSON_STREAM=true` | Real-time events (stderr) for monitoring/streaming agents |
 | `AI_TEMPERATURE=0` | Deterministic outputs (always 0 for agents) |

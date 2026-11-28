@@ -1211,6 +1211,7 @@ Now you can watch exactly what the script is doing and see where it fails.
 | `BROWSER_HEADLESS` | true/false | true | Run browser headless |
 | `BROWSER_SLOWMO` | milliseconds | 100 | Slow down browser actions |
 | `BROWSER_TIMEOUT` | milliseconds | 30000 | Page load timeout |
+| `BROWSER_SETTLE_MS` | milliseconds | 3000 | Max wait for network idle after page `load`; pages that never idle (long-polling, beacons) proceed after this cap. `0` = no settle wait |
 | `BROWSER_CHANNEL` | camoufox/playwright-chromium/chrome/brave/arc/comet/chromium/msedge/lightpanda | _(camoufox if installed, else playwright-chromium)_ | Browser to launch. `chromium` = system Chromium |
 | `BROWSER_EXECUTABLE_PATH` | path | — | Direct binary override; bypasses probe + cache |
 | `BROWSER_CDP_URL` | ws URL | — | Connect to running CDP server; skips spawn |

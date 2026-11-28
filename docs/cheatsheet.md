@@ -356,6 +356,7 @@ ibr upgrade preamble         # emit agent skill preamble fragment
 | `BROWSER_HEADLESS` | `true` | `false` = show a visible window |
 | `BROWSER_SLOWMO` | `100` | ms between actions |
 | `BROWSER_TIMEOUT` | `30000` | ms per action |
+| `BROWSER_SETTLE_MS` | `3000` | Max ms to wait for network idle after page load; `0` = skip |
 | `BROWSER_CHANNEL` | _(camoufox if installed, else playwright-chromium)_ | `camoufox` / `playwright-chromium` / `brave` / `chrome` / `msedge` / `arc` / `comet` / `chromium` (system) |
 | `BROWSER_ARGS` | — | Extra Chromium flags; ignored for Camoufox |
 | `BROWSER_EXECUTABLE_PATH` | — | Explicit browser binary path (overrides `BROWSER_CHANNEL`) |

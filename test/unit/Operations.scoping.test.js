@@ -61,6 +61,7 @@ function makeScopingPage() {
     page: {
       content: vi.fn().mockResolvedValue('<html><head></head><body></body></html>'),
       goto: vi.fn().mockResolvedValue(undefined),
+      waitForLoadState: vi.fn().mockResolvedValue(undefined),
       evaluate: vi.fn().mockResolvedValue(0),
       locator: vi.fn().mockReturnValue(bodyLocator),
       getByRole: vi.fn().mockReturnValue(ambiguous),

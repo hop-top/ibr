@@ -21,6 +21,7 @@ import { resolveBrowser } from '../browser/index.js';
 import { AnnotationService } from '../services/AnnotationService.js';
 import { CliError } from '../utils/cliErrors.js';
 import logger from '../utils/logger.js';
+import { navigateAndSettle } from '../utils/navigation.js';
 
 /** URL placeholder meaning "use the page already open in the browser". */
 export const CURRENT_URL = 'current';
@@ -158,7 +159,7 @@ export async function runDomCommand(args, browserConfig = {}) {
       logger.debug('snap: reusing current page', { url: currentUrl });
     } else {
       logger.debug('snap: navigating', { url: opts.url });
-      await page.goto(opts.url, { waitUntil: 'networkidle' });
+      await navigateAndSettle(page, opts.url);
     }
 
     if (opts.aria) {

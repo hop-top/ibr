@@ -61,6 +61,7 @@ function makePage(html = '<html><head></head><body></body></html>') {
   return {
     content: vi.fn().mockResolvedValue(html),
     goto: vi.fn().mockResolvedValue(undefined),
+    waitForLoadState: vi.fn().mockResolvedValue(undefined),
     evaluate: vi.fn().mockResolvedValue(0),
     locator: vi.fn().mockReturnValue(locatorInstance),
     getByRole: vi.fn().mockReturnValue(locatorInstance),
@@ -104,11 +105,14 @@ describe('Operations instruction dispatch', () => {
   // ── executeTask: navigation ─────────────────────────────────────────────────
 
   describe('executeTask()', () => {
-    it('calls page.goto with the task url', async () => {
+    it('navigates to the task url on load, then a bounded idle settle', async () => {
       generateAIResponse.mockResolvedValue(aiResp('{}'));
       await ops.executeTask({ ...TASK, instructions: [] });
       expect(page.goto).toHaveBeenCalledWith('https://example.com', {
-        waitUntil: 'networkidle',
+        waitUntil: 'load',
+      });
+      expect(page.waitForLoadState).toHaveBeenCalledWith('networkidle', {
+        timeout: expect.any(Number),
       });
     });
   });
