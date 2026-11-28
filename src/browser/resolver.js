@@ -630,10 +630,8 @@ async function resolveInner(env, overrides = {}) {
 //   fall back to lightpandaVersion='unknown' in versionKey(), which means
 //   different lightpanda releases collapse into the same bucket for
 //   launch-level evidence. observedCount + lastSeen still distinguish
-//   recent failures, and op-time callers (preflightCheck) get version-
-//   accurate buckets via their own version source. Future work can plumb
-//   the partial version through resolveInner so launch entries also become
-//   version-accurate.
+//   recent failures. Future work can plumb the partial version through
+//   resolveInner so launch entries also become version-accurate.
 
 const LAUNCH_SELECTOR = Object.freeze({
   role: null,
@@ -669,56 +667,6 @@ function emitCapabilityEvent(payload) {
   } catch {
     // never fail a launch on telemetry
   }
-}
-
-/**
- * Op-level preflight check for callers (Operations.js, etc.). NOT wired
- * into the resolver chain itself — caller invokes this around each
- * specific operation it's about to dispatch.
- *
- * Returns:
- *   { status: 'ok' }                       — no record found
- *   { status: 'warn',   entry, reason }    — known-broken (advisory)
- *   { status: 'refuse', entry, reason }    — known-broken + STRICT mode
- *
- * @param {object} env
- * @param {object} args
- * @param {string} args.opKind
- * @param {object} args.selector
- * @param {string} args.stepTemplate
- * @param {string} [args.lightpandaVersion]
- * @returns {Promise<{status: 'ok'|'warn'|'refuse', reason?: string, entry?: object}>}
- */
-export async function preflightCheck(env, { opKind, selector, stepTemplate, lightpandaVersion } = {}) {
-  if (canonicalizeChannel(env?.BROWSER_CHANNEL) !== 'lightpanda') {
-    return { status: 'ok' };
-  }
-  let sig;
-  try {
-    sig = buildSignature({ opKind, selector, stepTemplate });
-  } catch {
-    return { status: 'ok' };
-  }
-  const key = versionKey(lightpandaVersion || 'unknown', detectPlaywrightVersion());
-  const entry = await isKnownBroken(key, sig);
-  if (!entry) return { status: 'ok' };
-  if (env.BROWSER_STRICT === 'true') {
-    return {
-      status: 'refuse',
-      entry,
-      reason:
-        `Refusing to run ${opKind} on lightpanda: signature ${sig} is known-broken ` +
-        `(observed ${entry.observedCount}x, last seen ${entry.lastSeen}). ` +
-        `Set BROWSER_FALLBACK=<channel> or unset BROWSER_STRICT to retry.`,
-    };
-  }
-  return {
-    status: 'warn',
-    entry,
-    reason:
-      `lightpanda ${opKind} signature ${sig} is known-broken ` +
-      `(observed ${entry.observedCount}x). Will attempt anyway.`,
-  };
 }
 
 /**
@@ -803,8 +751,8 @@ async function resolveWithCapability(env, overrides) {
   // Strict-mode launch-level preflight: refuse before even trying
   // lightpanda when the manifest has launch entries for the current
   // (lp, pw) bucket. lightpandaVersion is unknown at this point — we
-  // check the 'unknown|<pw>' bucket. Op-level strict checks are the
-  // caller's responsibility (see preflightCheck above).
+  // check the 'unknown|<pw>' bucket. Op-level strict checks are not
+  // performed here.
   if (env?.BROWSER_STRICT === 'true' && channel === 'lightpanda') {
     try {
       const key = versionKey('unknown', detectPlaywrightVersion());
