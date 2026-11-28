@@ -116,13 +116,33 @@ export class AnnotationService {
     }
 
     /**
+     * Viewport size in CSS px. Contexts created with `viewport: null`
+     * (Camoufox's default) report null from viewportSize(), so the window's
+     * inner size is measured in the page instead.
+     * @returns {Promise<{width: number, height: number}>}
+     */
+    async #viewport() {
+        const fixed = this.page.viewportSize && this.page.viewportSize();
+        if (fixed) return fixed;
+        try {
+            const measured = await this.page.evaluate(() => ({
+                width: window.innerWidth,
+                height: window.innerHeight,
+            }));
+            if (measured && measured.width > 0 && measured.height > 0) return measured;
+        } catch (err) {
+            this.logger.debug?.('AnnotationService: viewport measurement failed', { error: err?.message });
+        }
+        return { width: 1280, height: 720 };
+    }
+
+    /**
      * Build a uniform R×C grid of labeled cell boxes tiling the viewport.
      * @returns {Promise<Array<{ref: string, box: {x:number,y:number,width:number,height:number}, cellId: string}>>}
      */
     async renderGrid() {
         const { rows, cols } = this.#gridDims();
-        const viewport = (this.page.viewportSize && this.page.viewportSize())
-            || { width: 1280, height: 720 };
+        const viewport = await this.#viewport();
         const cellWidth = viewport.width / cols;
         const cellHeight = viewport.height / rows;
 
