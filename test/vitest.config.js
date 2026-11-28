@@ -43,6 +43,10 @@ export default defineConfig({
     // real fix is startDaemon reaping on throw (test/helpers/daemon.js).
     globalSetup: ['./test/globalSetup.js'],
     env: {
+      // Pin the existing suite to Playwright's bundled Chromium so spawned
+      // ibr processes / daemons (which inherit this env) never pick up a
+      // host-installed Camoufox through the implicit default.
+      BROWSER_CHANNEL: 'playwright-chromium',
       CACHE_ENABLED: 'false',
       INSTRUCTION_EXECUTION_DELAY_MS: '0',
       INSTRUCTION_EXECUTION_JITTER_MS: '0',
