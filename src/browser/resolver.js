@@ -95,8 +95,10 @@ function stepCdpUrl(env) {
 /**
  * Step 1: BROWSER_EXECUTABLE_PATH override.
  *
- * Special case: if BROWSER_CHANNEL=lightpanda is also set, treat the exec path
- * as a lightpanda binary and produce a cdp-server record (ibr-owned spawn).
+ * Special cases: if BROWSER_CHANNEL=lightpanda is also set, treat the exec path
+ * as a lightpanda binary and produce a cdp-server record (ibr-owned spawn);
+ * if BROWSER_CHANNEL names a firefox-launch entry (camoufox), produce a
+ * firefox-launch record with that path.
  *
  * @param {object} env
  * @returns {object|null}
@@ -112,6 +114,15 @@ function stepExecPath(env) {
       version: null,
       executablePath: ep,
       channel: 'lightpanda',
+    };
+  }
+  if (getEntry(channelId)?.kind === 'firefox-launch') {
+    return {
+      kind: 'firefox-launch',
+      source: 'exec-path',
+      version: null,
+      executablePath: ep,
+      channel: channelId,
     };
   }
   return {
@@ -165,6 +176,29 @@ function stepLocalProbe(channelId, { platform = os.platform(), exists = fs.exist
   if (!channelId) return null;
 
   const entry = getEntry(channelId);
+
+  // Playwright's bundled build: Playwright resolves the pinned executable.
+  if (entry?.bundled) {
+    return {
+      kind: 'chromium-launch',
+      source: 'probe',
+      version: null,
+      channel: null,
+      executablePath: null,
+      bundled: true,
+    };
+  }
+
+  // firefox-launch (camoufox): the launcher locates the installed build.
+  if (entry?.kind === 'firefox-launch') {
+    return {
+      kind: 'firefox-launch',
+      source: 'probe',
+      version: null,
+      channel: entry.id,
+      executablePath: null,
+    };
+  }
 
   // Playwright-native fast path: pass channel through, no probe required.
   if (NATIVE_CHANNELS.has(channelId)) {
@@ -465,6 +499,7 @@ export function resolveRecord(env, overrides = {}) {
       version: null,
       executablePath: null,
       channel: null,
+      bundled: true,
     },
     channelId: null,
   };

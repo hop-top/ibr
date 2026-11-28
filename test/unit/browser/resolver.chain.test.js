@@ -55,6 +55,27 @@ describe('resolveRecord — exec-path override', () => {
     expect(record.source).toBe('exec-path');
     expect(record.executablePath).toBe('/custom/chrome');
   });
+
+  it('BROWSER_CHANNEL=camoufox + exec path yields firefox-launch with that path', () => {
+    const { record, channelId } = resolveRecord({
+      BROWSER_EXECUTABLE_PATH: '/opt/camoufox/camoufox-bin',
+      BROWSER_CHANNEL: 'camoufox',
+    });
+    expect(record).toEqual({
+      kind: 'firefox-launch',
+      source: 'exec-path',
+      version: null,
+      executablePath: '/opt/camoufox/camoufox-bin',
+      channel: 'camoufox',
+    });
+    expect(channelId).toBe('camoufox');
+  });
+
+  it('exec path alone stays chromium-launch, not bundled', () => {
+    const { record } = resolveRecord({ BROWSER_EXECUTABLE_PATH: '/custom/chrome' });
+    expect(record.kind).toBe('chromium-launch');
+    expect(record.bundled).toBeUndefined();
+  });
 });
 
 // ── Step 3: local probe ──────────────────────────────────────────────────────
@@ -101,6 +122,40 @@ describe('resolveRecord — local probe', () => {
     );
   });
 
+  it('playwright-chromium resolves to bundled chromium-launch without probing', () => {
+    existsSpy.mockReturnValue(false);
+    const { record, channelId } = resolveRecord({ BROWSER_CHANNEL: 'playwright-chromium' });
+    expect(record).toEqual({
+      kind: 'chromium-launch',
+      source: 'probe',
+      version: null,
+      channel: null,
+      executablePath: null,
+      bundled: true,
+    });
+    expect(channelId).toBe('playwright-chromium');
+    expect(existsSpy).not.toHaveBeenCalled();
+  });
+
+  it('camoufox resolves to firefox-launch without probing', () => {
+    existsSpy.mockReturnValue(false);
+    const { record, channelId } = resolveRecord({ BROWSER_CHANNEL: 'camoufox' });
+    expect(record).toEqual({
+      kind: 'firefox-launch',
+      source: 'probe',
+      version: null,
+      channel: 'camoufox',
+      executablePath: null,
+    });
+    expect(channelId).toBe('camoufox');
+    expect(existsSpy).not.toHaveBeenCalled();
+  });
+
+  it('BROWSER_CHANNEL is case-insensitive for the new ids', () => {
+    expect(resolveRecord({ BROWSER_CHANNEL: 'Camoufox' }).record.kind).toBe('firefox-launch');
+    expect(resolveRecord({ BROWSER_CHANNEL: 'PLAYWRIGHT-CHROMIUM' }).record.bundled).toBe(true);
+  });
+
   it('throws when channel is unknown', () => {
     expect(() => resolveRecord({ BROWSER_CHANNEL: 'firefox' })).toThrow(/not a known/);
   });
@@ -119,6 +174,7 @@ describe('resolveRecord — default fallback', () => {
     expect(record.source).toBe('default');
     expect(record.executablePath).toBeNull();
     expect(record.channel).toBeNull();
+    expect(record.bundled).toBe(true);
     expect(channelId).toBeNull();
   });
 });
