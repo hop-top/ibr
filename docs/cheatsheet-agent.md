@@ -521,6 +521,7 @@ error object and NDJSON events still come through.
 | Missing prompt or URL | `CONFIG_ERROR` | Fix prompt construction; validate before invoking |
 | Missing required `--param` | `CONFIG_ERROR` | Check required params before calling `ibr tool` |
 | No API key / bad env var | `CONFIG_ERROR` | Check `AI_PROVIDER` + corresponding key env var |
+| `current` URL with `BROWSER_REUSE_PAGE=true` but no open page (no `BROWSER_CDP_URL`, or `BROWSER_TAB_INDEX` past the open tabs) | `CONFIG_ERROR` | Set `BROWSER_CDP_URL` to a running browser with the page open, or pass a real URL |
 | AI returned garbage | `AI_PARSE_ERROR` | Retry once; fall back to simpler prompt |
 | Element not found | `RUNTIME_ERROR` (+ `step`/`action`) | Use `ibr snap -i` to inspect; try `--mode dom` |
 | Per-action timeout | `RUNTIME_ERROR` | Increase `BROWSER_TIMEOUT`; retry with backoff |

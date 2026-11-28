@@ -490,6 +490,7 @@ OBEY_ROBOTS=true ibr "url: https://example.com ..." || exit 1
 | Wrong elements clicked | Use `--annotate` to visualise resolved elements |
 | Prompt rejected (no URL) | Include `url:` field or a bare `https://` in prompt |
 | robots.txt abort | Remove `--obey-robots` or target a different URL |
+| `CONFIG_ERROR`: URL "current" needs a connected browser with an open page | `current` + `BROWSER_REUSE_PAGE=true` only reuse a tab in a browser attached via `BROWSER_CDP_URL`; open the page there (or fix `BROWSER_TAB_INDEX`), or pass a real URL |
 | "No usable Chromium browser found" | Run `npx playwright install chromium`, or set `BROWSER_CHANNEL=chrome` (ibr auto-tries cached + system builds first) |
 | "Camoufox is not available" | Only with `BROWSER_CHANNEL=camoufox`: `npm i -g camoufox && camoufox fetch`; package elsewhere → `CAMOUFOX_MODULE_PATH` |
 | `camoufox fetch` fails with 403 | GitHub API rate limit on a shared IP; set `GITHUB_TOKEN` |
