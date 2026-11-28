@@ -101,4 +101,38 @@ describe('E2E — Self-Healing', () => {
     const finalLearnings = JSON.parse(await fs.readFile(learningsFile, 'utf8'));
     expect(Object.keys(finalLearnings).length).toBeGreaterThan(0);
   }, 120000);
+
+  it('relocates a relabelled target on the same page and emits element.relocated', async () => {
+    // Sequence: parse, action (stale descriptor "Field to search" matches
+    // nothing), single re-ask with a fresh snapshot (returns "Field").
+    ai = await startFromCassette('healing-relocate-relabelled', { SERVER_URL: web.baseUrl });
+
+    const env = {
+      ...TEST_ENV,
+      IBR_AUGMENTATIONS_FILE: augmentationsFile,
+      IBR_LEARNINGS_FILE: learningsFile,
+      OPENAI_BASE_URL: ai.baseUrl,
+      NDJSON_STREAM: 'true',
+    };
+
+    const result = await runIbr([`url: ${web.baseUrl}/relabelled-select.html\ninstructions:\n - click combobox "Field to search"`], env);
+    await ai.close();
+
+    expect(result.code).toBe(0);
+    const events = result.stderr
+      .split('\n')
+      .filter(line => line.startsWith('{'))
+      .map(line => { try { return JSON.parse(line); } catch { return null; } })
+      .filter(Boolean);
+    const relocated = events.filter(e => e.event === 'element.relocated');
+    expect(relocated).toHaveLength(1);
+    expect(relocated[0]).toMatchObject({
+      from: JSON.stringify({ role: 'combobox', name: 'Field to search' }),
+      to: JSON.stringify({ role: 'combobox', name: 'Field' }),
+      via: 'reask',
+    });
+    expect(typeof relocated[0].step).toBe('number');
+    // Nothing persisted: a relocation is not an augmentation rule.
+    await expect(fs.readFile(augmentationsFile, 'utf8')).rejects.toThrow();
+  }, 60000);
 });
