@@ -134,9 +134,20 @@ describe('interpolate', () => {
 // ─── resolveParams ────────────────────────────────────────────────────────────
 
 describe('resolveParams', () => {
-  it('passes through supplied params', () => {
-    const result = resolveParams([], { query: 'foo' });
+  it('passes through supplied declared params', () => {
+    const result = resolveParams([{ name: 'query' }], { query: 'foo' });
     expect(result.query).toBe('foo');
+  });
+
+  it('rejects a supplied param the tool does not declare', () => {
+    const defs = [{ name: 'query', required: true }, { name: 'max_results', default: '5' }];
+    expect(() => resolveParams(defs, { query: 'q', count: '2' }))
+      .toThrow('Unknown param: count. Valid params: query, max_results.');
+  });
+
+  it('rejects any supplied param when the tool declares none', () => {
+    expect(() => resolveParams([], { foo: 'bar' }))
+      .toThrow('Unknown param: foo. Valid params: (none).');
   });
 
   it('applies default for missing optional param', () => {
@@ -168,8 +179,7 @@ describe('resolveParams', () => {
   });
 
   it('handles null paramDefs', () => {
-    const result = resolveParams(null, { foo: 'bar' });
-    expect(result.foo).toBe('bar');
+    expect(resolveParams(null, {})).toEqual({});
   });
 });
 
@@ -288,6 +298,7 @@ describe('loadAndBuildPrompt', () => {
       '  - name: category',
       '    default: ""',
       '  - name: note',
+      '    description: no default',
       'instructions:',
       '  - search for {{query}}',
       '  - select category {{category}}',
@@ -335,6 +346,11 @@ describe('loadAndBuildPrompt', () => {
         expect(raw, name).not.toMatch(/is (not|non)[- ]empty/);
       }
     });
+  });
+
+  it('arxiv: unknown param names the key and the valid params', () => {
+    expect(() => loadAndBuildPrompt('arxiv', { query: 'q', count: '2' }))
+      .toThrow('Unknown param: count. Valid params: query, max_results, category.');
   });
 
   it('throws if required param missing', () => {
