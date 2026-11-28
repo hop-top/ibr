@@ -330,14 +330,15 @@ describe('loadAndBuildPrompt', () => {
     });
 
     it('arxiv: empty category leaves no category step', () => {
-      const { prompt } = loadAndBuildPrompt('arxiv', { query: 'llm' });
-      expect(prompt).not.toMatch(/category/i);
-      expect(prompt).toContain('extract up to 5 papers');
+      const { tool } = loadAndBuildPrompt('arxiv', { query: 'llm' });
+      expect(tool.instructions.join('\n')).not.toMatch(/category/i);
+      expect(tool.instructions.join('\n')).toContain('extract up to 5 papers');
     });
 
-    it('arxiv: category value keeps the category step', () => {
-      const { prompt } = loadAndBuildPrompt('arxiv', { query: 'llm', category: 'cs.AI' });
-      expect(prompt).toMatch(/category filter and select cs\.AI/);
+    it('arxiv: category value lands in the URL, not in a step', () => {
+      const { tool } = loadAndBuildPrompt('arxiv', { query: 'llm', category: 'cs.AI' });
+      expect(tool.url).toContain('terms-1-term=cs.AI');
+      expect(tool.instructions.join('\n')).not.toMatch(/category/i);
     });
 
     it('no shipped tool phrases a step as "if {{x}} is not empty"', () => {
