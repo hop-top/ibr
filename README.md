@@ -427,6 +427,10 @@ instructions:
     - extract items
 ```
 
+A loop stops when its condition fails, after 100 iterations, or as soon as an
+iteration makes no progress: it ran no action or wait, the page URL did not
+change, and it extracted exactly the same data as the iteration before.
+
 #### 4. Data Extraction
 ```yaml
 - extract: title, price, rating        # Extract text content
@@ -1157,6 +1161,8 @@ mentioning `hidden, disabled, or covered by another element`
 - The loop condition never becomes false
 - Make sure the condition you're checking actually disappears when done
 - Script has a safety limit of 100 iterations to prevent hangs
+- An extract-only loop over a page that never changes stops after its second
+  identical iteration (logged as "made no progress")
 - Check logs to see which iteration it's stuck on
 
 ### Enable Detailed Logging

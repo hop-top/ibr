@@ -54,6 +54,12 @@ const VISUAL_ACTION_TYPES = new Set(['click', 'fill', 'type', 'press']);
  */
 const ZERO_MATCH_SETTLE_MS = 1000;
 
+/**
+ * Instructions that may change the page (or let it change). Counted on
+ * dispatch so a loop can tell an extract-only iteration from one that acted.
+ */
+const PAGE_STEP_INSTRUCTIONS = new Set(['click', 'fill', 'type', 'press', 'scroll', 'wait', 'wait_for_human']);
+
 /** Sentinel action type for an instruction the visual path must not perform. */
 
 /** Strip query params from URL before emitting to NDJSON stream (avoid leaking tokens/keys). */
@@ -143,6 +149,7 @@ export class Operations {
         this.mode = options.mode ?? 'auto';
         this.quiet = !!options.quiet;
         this.executionIndex = 0;
+        this._pageStepCount = 0;
 
         // Auto-mode visual-escalation cap (SPEC Unit 3, auto path): read
         // once at construction, per-run counter. Explicit --mode visual
@@ -196,6 +203,7 @@ export class Operations {
     }
 
     async #executeInstruction(instruction) {
+        if (PAGE_STEP_INSTRUCTIONS.has(instruction.name)) this._pageStepCount++;
         switch (instruction.name) {
             case 'loop':
                 return await this.#loopInstruction(instruction);
@@ -575,6 +583,21 @@ export class Operations {
         }
     }
 
+    /**
+     * A loop iteration made no progress when it ran no page-affecting step
+     * (action, wait, human hand-off), produced extracts, left the URL
+     * unchanged, and extracted exactly what the previous iteration did.
+     * Extract-free iterations never count: an empty or wait-free body may
+     * be polling a page that changes on its own.
+     */
+    static #isNoProgress(previous, current) {
+        return previous !== null
+            && current.pageSteps === 0
+            && current.extractCount > 0
+            && current.url === previous.url
+            && current.data === previous.data;
+    }
+
     async #loopInstruction(instruction) {
         const context = createErrorContext('loop instruction', {
             instructionIndex: this.executionIndex
@@ -585,6 +608,9 @@ export class Operations {
         try {
             let iterationCount = 0;
             const maxIterations = 100; // Safety limit
+
+            let previous = null;
+            let stalled = false;
 
             while (iterationCount < maxIterations) {
                 await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
@@ -597,7 +623,22 @@ export class Operations {
                         loopInstructions: instruction.instructions?.length || 0
                     });
                     await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
+                    const extractsBefore = this.extracts.length;
+                    const pageStepsBefore = this._pageStepCount;
                     await this.#executeInstructions(instruction.instructions);
+
+                    const current = {
+                        pageSteps: this._pageStepCount - pageStepsBefore,
+                        url: this.#getCurrentPageUrl(),
+                        data: JSON.stringify(this.extracts.slice(extractsBefore)),
+                        extractCount: this.extracts.length - extractsBefore,
+                    };
+                    if (Operations.#isNoProgress(previous, current)) {
+                        stalled = true;
+                        logger.warn(`${context}: Iteration ${iterationCount} made no progress (same page, same extracted data as the previous iteration), breaking loop`);
+                        break;
+                    }
+                    previous = current;
                 } else {
                     logger.debug(`${context}: Condition FALSE, breaking loop`, {
                         totalIterations: iterationCount
@@ -606,7 +647,7 @@ export class Operations {
                 }
             }
 
-            if (iterationCount >= maxIterations) {
+            if (!stalled && iterationCount >= maxIterations) {
                 logger.warn(`${context}: Reached maximum iteration limit (${maxIterations}), breaking to prevent infinite loop`);
             }
 
