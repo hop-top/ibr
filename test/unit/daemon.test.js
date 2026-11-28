@@ -15,6 +15,13 @@ vi.mock('child_process', () => ({
   spawn: vi.fn(),
 }));
 
+// Startup timeout depends on the resolved backend; never consult the host.
+const resolverMock = vi.hoisted(() => ({
+  resolveRecord: vi.fn(() => ({ record: { kind: 'chromium-launch', source: 'default' }, channelId: null })),
+  applyDefaultPolicy: vi.fn(async (resolution) => resolution),
+}));
+vi.mock('../../src/browser/resolver.js', () => resolverMock);
+
 import { readFile } from 'fs/promises';
 import { spawn } from 'child_process';
 
@@ -25,6 +32,7 @@ import {
   startServer,
   ensureServer,
   sendCommand,
+  startupTimeoutMs,
 } from '../../src/daemon.js';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -191,6 +199,75 @@ describe('startServer', () => {
 
     expect(port).toBe(51236);
     expect(token).toBe('my-tok');
+  });
+});
+
+// ── startup timeout ───────────────────────────────────────────────────────────
+
+describe('startupTimeoutMs', () => {
+  afterEach(() => {
+    resolverMock.applyDefaultPolicy.mockReset().mockImplementation(async (resolution) => resolution);
+  });
+
+  it('is 8 s when the resolved backend is Chromium', async () => {
+    expect(await startupTimeoutMs({})).toBe(8_000);
+  });
+
+  it('is 30 s when the resolved backend is Camoufox (firefox-launch)', async () => {
+    resolverMock.applyDefaultPolicy.mockResolvedValue({
+      record: { kind: 'firefox-launch', source: 'default', channel: 'camoufox' },
+      channelId: 'camoufox',
+    });
+    expect(await startupTimeoutMs({})).toBe(30_000);
+  });
+
+  it('falls back to 8 s when resolution throws', async () => {
+    resolverMock.applyDefaultPolicy.mockRejectedValue(new Error('bad env'));
+    expect(await startupTimeoutMs({})).toBe(8_000);
+  });
+});
+
+describe('startServer timeout', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
+    spawn.mockReturnValue({ unref: vi.fn() });
+    readFile.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    readFile.mockReset();
+    resolverMock.applyDefaultPolicy.mockReset().mockImplementation(async (resolution) => resolution);
+  });
+
+  it('waits 30 s for a Camoufox daemon and reports an engine-neutral error', async () => {
+    resolverMock.applyDefaultPolicy.mockResolvedValue({
+      record: { kind: 'firefox-launch', source: 'default', channel: 'camoufox' },
+      channelId: 'camoufox',
+    });
+    let settled = null;
+    const p = startServer().then(
+      () => { settled = 'resolved'; },
+      (err) => { settled = err; },
+    );
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(settled).toBeNull();
+    await vi.advanceTimersByTimeAsync(22_000);
+    await p;
+    expect(settled).toBeInstanceOf(Error);
+    expect(settled.message).toMatch(/did not start within 30s/);
+    expect(settled.message).not.toMatch(/Chromium process/);
+    expect(settled.message).toMatch(/ibr browser which/);
+  });
+
+  it('gives up after 8 s on Chromium', async () => {
+    let settled = null;
+    const p = startServer().catch((err) => { settled = err; });
+    await vi.advanceTimersByTimeAsync(8_500);
+    await p;
+    expect(settled.message).toMatch(/did not start within 8s/);
   });
 });
 

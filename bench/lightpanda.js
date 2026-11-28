@@ -115,12 +115,10 @@ async function runScenarioOnBackend(scenarioName, backend, iterations) {
   if (backend === 'lightpanda') {
     env.BROWSER_CHANNEL = 'lightpanda';
   } else {
-    // For the "chromium" backend we want the default Playwright bundled
-    // chromium (chromium-launch). Forcing BROWSER_CHANNEL=chromium would
-    // route the resolver to a *system* chromium probe, which fails on
-    // most dev hosts. Unsetting BROWSER_CHANNEL drops us to the default
-    // chain → playwright bundled.
-    delete env.BROWSER_CHANNEL;
+    // For the "chromium" backend we want Playwright's bundled Chromium
+    // (playwright-chromium). BROWSER_CHANNEL=chromium means *system*
+    // Chromium, and an unset channel picks Camoufox when it is installed.
+    env.BROWSER_CHANNEL = 'playwright-chromium';
   }
 
   const iters = [];
