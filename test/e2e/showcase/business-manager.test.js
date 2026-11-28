@@ -25,6 +25,24 @@ function runIbr(args, env = {}) {
   });
 }
 
+// Objects with a title from the "Extracted data:" log block, at any depth.
+function extractedPapers(stdout) {
+  // eslint-disable-next-line no-control-regex
+  const plain = stdout.replace(/\x1b\[[0-9;]*m/g, '');
+  const m = plain.match(/Extracted data:\n([\s\S]*?) \{"service":"ibr"\}/);
+  if (!m) return [];
+  const found = [];
+  const walk = (v) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') {
+      if (typeof v.title === 'string' && v.title) found.push(v);
+      else Object.values(v).forEach(walk);
+    }
+  };
+  walk(JSON.parse(m[1]));
+  return found;
+}
+
 const TEST_ENV = {
   BROWSER_HEADLESS: 'true',
   BROWSER_SLOWMO: '0',
@@ -93,11 +111,18 @@ instructions:
 
   it('068: ArXiv AI Research Feed (arxiv tool)', async () => {
     ai = await startFromCassette('showcase-068-arxiv-tool');
-    
+
+    // Exact titles keep the live result set fixed (3 papers) so the
+    // recorded extraction request stays byte-identical on replay.
+    const query = [
+      '"WebArena: A Realistic Web Environment for Building Autonomous Agents"',
+      '"Mind2Web: Towards a Generalist Agent for the Web"',
+      '"WebShop: Towards Scalable Real-World Web Interaction with Grounded Language Agents"',
+    ].join(' OR ');
     const result = await runIbr(
-      ['tool', 'arxiv', '--param', 'query=cat:cs.AI AND browser agents', '--param', 'max_results=2'],
-      { 
-        ...TEST_ENV, 
+      ['tool', 'arxiv', '--param', `query=${query}`, '--param', 'max_results=2'],
+      {
+        ...TEST_ENV,
         OPENAI_BASE_URL: ai.baseUrl,
       }
     );
@@ -105,5 +130,6 @@ instructions:
     await ai.close();
 
     expect(result.code).toBe(0);
-  }, 90000);
+    expect(extractedPapers(result.stdout).length).toBeGreaterThanOrEqual(1);
+  }, 180000);
 });

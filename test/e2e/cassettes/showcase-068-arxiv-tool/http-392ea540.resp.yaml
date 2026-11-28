@@ -1,23 +1,23 @@
 xrr: '1'
 adapter: http
-fingerprint: ea4b927f
-recorded_at: '2026-11-28T06:36:09Z'
+fingerprint: 392ea540
+recorded_at: '2026-11-28T17:18:03Z'
 payload:
   status: 200
   headers:
     content-type: application/json
   body: |-
     {
-      "id": "resp_0b616984cdda0f67006b0a76589cec87d1be66b91af2519476",
+      "id": "resp_090c7d2af6ea86d4006b0b0cc915cc87d186c9a263a0e34609",
       "object": "response",
-      "created_at": 1795847768,
+      "created_at": 1795886281,
       "status": "completed",
       "access_programs": null,
       "background": false,
       "billing": {
         "payer": "developer"
       },
-      "completed_at": 1795847769,
+      "completed_at": 1795886283,
       "error": null,
       "frequency_penalty": 0.0,
       "image": {
@@ -32,7 +32,7 @@ payload:
       "moderation": null,
       "output": [
         {
-          "id": "msg_0b616984cdda0f67006b0a76590f8087d1a7f6cc783ebf0fbb",
+          "id": "msg_090c7d2af6ea86d4006b0b0cc9af7487d1bdc1d5b087b5ab71",
           "type": "message",
           "status": "completed",
           "content": [
@@ -40,7 +40,7 @@ payload:
               "type": "output_text",
               "annotations": [],
               "logprobs": [],
-              "text": "[]"
+              "text": "{\n  \"url\": \"https://arxiv.org/search/advanced?advanced=1&terms-0-operator=AND&terms-0-field=all&terms-0-term=\\\"WebArena: A Realistic Web Environment for Building Autonomous Agents\\\" OR \\\"Mind2Web: Towards a Generalist Agent for the Web\\\" OR \\\"WebShop: Towards Scalable Real-World Web Interaction with Grounded Language Agents\\\"&terms-1-operator=AND&terms-1-field=cross_list_category&terms-1-term=\",\n  \"instructions\": [\n    {\n      \"name\": \"extract\",\n      \"prompt\": \"extract up to 2 papers from the results list; for each include title, authors (as a list), abstract, and arXiv URL\"\n    }\n  ]\n}"
             }
           ],
           "role": "assistant"
@@ -90,7 +90,7 @@ payload:
       "top_p": 1.0,
       "truncation": "disabled",
       "usage": {
-        "input_tokens": 1802,
+        "input_tokens": 726,
         "input_tokens_details": {
           "cache_write_tokens": 0,
           "cache_write_tokens_details": {
@@ -99,11 +99,11 @@ payload:
           },
           "cached_tokens": 0
         },
-        "output_tokens": 2,
+        "output_tokens": 165,
         "output_tokens_details": {
           "reasoning_tokens": 0
         },
-        "total_tokens": 1804
+        "total_tokens": 891
       },
       "user": null,
       "metadata": {}
