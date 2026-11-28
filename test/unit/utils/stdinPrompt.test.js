@@ -20,8 +20,39 @@ const MODULE_URL = pathToFileURL(
   resolve(dirname(fileURLToPath(import.meta.url)), '../../../src/utils/stdinPrompt.js'),
 ).href;
 
-function runReader({ input, endStdin = true, blockMs = 0, stdinFile }) {
+// Emulates Node on Windows: libuv's fstat reports a named pipe as mode
+// S_IFIFO and nothing else, while Stats#isFIFO() and #isSocket() are
+// hard-wired to false there.
+const EMULATE_WIN32_STATS = `
+  const { default: fs } = await import('node:fs');
+  const realFstatSync = fs.fstatSync;
+  fs.Stats.prototype.isFIFO = () => false;
+  fs.Stats.prototype.isSocket = () => false;
+  fs.fstatSync = (fd, ...rest) => {
+    const stat = realFstatSync(fd, ...rest);
+    if (fd !== 0 || stat.isFile() || stat.isCharacterDevice()) return stat;
+    return Object.assign(Object.create(fs.Stats.prototype), stat, { mode: 0o010000 });
+  };
+`;
+
+// Emulates a Windows synchronous pipe, whose read libuv starts on a
+// thread-pool work item: data reaches the loop a few ms after readStart,
+// not in the next poll phase.
+const EMULATE_DEFERRED_READ_START = `
+  const handle = process.stdin._handle;
+  const realReadStart = handle.readStart;
+  handle.readStart = function readStart() {
+    setTimeout(() => realReadStart.call(handle), 10);
+    return 0;
+  };
+`;
+
+function runReader({
+  input, endStdin = true, blockMs = 0, stdinFile, win32Stats = false, deferredReadStart = false,
+}) {
   const script = `
+    ${win32Stats ? EMULATE_WIN32_STATS : ''}
+    ${deferredReadStart ? EMULATE_DEFERRED_READ_START : ''}
     const { readPromptFromStdin } = await import(${JSON.stringify(MODULE_URL)});
     const pending = readPromptFromStdin();
     const until = Date.now() + ${blockMs};
@@ -55,6 +86,20 @@ describe('readPromptFromStdin', () => {
 
   it('reads a buffered prompt even when the event loop stalls past the idle window', async () => {
     expect(await runReader({ input: 'url: http://x\n', blockMs: STALL_MS })).toBe('url: http://x');
+  });
+
+  it('reads a piped prompt when Stats#isFIFO() reports false (Windows)', async () => {
+    expect(await runReader({ input: 'url: http://x\n', win32Stats: true })).toBe('url: http://x');
+  });
+
+  it('returns empty for a silent pipe when Stats#isFIFO() reports false (Windows)', async () => {
+    expect(await runReader({ endStdin: false, win32Stats: true })).toBe('');
+  });
+
+  it('reads a buffered prompt after a stall when the read starts asynchronously (Windows)', async () => {
+    expect(await runReader({
+      input: 'url: http://x\n', blockMs: STALL_MS, win32Stats: true, deferredReadStart: true,
+    })).toBe('url: http://x');
   });
 
   it('reads a prompt redirected from a file even when the event loop stalls', async () => {
