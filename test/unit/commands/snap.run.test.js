@@ -29,6 +29,7 @@ function stubPage({ url = 'about:blank', html = HTML, aria = '- main' } = {}) {
   return {
     url: () => url,
     goto: vi.fn(async () => {}),
+    waitForLoadState: vi.fn(async () => {}),
     content: vi.fn(async () => html),
     evaluate: vi.fn(async () => null),
     locator: vi.fn(() => ({ ariaSnapshot: async () => aria })),
@@ -99,7 +100,8 @@ describe('runDomCommand — navigation and page selection', () => {
     await runDomCommand(['https://example.com']);
 
     expect(resolveBrowser.mock.calls[0][1]).toMatchObject({ headless: true });
-    expect(page.goto).toHaveBeenCalledWith('https://example.com', { waitUntil: 'networkidle' });
+    expect(page.goto).toHaveBeenCalledTimes(1);
+    expect(page.goto.mock.calls[0][0]).toBe('https://example.com');
     expect(handle.close).toHaveBeenCalledTimes(1);
   });
 
@@ -151,7 +153,8 @@ describe('runDomCommand — navigation and page selection', () => {
 
     await runDomCommand(['https://b.test/']);
 
-    expect(page.goto).toHaveBeenCalledWith('https://b.test/', { waitUntil: 'networkidle' });
+    expect(page.goto).toHaveBeenCalledTimes(1);
+    expect(page.goto.mock.calls[0][0]).toBe('https://b.test/');
   });
 
   it('closes the browser when navigation fails', async () => {
