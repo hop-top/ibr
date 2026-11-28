@@ -124,7 +124,7 @@ function attachDisconnectHandler(browserConfig) {
     // launch + connect-user: preserve historical exit-1 behaviour.
     logger.error(
       'Browser disconnected unexpectedly. ' +
-      'The Chromium process may have crashed or been killed externally. ' +
+      'The browser process may have crashed or been killed externally. ' +
       'Restart the daemon with "ibr --daemon" or check system resource limits.'
     );
     removeStateFile().finally(() => process.exit(1));

@@ -73,4 +73,14 @@ describe('ibr help — output must be on stdout', () => {
     const { code } = runIbr(['help']);
     expect(code).toBe(0);
   });
+
+  it('lists camoufox and playwright-chromium for BROWSER_CHANNEL and marks BROWSER_ARGS Chromium-only', () => {
+    const { stdout } = runIbr(['--help']);
+    const channelLine = stdout.split('\n').find((l) => /^\s*BROWSER_CHANNEL\s+-/.test(l));
+    expect(channelLine).toMatch(/camoufox/);
+    expect(channelLine).toMatch(/playwright-chromium/);
+    const argsLine = stdout.split('\n').find((l) => /^\s*BROWSER_ARGS\s+-/.test(l));
+    expect(argsLine).toMatch(/Chromium only/i);
+  });
 });
+

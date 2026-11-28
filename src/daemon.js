@@ -16,6 +16,9 @@ const STATE_FILE =
   path.join(os.homedir(), '.ibr', 'server.json');
 const POLL_INTERVAL_MS = 100;
 const POLL_TIMEOUT_MS = 8_000;
+// Camoufox's first launch per process runs a host GPU probe launch first:
+// 8-14 s cold, measured on macOS arm64.
+const CAMOUFOX_POLL_TIMEOUT_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 2_000;
 const COMMAND_TIMEOUT_MS = 30_000;
 
@@ -82,12 +85,29 @@ export async function healthCheck(port, _token) {
 // ---------------------------------------------------------------------------
 
 /**
+ * How long to wait for the daemon to come up: 30 s when the env resolves to
+ * Camoufox (firefox-launch), 8 s otherwise. Never launches or downloads.
+ * @param {object} [env]
+ * @returns {Promise<number>}
+ */
+export async function startupTimeoutMs(env = process.env) {
+  try {
+    const resolver = await import('./browser/resolver.js');
+    const { record } = await resolver.applyDefaultPolicy(resolver.resolveRecord(env), env);
+    return record && record.kind === 'firefox-launch' ? CAMOUFOX_POLL_TIMEOUT_MS : POLL_TIMEOUT_MS;
+  } catch {
+    return POLL_TIMEOUT_MS;
+  }
+}
+
+/**
  * Spawn the server process detached (fire-and-forget).
  * Polls state file until it appears and health check passes, or throws on timeout.
  * @returns {Promise<{port:number, token:string}>}
  */
 export async function startServer() {
   const serverPath = path.join(__dirname, 'server.js');
+  const timeoutMs = await startupTimeoutMs(process.env);
 
   const child = spawn(process.execPath, [serverPath], {
     detached: true,
@@ -97,7 +117,7 @@ export async function startServer() {
   child.unref();
 
   // Poll state file
-  const deadline = Date.now() + POLL_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, POLL_INTERVAL_MS));
     const state = await readState();
@@ -108,10 +128,11 @@ export async function startServer() {
   }
 
   throw new Error(
-    `ibr daemon did not start within ${POLL_TIMEOUT_MS / 1000}s. ` +
+    `ibr daemon did not start within ${timeoutMs / 1000}s. ` +
     `The daemon process may have crashed during startup. ` +
     `Check for errors in the process log, verify env vars (AI_PROVIDER, API key) are set, ` +
-    `and confirm Playwright browsers are installed (npx playwright install chromium). ` +
+    `and confirm a browser is available (run \`ibr browser which\`; ` +
+    `bundled Chromium: npx playwright install chromium). ` +
     `To start manually: node src/server.js`
   );
 }
