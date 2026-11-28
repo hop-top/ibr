@@ -61,67 +61,42 @@ const BASE_ENV = {
 // ─── snap current ──────────────────────────────────
 
 /**
- * Launch Playwright's bundled Chromium headless with a CDP port and `url`
- * open in its first tab — the "connected browser with an open page" that
- * BROWSER_REUSE_PAGE + "current" is documented for. Port 0 lets Chromium
- * pick a free port; the endpoint is read from DevToolsActivePort in the
- * temp user-data-dir. A short Playwright CDP attach waits for the page to
- * load, then detaches without closing the browser. --no-sandbox matches what Playwright's own launch
- * passes (chromiumSandbox defaults off), which every other e2e relies on.
+ * Launch Playwright's bundled Chromium headless (persistent context in a temp
+ * user-data-dir) with a CDP port and `url` loaded in a tab — the "connected
+ * browser with an open page" that BROWSER_REUSE_PAGE + "current" is
+ * documented for. Playwright owns launch and page-load readiness; port 0
+ * lets Chromium pick a free port, read back from DevToolsActivePort. ibr
+ * attaches as a second CDP client while this handle stays open.
  */
 async function launchCdpChromium(url, { timeoutMs = 20000 } = {}) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'ibr-cdp-'));
-  const proc = spawn(chromium.executablePath(), [
-    '--headless',
-    '--no-sandbox',
-    '--remote-debugging-port=0',
-    `--user-data-dir=${userDataDir}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    url,
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
-
-  let stderr = '';
-  let exited = false;
-  proc.stderr.on('data', d => { stderr += d; });
-  const exitPromise = new Promise(r => proc.once('exit', () => { exited = true; r(); }));
-
+  let context;
   const close = async () => {
-    if (!exited) {
-      proc.kill();
-      await Promise.race([exitPromise, new Promise(r => setTimeout(r, 5000))]);
-      if (!exited) proc.kill('SIGKILL');
-    }
+    await context?.close().catch(() => {});
     rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
 
   try {
+    context = await chromium.launchPersistentContext(userDataDir, {
+      headless: true,
+      args: ['--remote-debugging-port=0'],
+      timeout: timeoutMs,
+    });
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto(url, { waitUntil: 'load', timeout: timeoutMs });
+
     const portFile = join(userDataDir, 'DevToolsActivePort');
     const deadline = Date.now() + timeoutMs;
     let wsEndpoint;
     while (!wsEndpoint) {
-      if (exited) throw new Error(`Chromium exited early:\n${stderr}`);
       if (Date.now() > deadline) {
-        throw new Error(`No CDP endpoint after ${timeoutMs} ms:\n${stderr}`);
+        throw new Error(`No DevToolsActivePort in ${userDataDir} after ${timeoutMs} ms`);
       }
       if (existsSync(portFile)) {
         const [port, wsPath] = readFileSync(portFile, 'utf8').trim().split('\n');
         if (port && wsPath) wsEndpoint = `ws://127.0.0.1:${port}${wsPath}`;
       }
       if (!wsEndpoint) await new Promise(r => setTimeout(r, 100));
-    }
-
-    // Wait for the tab to finish loading, then detach (browser keeps running).
-    const probe = await chromium.connectOverCDP(wsEndpoint, { timeout: timeoutMs });
-    try {
-      const ctx = probe.contexts()[0];
-      const page = ctx.pages().find(p => p.url() === url)
-        ?? await ctx.waitForEvent('page', {
-          predicate: p => p.url() === url, timeout: timeoutMs,
-        });
-      await page.waitForLoadState('load', { timeout: timeoutMs });
-    } finally {
-      await probe.close();
     }
     return { wsEndpoint, close };
   } catch (err) {
