@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import {
   parseToolYaml,
   buildPrompt,
+  loadAndBuildPrompt,
   resolveToolPath,
   listTools,
 } from '../../../src/commands/tool.js';
@@ -120,6 +121,37 @@ describe('parseToolYaml multi-line steps', () => {
   it('a step with a colon stays a string', () => {
     const yaml = 'instructions:\n  - return: a, b, and c\n  - done';
     expect(parseToolYaml(yaml).instructions).toEqual(['return: a, b, and c', 'done']);
+  });
+});
+
+describe('rendered tool prompts carry no template syntax', () => {
+  const requiredValues = name => {
+    const tool = parseToolYaml(fs.readFileSync(resolveToolPath(name), 'utf8'));
+    return Object.fromEntries((tool.params ?? [])
+      .filter(p => p.required === true || p.required === 'true')
+      .map(p => [p.name, 'x']));
+  };
+
+  for (const name of listTools()) {
+    it(name, () => {
+      const { prompt } = loadAndBuildPrompt(name, requiredValues(name));
+      expect(prompt).not.toMatch(/\{%|%\}/);
+      expect(prompt).not.toMatch(/\{\{|\}\}/);
+    });
+  }
+
+  it('ebay: sold=true asks for the sold-listing URL filter', () => {
+    const { prompt } = loadAndBuildPrompt('ebay', { query: 'iphone', sold: 'true' });
+    expect(prompt).not.toMatch(/\{%|%\}/);
+    expect(prompt).toContain('LH_Sold=1&LH_Complete=1');
+    expect(prompt).toMatch(/sold-only filter: true/);
+  });
+
+  it('ebay: sold unset states the filter is off', () => {
+    const { prompt, tool } = loadAndBuildPrompt('ebay', { query: 'iphone' });
+    expect(prompt).not.toMatch(/\{%|%\}/);
+    expect(prompt).toMatch(/sold-only filter: false/);
+    expect(tool.instructions[0]).toBe('navigate to https://www.ebay.com/sch/i.html?_nkw=iphone');
   });
 });
 
