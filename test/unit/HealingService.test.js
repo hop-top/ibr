@@ -133,6 +133,73 @@ describe('HealingService', () => {
     expect(persisted[`${signature}:Error`]).toEqual([generatedRule]);
   });
 
+  describe('scorer target checks are time-bounded', () => {
+    const rule = { id: 'fix-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+    const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
+
+    async function scorerFor(locator) {
+      generateAIResponse.mockResolvedValue({
+        content: JSON.stringify(rule),
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      });
+      const service = new HealingService(mockOps);
+      await service.init();
+      await service.attemptHeal(makePage(), { prompt: 'click' }, locator, new Error('timeout'));
+      return Session.mock.calls.at(-1)[2];
+    }
+
+    it('scores 0 within the bound when the target checks never settle', async () => {
+      const locator = makeLocator();
+      const scorer = await scorerFor(locator);
+      const never = () => new Promise(() => {});
+      locator.isVisible = vi.fn(never);
+      locator.isEnabled = vi.fn(never);
+
+      vi.useFakeTimers();
+      try {
+        let reward;
+        scorer.score(JSON.stringify(rule), {}).then((r) => { reward = r; });
+        // Two sequential checks, each capped at the 2000 ms bound.
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(reward).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(reward.score).toBe(0);
+        expect(reward.breakdown).toEqual({ visible: 0, enabled: 0 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('treats a TimeoutError from the target checks as not visible / not enabled', async () => {
+      const timeout = () => {
+        const err = new Error('locator.isEnabled: Timeout 2000ms exceeded.');
+        err.name = 'TimeoutError';
+        return Promise.reject(err);
+      };
+      const locator = makeLocator();
+      const scorer = await scorerFor(locator);
+      locator.isVisible = vi.fn(timeout);
+      locator.isEnabled = vi.fn(timeout);
+
+      const reward = await scorer.score(JSON.stringify(rule), {});
+
+      expect(reward.score).toBe(0);
+    });
+
+    it('passes the short explicit timeout to both checks', async () => {
+      const locator = makeLocator();
+      const scorer = await scorerFor(locator);
+      locator.isVisible.mockClear();
+      locator.isEnabled.mockClear();
+
+      await scorer.score(JSON.stringify(rule), {});
+
+      expect(locator.isVisible).toHaveBeenCalledWith({ timeout: 2000 });
+      expect(locator.isEnabled).toHaveBeenCalledWith({ timeout: 2000 });
+    });
+  });
+
   describe('visualContext (optional 5th arg)', () => {
     function makeMockOps() {
       return {
