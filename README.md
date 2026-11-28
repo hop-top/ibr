@@ -1238,6 +1238,11 @@ Now you can watch exactly what the script is doing and see where it fails.
 | `IBR_DAEMON` | true/false | false | Enable persistent browser daemon |
 | `IBR_STATE_FILE` | path | `~/.ibr/server.json` | Daemon state file path |
 
+### Tool Runner
+| Variable | Values | Default | Purpose |
+|----------|--------|---------|---------|
+| `IBR_TOOL_BASE_URL` | http(s) URL | _(unset)_ | `ibr tool` only: replace scheme + host (+ port) of the tool's `url:`, keep path + query (a path in the value is prefixed); point a tool at a mirror or local copy, e.g. `http://127.0.0.1:8080` |
+
 ### Observability
 | Variable | Values | Default | Purpose |
 |----------|--------|---------|---------|

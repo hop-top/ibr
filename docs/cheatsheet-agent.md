@@ -537,6 +537,7 @@ routed through it. Use stateless invocation for those.
 | `ANNOTATED_SCREENSHOTS_ON_FAILURE=true` | Auto-capture debug PNGs on failure |
 | `OBEY_ROBOTS=true` | Compliant scraping; exit 1 (`ROBOTS_DISALLOWED`) if path disallowed |
 | `IBR_WAIT_FOR_HUMAN_ALLOW_PIPED=true` | Only if a prompt intentionally waits for a line on piped stdin (otherwise such a step fails fast — see below) |
+| `IBR_TOOL_BASE_URL=http://127.0.0.1:8080` | `ibr tool` against a mirror or local copy: replaces scheme + host of the tool `url:`, keeps path + query |
 | `VISUAL_AI_MODEL=<model>` | Use stronger vision model for `--mode visual` or auto-escalation; text remains on `AI_MODEL` |
 | `VISUAL_MAX_ESCALATIONS=3` | Limit auto-escalation to visual per run (explicit `--mode visual` ignores) |
 | `VISUAL_GRID=8x8` | Grid fallback dimensions (RxC) when no interactive elements detected |

@@ -363,6 +363,7 @@ ibr upgrade preamble         # emit agent skill preamble fragment
 | `EXECUTION_TIMEOUT_MS` | _(none)_ | Global cap on a run, in ms (e.g. `60000`) |
 | `IBR_DAEMON` | `false` | Enable daemon mode |
 | `IBR_STATE_FILE` | `~/.ibr/server.json` | Daemon state file path |
+| `IBR_TOOL_BASE_URL` | _(unset)_ | `ibr tool`: swap scheme + host of the tool `url:` (path + query kept), e.g. `http://127.0.0.1:8080` for a local copy |
 | `OBEY_ROBOTS` | `false` | Robots.txt compliance |
 | `NDJSON_STREAM` | `false` | Also emit structured browser events (stderr) |
 | `ANNOTATED_SCREENSHOTS_ON_FAILURE` | `false` | Auto-capture on failure |
