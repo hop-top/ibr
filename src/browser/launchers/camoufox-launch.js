@@ -28,7 +28,9 @@ const MIN_NODE = [22, 15];
 const PULL_HINT =
   'Install it with `npm i -g camoufox && camoufox fetch` (or `ibr browser pull camoufox`).';
 
-const defaultImporter = (spec) => import(spec);
+// Literal import('camoufox') so bundlers see the site (the SEA build keeps it
+// external and rewrites it); other specifiers are resolved file URLs.
+const defaultImporter = (spec) => (spec === 'camoufox' ? import('camoufox') : import(spec));
 
 function nodeSupported(version) {
   const [major, minor] = String(version).split('.').map((n) => parseInt(n, 10) || 0);
