@@ -24,6 +24,7 @@ function runIbr(args, env = {}) {
     const proc = spawn('node', ['src/index.js', ...args], {
       env: { ...process.env, ...env },
       cwd: CWD,
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
     let stderr = '';
