@@ -9,6 +9,7 @@ import { resolve, dirname } from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -93,7 +94,7 @@ describe('cli exit codes (story 017)', () => {
         LOG_LEVEL: 'error',
       },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   // ── ibr snap dispatches before API key validation (regression fix) ──────────
@@ -119,7 +120,7 @@ describe('cli exit codes (story 017)', () => {
         LOG_LEVEL: 'error',
       },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('ibr snap outputs DOM Tree header without API key', async () => {

@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFromCassette } from './helpers/vcr.js';
 import { startStaticServer } from '../helpers/staticServer.js';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -82,7 +83,7 @@ describe.skipIf(process.platform === 'win32')('cli non-interactive mode (story 0
         },
         prompt,
       );
-      expect(result.code).toBe(0);
+      expectExitOk(result);
     },
   );
 
@@ -133,7 +134,7 @@ describe.skipIf(process.platform === 'win32')('cli non-interactive mode (story 0
       },
     );
     await ai2.close();
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 });
 
@@ -177,7 +178,7 @@ describe.skipIf(process.platform === 'win32')('cli composition via stdin (story 
         prompt,
       );
       await ai.close();
-      expect(result.code).toBe(0);
+      expectExitOk(result);
     },
     30000,
   );
@@ -208,7 +209,7 @@ describe.skipIf(process.platform === 'win32')('cli composition via stdin (story 
       );
       await ai.close();
       // If argv wins, the url: prompt is used and the run succeeds
-      expect(result.code).toBe(0);
+      expectExitOk(result);
     },
     30000,
   );

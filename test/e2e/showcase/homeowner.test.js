@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import { startFromCassette } from '../helpers/vcr.js';
+import { expectExitOk } from '../../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -85,7 +86,7 @@ instructions:
 
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 90000);
 
   it('064: Feed-based Insight Extraction (miniflux.app)', async () => {
@@ -127,7 +128,7 @@ instructions:
 
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 90000);
 
   it('065: Historical Property Research (archive.org)', async () => {
@@ -150,6 +151,6 @@ instructions:
 
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 90000);
 });

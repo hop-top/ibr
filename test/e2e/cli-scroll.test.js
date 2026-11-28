@@ -9,6 +9,7 @@ import { resolve, dirname } from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -78,7 +79,7 @@ describe('cli scroll instructions (story 029)', () => {
       [prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 35000);
 
   it('scroll plus extraction workflow completes and includes extract data', async () => {
@@ -102,7 +103,7 @@ describe('cli scroll instructions (story 029)', () => {
       [prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // Task completes successfully with extracts (data written via logger)
     // Exit 0 confirms scroll + extract workflow ran without error.
   }, 35000);
@@ -142,7 +143,7 @@ describe('cli scroll instructions (story 029)', () => {
       [prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 35000);
 
   it('scroll failure produces a runtime error (non-zero exit + error in output)', async () => {

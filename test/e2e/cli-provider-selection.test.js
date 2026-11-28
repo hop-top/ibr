@@ -13,6 +13,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFromCassette } from './helpers/vcr.js';
 import { startStaticServer } from '../helpers/staticServer.js';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -114,7 +115,7 @@ describe('cli provider selection (story 005)', () => {
 
     // Run completes with custom model name — exit 0 confirms model was accepted
     // (logger printf strips metadata so model name won't appear in stdout)
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('AI_PROVIDER=openai with OPENAI_API_KEY set → does not reject key', async () => {
@@ -131,7 +132,7 @@ describe('cli provider selection (story 005)', () => {
     );
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 });
 
@@ -174,7 +175,7 @@ describe.skipIf(process.platform === 'win32')('cli openai-compatible gateway sup
         prompt,
       );
       await ai.close();
-      expect(result.code).toBe(0);
+      expectExitOk(result);
     },
     30000,
   );
@@ -203,7 +204,7 @@ describe.skipIf(process.platform === 'win32')('cli openai-compatible gateway sup
         prompt,
       );
       await ai.close();
-      expect(result.code).toBe(0);
+      expectExitOk(result);
     },
     30000,
   );

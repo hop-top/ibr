@@ -7,6 +7,7 @@ import path from 'path';
 import os from 'os';
 import { startStaticServer } from '../helpers/staticServer.js';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -95,7 +96,7 @@ describe('E2E — Augmentations and Healing', () => {
     const combined = result.stdout + result.stderr;
     expect(combined).toContain('Applying augmentations to page');
     expect(combined).toContain('remove-price');
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('should bypass augmentations with --raw flag', async () => {
@@ -122,7 +123,7 @@ describe('E2E — Augmentations and Healing', () => {
 
     const combined = result.stdout + result.stderr;
     expect(combined).not.toContain('Applying augmentations to page');
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('should bypass augmentations with --ignore-augmentations flag', async () => {
@@ -149,7 +150,7 @@ describe('E2E — Augmentations and Healing', () => {
 
     const combined = result.stdout + result.stderr;
     expect(combined).not.toContain('Applying augmentations to page');
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('should execute evaluateBeforeSnapshot script in the browser before snapshot', async () => {
@@ -208,6 +209,6 @@ describe('E2E — Augmentations and Healing', () => {
     // Script executed in-browser: modal removed → click succeeds directly,
     // so healing is never triggered.
     expect(combined).not.toContain('HealingService: initiating Heal Mode');
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 });
