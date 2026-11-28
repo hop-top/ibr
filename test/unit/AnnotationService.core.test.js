@@ -149,6 +149,49 @@ describe.skipIf(process.platform === 'win32')('AnnotationService — shared over
             const cells = await service.renderGrid();
             const first = cells.find(c => c.cellId === 'r0c0');
             expect(first.box).toEqual({ x: 0, y: 0, width: 50, height: 100 });
+            // A fixed viewport is used as-is; nothing is measured in the page.
+            expect(page.evaluate).not.toHaveBeenCalled();
+        });
+
+        it('null viewport (Camoufox contexts): measures window.innerWidth/innerHeight', async () => {
+            process.env.VISUAL_GRID = '2x2';
+            page = makePage({ viewportSize: null, evaluateResult: { width: 1792, height: 959 } });
+            service = new AnnotationService(page);
+            const cells = await service.renderGrid();
+            expect(page.evaluate).toHaveBeenCalledOnce();
+            expect(cells.find(c => c.cellId === 'r0c0').box).toEqual({ x: 0, y: 0, width: 896, height: 479.5 });
+            expect(cells.find(c => c.cellId === 'r1c1').box).toEqual({ x: 896, y: 479.5, width: 896, height: 479.5 });
+        });
+
+        it('null viewport: the measured size comes from the page window', async () => {
+            page = makePage({ viewportSize: null, evaluateResult: { width: 800, height: 600 } });
+            service = new AnnotationService(page);
+            await service.renderGrid();
+            const fn = page.evaluate.mock.calls[0][0];
+            const saved = globalThis.window;
+            globalThis.window = { innerWidth: 321, innerHeight: 123 };
+            try {
+                expect(fn()).toEqual({ width: 321, height: 123 });
+            } finally {
+                globalThis.window = saved;
+            }
+        });
+
+        it('null viewport and measurement fails: falls back to 1280x720', async () => {
+            process.env.VISUAL_GRID = '2x2';
+            page = makePage({ viewportSize: null });
+            page.evaluate.mockRejectedValue(new Error('Execution context was destroyed'));
+            service = new AnnotationService(page);
+            const cells = await service.renderGrid();
+            expect(cells.find(c => c.cellId === 'r0c0').box).toEqual({ x: 0, y: 0, width: 640, height: 360 });
+        });
+
+        it('null viewport and unusable measurement: falls back to 1280x720', async () => {
+            process.env.VISUAL_GRID = '2x2';
+            page = makePage({ viewportSize: null, evaluateResult: { width: 0, height: NaN } });
+            service = new AnnotationService(page);
+            const cells = await service.renderGrid();
+            expect(cells.find(c => c.cellId === 'r0c0').box).toEqual({ x: 0, y: 0, width: 640, height: 360 });
         });
 
         it('captureAnnotatedBuffer can render the grid overlay when useGrid=true', async () => {

@@ -26,8 +26,9 @@ import { CliError } from './utils/cliErrors.js';
  * `locator.click()` use. That box is stored in markMap verbatim (no scaling),
  * so marks are click-ready regardless of devicePixelRatio: boundingBox()
  * already reports CSS px, never physical/screenshot px, so no DPR conversion
- * is needed here. Grid cells are computed from `page.viewportSize()`, which is
- * also CSS pixels, so both strategies share one coordinate space.
+ * is needed here. Grid cells are computed from `page.viewportSize()` (or the
+ * window's inner size when the context has no fixed viewport), which is also
+ * CSS pixels, so both strategies share one coordinate space.
  */
 export class VisualRepresenter {
     /**
