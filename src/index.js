@@ -7,7 +7,7 @@ import { Operations } from './Operations.js';
 import { validateEnvironmentVariables, validateBrowserConfig } from './utils/validation.js';
 import logger from './utils/logger.js';
 import { importCookies, getSupportedCookieBrowsersHelpText } from './utils/cookieImport.js';
-import { runDomCommand } from './commands/snap.js';
+import { runDomCommand, assertReusablePage } from './commands/snap.js';
 import { loadAndBuildPrompt, listTools, parseToolArgs } from './commands/tool.js';
 import { wsmAdapter } from './services/WsmAdapter.js';
 import { infraManager } from './browser/resolvers/InfraManager.js';
@@ -912,6 +912,15 @@ async function run() {
       if (taskDescription?.url) {
         process.env.TARGET_URL = taskDescription.url;
       }
+
+      // `url: current` reuses an open tab; a fresh page has nothing to reuse.
+      // Throws CONFIG_ERROR (surfaced via fatalExit after the browser closes).
+      assertReusablePage({
+        url: taskDescription?.url,
+        reusePage,
+        openPages: existingPages.length,
+        tabIndex,
+      });
 
       // Execute task
       try {

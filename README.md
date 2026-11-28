@@ -836,6 +836,12 @@ BROWSER_CDP_URL="ws://localhost:9333/devtools/browser/<id>" \
 
 Get the CDP websocket URL: `curl -s http://localhost:9333/json/version`
 
+`current` only works with `BROWSER_REUSE_PAGE=true` against a connected
+browser that has a tab open at `BROWSER_TAB_INDEX` (default `0`). Without
+`BROWSER_CDP_URL`, ibr launches a fresh browser with no page to reuse, so
+`ibr snap current` and `url: current` fail early with a `CONFIG_ERROR` that
+names `BROWSER_CDP_URL`, rather than navigating to the literal string.
+
 ### Custom Launch Args
 
 Pass extra Chromium flags to launch with a specific profile (Chromium-family
