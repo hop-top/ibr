@@ -61,6 +61,10 @@ const ENCRYPTED_ROW_TRIGGER = {
   samesite: 1,
 };
 
+// Windows-shaped base dir: paths built for the win32 target must use win32
+// separators whichever OS runs the suite.
+const WIN_LOCALAPPDATA = 'C:\\Users\\me\\AppData\\Local';
+
 async function mockDatabaseRows(rows) {
   const Database = (await import('better-sqlite3')).default;
   Database.mockReturnValue({
@@ -210,11 +214,7 @@ describe('cookieImport — Copilot review regression tests', () => {
       expect(result).toEqual(['Chrome', 'Brave', 'Edge', 'Chromium']);
     });
 
-    // TODO(pre-existing): this test asserts a literal POSIX path but the
-    // underlying `findInstalledBrowsers()` uses `path.join` which produces
-    // backslash paths on Windows. Skip on win32 until the assertion uses
-    // `path.join()` too. Not adopt-lightpanda scope.
-    it.skipIf(process.platform === 'win32')('findInstalledBrowsers uses XDG_CONFIG_HOME on linux', async () => {
+    it('findInstalledBrowsers uses XDG_CONFIG_HOME on linux', async () => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
       vi.stubEnv('XDG_CONFIG_HOME', '/tmp/ibr-xdg');
 
@@ -241,18 +241,20 @@ describe('cookieImport — Copilot review regression tests', () => {
 
     it('findInstalledBrowsers uses LOCALAPPDATA and prefers Network/Cookies on win32', async () => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-      vi.stubEnv('LOCALAPPDATA', '/tmp/localapp');
+      vi.stubEnv('LOCALAPPDATA', WIN_LOCALAPPDATA);
 
       const { findInstalledBrowsers } = await loadModule();
       const fs = await import('fs');
       const seenPaths = [];
       fs.existsSync.mockImplementation((candidate) => {
         seenPaths.push(candidate);
-        return candidate === '/tmp/localapp/Google/Chrome/User Data/Default/Network/Cookies';
+        return candidate === `${WIN_LOCALAPPDATA}\\Google\\Chrome\\User Data\\Default\\Network\\Cookies`;
       });
 
       expect(findInstalledBrowsers().map(browser => browser.name)).toEqual(['Chrome']);
-      expect(seenPaths).toContain('/tmp/localapp/Google/Chrome/User Data/Default/Network/Cookies');
+      expect(seenPaths).toContain(
+        `${WIN_LOCALAPPDATA}\\Google\\Chrome\\User Data\\Default\\Network\\Cookies`,
+      );
     });
 
     it('listDomains works on linux', async () => {
@@ -285,7 +287,7 @@ describe('cookieImport — Copilot review regression tests', () => {
 
     it('imports Windows v10 AES-GCM cookies using the Local State master key', async () => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-      vi.stubEnv('LOCALAPPDATA', '/tmp/localapp');
+      vi.stubEnv('LOCALAPPDATA', WIN_LOCALAPPDATA);
 
       const masterKey = Buffer.alloc(32, 0x11);
       execFileSync.mockReturnValue(masterKey.toString('base64'));
@@ -333,7 +335,7 @@ describe('cookieImport — Copilot review regression tests', () => {
       expect(result.failed).toBe(0);
       expect(result.cookies[0].value).toBe('session-value');
       expect(fs.readFileSync).toHaveBeenCalledWith(
-        '/tmp/localapp/Google/Chrome/User Data/Local State',
+        `${WIN_LOCALAPPDATA}\\Google\\Chrome\\User Data\\Local State`,
         'utf8',
       );
     });
@@ -547,7 +549,17 @@ const TEST_KEY = Buffer.alloc(16, 0xAB);
 const ENCRYPTED_V10_HEX =
   '763130b4f90a7f44e8388f66ceae1e62e06ec05b522e3a9d674a6bf97645ea57c3d4a2a70bcde99482355074dfd3312ddf1169';
 
-describe('decryptCookieValue — pure crypto', () => {
+// decryptCookieValue branches on process.platform: each block pins the platform
+// it exercises so the result never depends on the OS running the suite.
+describe.each(['darwin', 'linux'])('decryptCookieValue — pure crypto (%s, v10 AES-128-CBC)', (platform) => {
+  beforeEach(() => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('returns row.value directly when non-empty (unencrypted path)', () => {
     const row = { value: 'plain', encrypted_value: Buffer.alloc(0) };
     expect(decryptCookieValue(row, TEST_KEY)).toBe('plain');
@@ -590,10 +602,19 @@ describe('decryptCookieValue — pure crypto', () => {
     expect(result.length).toBeGreaterThan(0);
     expect(result).toBe('test-value');
   });
+});
+
+describe('decryptCookieValue — pure crypto (win32)', () => {
+  beforeEach(() => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    execFileSync.mockReset();
+  });
 
   it('decrypts Windows v10 AES-GCM cookie values', () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-
     const key = Buffer.alloc(32, 0x42);
     const nonce = Buffer.alloc(12, 0x24);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
@@ -609,7 +630,6 @@ describe('decryptCookieValue — pure crypto', () => {
   });
 
   it('decrypts Windows legacy DPAPI blobs via helper output', () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     execFileSync.mockReturnValue(Buffer.from('legacy-cookie', 'utf8').toString('base64'));
 
     const encryptedValue = Buffer.from([0x01, 0x02, 0x03, 0x04]);
@@ -618,8 +638,6 @@ describe('decryptCookieValue — pure crypto', () => {
   });
 
   it('throws on unsupported Windows app-bound v20 cookies', () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-
     const ev = Buffer.concat([Buffer.from('v20', 'utf8'), Buffer.alloc(32, 0x00)]);
     expect(() => decryptCookieValue({ value: '', encrypted_value: ev }, TEST_KEY))
       .toThrow('Windows app-bound Chromium cookie encryption (v20) is not yet supported.');
