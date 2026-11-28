@@ -347,14 +347,43 @@ describe('launch()', () => {
     });
   });
 
-  it('omits undefined launch keys', async () => {
+  it('omits undefined slowMo/timeout and defaults headless to true', async () => {
     const { installDir, buildDir } = makeInstall();
     const mod = fakeModule({ installDir, builds: [{ path: buildDir, isActive: true }] });
     await launch({ env: {}, importer: importerFor(mod), nodeVersion: NODE_OK, platform: 'darwin' });
     expect(mod.NewBrowser.mock.calls[0][1]).toEqual({
+      headless: true,
       executable_path: path.join(buildDir, launchFileFor('darwin')),
       os: 'macos',
     });
+  });
+
+  // camoufox treats a missing headless as headed (`headless ??= false`), for its
+  // host GPU probe launch too: an omitted value must never reach NewBrowser.
+  it('passes headless: true when launchOptions carries headless undefined', async () => {
+    const { installDir, buildDir } = makeInstall();
+    const mod = fakeModule({ installDir, builds: [{ path: buildDir, isActive: true }] });
+    await launch({
+      env: {},
+      launchOptions: { headless: undefined, timeout: 30000 },
+      importer: importerFor(mod),
+      nodeVersion: NODE_OK,
+      platform: 'darwin',
+    });
+    expect(mod.NewBrowser.mock.calls[0][1].headless).toBe(true);
+  });
+
+  it('keeps an explicit headless: false (interactive runs)', async () => {
+    const { installDir, buildDir } = makeInstall();
+    const mod = fakeModule({ installDir, builds: [{ path: buildDir, isActive: true }] });
+    await launch({
+      env: {},
+      launchOptions: { headless: false },
+      importer: importerFor(mod),
+      nodeVersion: NODE_OK,
+      platform: 'darwin',
+    });
+    expect(mod.NewBrowser.mock.calls[0][1].headless).toBe(false);
   });
 
   it('prefers explicit executablePath, then CAMOUFOX_EXECUTABLE_PATH, then the listed build', async () => {

@@ -269,7 +269,7 @@ async function withStdoutToStderr(fn) {
  *
  * @param {object} args
  * @param {string} [args.executablePath]  explicit binary (BROWSER_EXECUTABLE_PATH)
- * @param {object} [args.launchOptions]   headless / slowMo / timeout used; args dropped
+ * @param {object} [args.launchOptions]   headless (default true) / slowMo / timeout used; args dropped
  * @param {object} [args.env]
  * @returns {Promise<{browser: import('playwright').Browser, context: null, close: () => Promise<void>}>}
  */
@@ -282,8 +282,10 @@ export async function launch({ executablePath, launchOptions = {}, env = process
   });
   if (!info.installed) throw notInstalledError(info.reason);
 
-  const opts = {};
-  for (const key of ['headless', 'slowMo', 'timeout']) {
+  // camoufox reads a missing headless as headed (for its host GPU probe
+  // launch too); ibr's default is headless, as with Playwright's Chromium.
+  const opts = { headless: launchOptions.headless ?? true };
+  for (const key of ['slowMo', 'timeout']) {
     if (launchOptions[key] !== undefined) opts[key] = launchOptions[key];
   }
   opts.executable_path = info.executablePath;
