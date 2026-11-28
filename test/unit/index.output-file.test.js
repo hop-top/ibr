@@ -16,6 +16,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Prevent index.js from calling run() on import — stub the entry-point deps.
 vi.mock('playwright', () => ({ chromium: { launch: vi.fn() } }));
@@ -200,7 +201,7 @@ describe('output-file surface is additive', () => {
   it('the logger "Extracted data" line still exists in source', () => {
     // Guard against a refactor that removes the existing stdout/stderr sink.
     const src = fs.readFileSync(
-      path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../src/index.js'),
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/index.js'),
       'utf8',
     );
     expect(src).toContain('Extracted data');
