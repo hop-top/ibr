@@ -314,6 +314,9 @@ instructions:
   - extract the top {{count}} results with titles and URLs
 ```
 
+A step whose placeholders all resolve empty/unset is dropped (optional-param steps
+need no "if not empty" wording).
+
 ---
 
 ## robots.txt Compliance

@@ -279,6 +279,64 @@ describe('loadAndBuildPrompt', () => {
       .toThrow('Tool not found');
   });
 
+  describe('steps whose placeholders are all empty', () => {
+    const optionalStepTool = () => writeTool('optional-step', [
+      'url: https://example.com',
+      'params:',
+      '  - name: query',
+      '    required: true',
+      '  - name: category',
+      '    default: ""',
+      '  - name: note',
+      'instructions:',
+      '  - search for {{query}}',
+      '  - select category {{category}}',
+      '  - add note {{note}}',
+      '  - filter {{query}} by {{category}}',
+      '  - extract results',
+    ].join('\n'));
+
+    it('drops a step when every placeholder resolves empty or unset', () => {
+      const { tool } = loadAndBuildPrompt(optionalStepTool(), { query: 'q' });
+      expect(tool.instructions).toEqual([
+        'search for q',
+        'filter q by ',
+        'extract results',
+      ]);
+    });
+
+    it('keeps the step when its value is supplied', () => {
+      const { tool } = loadAndBuildPrompt(optionalStepTool(), {
+        query: 'q', category: 'cs.AI', note: 'n',
+      });
+      expect(tool.instructions).toEqual([
+        'search for q',
+        'select category cs.AI',
+        'add note n',
+        'filter q by cs.AI',
+        'extract results',
+      ]);
+    });
+
+    it('arxiv: empty category leaves no category step', () => {
+      const { prompt } = loadAndBuildPrompt('arxiv', { query: 'llm' });
+      expect(prompt).not.toMatch(/category/i);
+      expect(prompt).toContain('extract up to 5 papers');
+    });
+
+    it('arxiv: category value keeps the category step', () => {
+      const { prompt } = loadAndBuildPrompt('arxiv', { query: 'llm', category: 'cs.AI' });
+      expect(prompt).toMatch(/category filter and select cs\.AI/);
+    });
+
+    it('no shipped tool phrases a step as "if {{x}} is not empty"', () => {
+      for (const name of listTools()) {
+        const raw = fs.readFileSync(resolveToolPath(name), 'utf8');
+        expect(raw, name).not.toMatch(/is (not|non)[- ]empty/);
+      }
+    });
+  });
+
   it('throws if required param missing', () => {
     const toolPath = writeTool('need-query', [
       'url: https://example.com',

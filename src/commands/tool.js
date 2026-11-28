@@ -26,6 +26,8 @@
  *   - Missing required param → error
  *   - Missing optional param with default → default value
  *   - Extra --param values not declared in params → allowed (passed through)
+ *   - An instruction step whose placeholders all resolve empty or unset is
+ *     dropped, so optional params need no "if {{x}} is not empty" wording
  */
 
 import fs from 'node:fs';
@@ -240,6 +242,26 @@ export function interpolate(text, params) {
   });
 }
 
+const PLACEHOLDER = /\{\{([^}]+)\}\}/g;
+
+/**
+ * Interpolate instruction steps, dropping any step that has placeholders
+ * and every one of them resolves to an empty or unset value.
+ *
+ * @param {string[]} steps
+ * @param {Record<string,string>} params
+ * @returns {string[]}
+ */
+export function renderInstructions(steps, params) {
+  return steps
+    .map(String)
+    .filter(step => {
+      const keys = [...step.matchAll(PLACEHOLDER)].map(m => m[1].trim());
+      return keys.length === 0 || keys.some(k => params[k] != null && params[k] !== '');
+    })
+    .map(step => interpolate(step, params));
+}
+
 /**
  * Build an ibr prompt string from a loaded + interpolated tool definition.
  *
@@ -291,7 +313,7 @@ export function loadAndBuildPrompt(nameOrPath, params) {
     ...tool,
     url: tool.url ? interpolate(tool.url, resolvedParams) : undefined,
     instructions: Array.isArray(tool.instructions)
-      ? tool.instructions.map(s => interpolate(String(s), resolvedParams))
+      ? renderInstructions(tool.instructions, resolvedParams)
       : [],
   };
 
