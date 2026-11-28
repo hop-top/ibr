@@ -8,6 +8,8 @@
  *   - cdp-server ibr-owned spawn happy path (close kills child)
  *   - cdp-server connect failure → spawnHandle.kill called, error propagated
  *   - chromium-launch dispatch ownership tag (regression)
+ *   - firefox-launch (camoufox) dispatch; BROWSER_ARGS scoped to Chromium
+ *   - handle.kind set from the record on every backend
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -17,6 +19,7 @@ import os from 'os';
 const launchMock = vi.fn();
 const connectMock = vi.fn();
 const spawnMock = vi.fn();
+const camoufoxLaunchMock = vi.fn();
 
 vi.mock('../../../src/browser/launchers/playwright-launch.js', () => ({
   launch: (...args) => launchMock(...args),
@@ -28,6 +31,10 @@ vi.mock('../../../src/browser/launchers/playwright-connect.js', () => ({
 
 vi.mock('../../../src/browser/launchers/lightpanda-spawner.js', () => ({
   spawn: (...args) => spawnMock(...args),
+}));
+
+vi.mock('../../../src/browser/launchers/camoufox-launch.js', () => ({
+  launch: (...args) => camoufoxLaunchMock(...args),
 }));
 
 import { resolve } from '../../../src/browser/resolver.js';
@@ -43,6 +50,12 @@ beforeEach(() => {
   launchMock.mockReset();
   connectMock.mockReset();
   spawnMock.mockReset();
+  camoufoxLaunchMock.mockReset();
+  camoufoxLaunchMock.mockResolvedValue({
+    browser: { close: vi.fn() },
+    context: null,
+    close: vi.fn(),
+  });
 
   launchMock.mockResolvedValue({
     browser: { close: vi.fn() },
@@ -91,6 +104,53 @@ describe('dispatch — chromium-launch', () => {
     const handle = await resolve({ BROWSER_EXECUTABLE_PATH: '/opt/brave' }, {});
     expect(launchMock).toHaveBeenCalledOnce();
     expect(handle.ownership).toBe('launch');
+    expect(handle.kind).toBe('chromium-launch');
+  });
+
+  it('appends BROWSER_ARGS to Chromium launch args', async () => {
+    await resolve(
+      { BROWSER_EXECUTABLE_PATH: '/opt/brave', BROWSER_ARGS: '--a  --b' },
+      { args: ['--x'] },
+    );
+    expect(launchMock.mock.calls[0][0].launchOptions.args).toEqual(['--x', '--a', '--b']);
+  });
+});
+
+// ── firefox-launch (camoufox) ────────────────────────────────────────────────
+describe('dispatch — firefox-launch', () => {
+  it('BROWSER_CHANNEL=camoufox launches via camoufox-launch, ownership=launch, kind=firefox-launch', async () => {
+    const env = { BROWSER_CHANNEL: 'camoufox' };
+    const handle = await resolve(env, { headless: true, slowMo: 3 });
+
+    expect(launchMock).not.toHaveBeenCalled();
+    expect(camoufoxLaunchMock).toHaveBeenCalledOnce();
+    expect(camoufoxLaunchMock).toHaveBeenCalledWith({
+      executablePath: undefined,
+      launchOptions: { headless: true, slowMo: 3 },
+      env,
+    });
+    expect(handle.ownership).toBe('launch');
+    expect(handle.kind).toBe('firefox-launch');
+
+    const resolved = ndjsonLines().find((e) => e.event === 'browser.resolved');
+    expect(resolved).toMatchObject({ channel: 'camoufox', kind: 'firefox-launch', source: 'probe' });
+  });
+
+  it('BROWSER_CHANNEL=camoufox + BROWSER_EXECUTABLE_PATH passes the path through', async () => {
+    await resolve({ BROWSER_CHANNEL: 'camoufox', BROWSER_EXECUTABLE_PATH: '/opt/cf/camoufox-bin' }, {});
+    expect(camoufoxLaunchMock.mock.calls[0][0].executablePath).toBe('/opt/cf/camoufox-bin');
+  });
+
+  it('BROWSER_ARGS never reaches Camoufox', async () => {
+    await resolve({ BROWSER_CHANNEL: 'camoufox', BROWSER_ARGS: '--no-sandbox --disable-gpu' }, {});
+    const { launchOptions } = camoufoxLaunchMock.mock.calls[0][0];
+    expect(launchOptions.args).toBeUndefined();
+  });
+
+  it('launch errors propagate (no silent Chromium retry)', async () => {
+    camoufoxLaunchMock.mockRejectedValue(Object.assign(new Error('Camoufox is not available'), { code: 'BROWSER_NOT_FOUND' }));
+    await expect(resolve({ BROWSER_CHANNEL: 'camoufox' }, {})).rejects.toMatchObject({ code: 'BROWSER_NOT_FOUND' });
+    expect(launchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -116,6 +176,7 @@ describe('dispatch — cdp-server connect-only (BROWSER_CDP_URL)', () => {
     });
     expect(spawnMock).not.toHaveBeenCalled();
     expect(handle.ownership).toBe('connect-user');
+    expect(handle.kind).toBe('cdp-server');
 
     // close() must NOT kill anything (no spawnHandle in connect-only mode)
     await handle.close();
@@ -211,6 +272,7 @@ describe('dispatch — cloud-server routing', () => {
       contextOptions: {},
     });
     expect(handle.browser).toBeTruthy();
+    expect(handle.kind).toBe('cloud-server');
 
     await handle.close();
     expect(closeFn).toHaveBeenCalledOnce();
@@ -335,6 +397,7 @@ describe('dispatch — cdp-server ibr-owned spawn (probe hit)', () => {
 
     expect(handle.ownership).toBe('spawn-ibr');
     expect(handle.spawnHandle).toBeTruthy();
+    expect(handle.kind).toBe('cdp-server');
 
     await handle.close();
     expect(connectedClose).toHaveBeenCalledOnce();

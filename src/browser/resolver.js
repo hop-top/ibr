@@ -273,6 +273,7 @@ function stepLocalProbe(channelId, { platform = os.platform(), exists = fs.exist
 // ── [SECTION: LIFECYCLE_DISPATCH] ────────────────────────────────────────────
 // T-0025: chromium-launch via static playwright-launch import.
 // T-0030: cdp-server via lazy lightpanda-spawner + playwright-connect imports.
+// firefox-launch: lazy camoufox-launch (loads the user's camoufox on demand).
 //
 // playwright-launch is statically imported to preserve test timing assumptions
 // in test/unit/index.flags.test.js (lazy import would defer Playwright module
@@ -316,22 +317,42 @@ function splitOverrides(overrides = {}) {
   return { launchOptions, contextOptions };
 }
 
+/**
+ * Launch/connect per record.kind. The returned BrowserHandle carries `kind`
+ * (the engine family) so callers can tell Chromium from Camoufox.
+ */
 async function dispatch(record, overrides, env) {
+  const handle = await dispatchByKind(record, overrides, env);
+  handle.kind = record.kind;
+  return handle;
+}
+
+/** BROWSER_ARGS: extra Chromium flags from env (Chromium kinds only). */
+function withBrowserArgs(launchOptions, env) {
+  const extraArgs = env.BROWSER_ARGS ? env.BROWSER_ARGS.split(/\s+/).filter(Boolean) : [];
+  if (!extraArgs.length) return launchOptions;
+  return { ...launchOptions, args: [...(launchOptions.args || []), ...extraArgs] };
+}
+
+async function dispatchByKind(record, overrides, env) {
   const { launchOptions, contextOptions } = splitOverrides(overrides);
 
-  // BROWSER_ARGS: inject extra Chromium flags from env
-  if (env.BROWSER_ARGS) {
-    const extraArgs = env.BROWSER_ARGS.split(/\s+/).filter(Boolean);
-    if (extraArgs.length) {
-      launchOptions.args = [...(launchOptions.args || []), ...extraArgs];
-    }
+  if (record.kind === 'firefox-launch') {
+    const camoufox = await import('./launchers/camoufox-launch.js');
+    const handle = await camoufox.launch({
+      executablePath: record.executablePath ?? undefined,
+      launchOptions,
+      env,
+    });
+    handle.ownership = 'launch';
+    return handle;
   }
 
   if (record.kind === 'chromium-launch') {
     const handle = await playwrightLaunch.launch({
       executablePath: record.executablePath ?? undefined,
       channel: record.channel ?? undefined,
-      launchOptions,
+      launchOptions: withBrowserArgs(launchOptions, env),
     });
     handle.ownership = 'launch';
     return handle;
