@@ -75,7 +75,41 @@ function anchorsFromArgv(argv1) {
   return anchors;
 }
 
-const defaultResolveBare = (spec) => createRequire(import.meta.url).resolve(spec);
+/**
+ * Global npm `node_modules` dirs where `npm i -g camoufox` may have landed,
+ * for ibr run from a checkout (not a sibling of the global install). Derived
+ * without spawning npm: the node binary's prefix (as invoked and resolved),
+ * an npm prefix from env, then per-platform defaults.
+ */
+export function globalNodeModulesRoots({
+  execPath = process.execPath,
+  env = process.env,
+  platform = os.platform(),
+  realpath = fs.realpathSync,
+} = {}) {
+  const roots = [];
+  const fromPrefix = (prefix) =>
+    platform === 'win32' ? path.join(prefix, 'node_modules') : path.join(prefix, 'lib', 'node_modules');
+  const fromBinary = (bin) =>
+    fromPrefix(platform === 'win32' ? path.dirname(bin) : path.dirname(path.dirname(bin)));
+
+  if (execPath) {
+    roots.push(fromBinary(execPath));
+    try { roots.push(fromBinary(realpath(execPath))); } catch { /* unresolved only */ }
+  }
+  for (const prefix of [env.npm_config_prefix, env.NPM_CONFIG_PREFIX]) {
+    if (prefix) roots.push(fromPrefix(prefix));
+  }
+  if (platform === 'win32') {
+    if (env.APPDATA) roots.push(path.join(env.APPDATA, 'npm', 'node_modules'));
+  } else {
+    if (platform === 'darwin') roots.push('/opt/homebrew/lib/node_modules');
+    roots.push('/usr/local/lib/node_modules', '/usr/lib/node_modules');
+  }
+  return [...new Set(roots)];
+}
+
+const defaultResolveBare =(spec) => createRequire(import.meta.url).resolve(spec);
 
 function resolveFrom(anchorDir, request) {
   return createRequire(path.join(anchorDir, 'noop.js')).resolve(request);
@@ -102,7 +136,9 @@ function packageDirOf(file) {
  *
  * Order: CAMOUFOX_MODULE_PATH (package dir), bare `import('camoufox')`,
  * then the node_modules dir containing ibr's unresolved bin path
- * (covers `npm link`ed ibr beside a global camoufox).
+ * (covers `npm link`ed ibr beside a global camoufox), then global npm
+ * roots (covers ibr run from a checkout).
+ * @param {string[]} [opts.globalRoots]  global node_modules dirs to try last
  *
  * @param {object}   [opts]
  * @param {object}   [opts.env]
@@ -118,6 +154,7 @@ export async function locateCamoufox({
   resolveBare = defaultResolveBare,
   nodeVersion = process.versions.node,
   argv1 = process.argv[1],
+  globalRoots = globalNodeModulesRoots({ env }),
 } = {}) {
   if (!nodeSupported(nodeVersion)) return null;
 
@@ -136,7 +173,7 @@ export async function locateCamoufox({
     try { file = resolveBare('camoufox'); } catch { /* package dir unknown */ }
     return { mod, file };
   });
-  for (const anchor of anchorsFromArgv(argv1)) {
+  for (const anchor of [...anchorsFromArgv(argv1), ...globalRoots]) {
     attempts.push(byFile(() => resolveFrom(anchor, 'camoufox')));
   }
 

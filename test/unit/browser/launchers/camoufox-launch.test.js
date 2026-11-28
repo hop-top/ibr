@@ -16,6 +16,7 @@ import {
   launchFileFor,
   locateCamoufox,
   describeInstall,
+  globalNodeModulesRoots,
 } from '../../../../src/browser/launchers/camoufox-launch.js';
 
 const NODE_OK = '22.15.0';
@@ -158,6 +159,50 @@ describe('loadCamoufox()', () => {
       argv1: path.join(nm, '.bin', 'ibr'),
     });
     expect(got).toBe(mod);
+  });
+
+  it('falls back to a global npm root when ibr runs from a checkout', async () => {
+    const root = mkdirp(tmp, 'global', 'lib', 'node_modules');
+    const pkgDir = mkdirp(root, 'camoufox');
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'camoufox', main: 'dist/index.js' }));
+    const main = touch(path.join(pkgDir, 'dist', 'index.js'));
+    const mod = fakeModule();
+    const importer = vi.fn(async (spec) => {
+      if (spec === pathToFileURL(main).href) return mod;
+      throw Object.assign(new Error('not found'), { code: 'ERR_MODULE_NOT_FOUND' });
+    });
+
+    const got = await locateCamoufox({
+      env: {},
+      importer,
+      nodeVersion: NODE_OK,
+      argv1: path.join(tmp, 'checkout', 'src', 'index.js'),
+      globalRoots: [path.join(tmp, 'empty-root'), root],
+    });
+    expect(got.module).toBe(mod);
+    expect(got.packageDir).toBe(pkgDir);
+  });
+
+  it('derives global npm roots from the node binary, npm prefix env and platform defaults', () => {
+    const roots = globalNodeModulesRoots({
+      execPath: '/opt/tools/node/22.15.0/bin/node',
+      env: { npm_config_prefix: '/custom/prefix' },
+      platform: 'darwin',
+      realpath: (p) => p,
+    });
+    expect(roots).toContain('/opt/tools/node/22.15.0/lib/node_modules');
+    expect(roots).toContain('/custom/prefix/lib/node_modules');
+    expect(roots).toContain('/opt/homebrew/lib/node_modules');
+    expect(roots).toContain('/usr/local/lib/node_modules');
+    expect(new Set(roots).size).toBe(roots.length);
+
+    const win = globalNodeModulesRoots({
+      execPath: 'C:\\node\\node.exe',
+      env: { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' },
+      platform: 'win32',
+      realpath: (p) => p,
+    });
+    expect(win).toContain(path.join('C:\\Users\\u\\AppData\\Roaming', 'npm', 'node_modules'));
   });
 
   it('returns null when the module is absent everywhere', async () => {
