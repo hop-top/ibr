@@ -10,12 +10,18 @@ const FIXTURES_DIR = path.resolve(__dirname, '../fixtures/html');
  * Start a static HTTP server that serves files from test/fixtures/html/.
  * Binds to OS-assigned port 0.
  *
+ * By default a request is served the fixture named by its path's basename
+ * (query ignored). `routes` maps an exact request path to a fixture file,
+ * for pages whose real path has no .html basename (e.g. /search/advanced).
+ *
+ * @param {{ routes?: Record<string, string> }} [opts]
  * @returns {Promise<{ baseUrl: string, close: () => void }>}
  */
-export function startStaticServer() {
+export function startStaticServer({ routes = {} } = {}) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const filename = path.basename(req.url.split('?')[0]);
+      const reqPath = req.url.split('?')[0];
+      const filename = routes[reqPath] ?? path.basename(reqPath);
       const filePath = path.join(FIXTURES_DIR, filename);
 
       if (!filename || !fs.existsSync(filePath)) {
