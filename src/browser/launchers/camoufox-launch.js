@@ -88,10 +88,12 @@ export function globalNodeModulesRoots({
   realpath = fs.realpathSync,
 } = {}) {
   const roots = [];
+  // Target platform's separators, not the host's (tests run cross-platform).
+  const p = platform === 'win32' ? path.win32 : path.posix;
   const fromPrefix = (prefix) =>
-    platform === 'win32' ? path.join(prefix, 'node_modules') : path.join(prefix, 'lib', 'node_modules');
+    platform === 'win32' ? p.join(prefix, 'node_modules') : p.join(prefix, 'lib', 'node_modules');
   const fromBinary = (bin) =>
-    fromPrefix(platform === 'win32' ? path.dirname(bin) : path.dirname(path.dirname(bin)));
+    fromPrefix(platform === 'win32' ? p.dirname(bin) : p.dirname(p.dirname(bin)));
 
   if (execPath) {
     roots.push(fromBinary(execPath));
@@ -101,7 +103,7 @@ export function globalNodeModulesRoots({
     if (prefix) roots.push(fromPrefix(prefix));
   }
   if (platform === 'win32') {
-    if (env.APPDATA) roots.push(path.join(env.APPDATA, 'npm', 'node_modules'));
+    if (env.APPDATA) roots.push(p.join(env.APPDATA, 'npm', 'node_modules'));
   } else {
     if (platform === 'darwin') roots.push('/opt/homebrew/lib/node_modules');
     roots.push('/usr/local/lib/node_modules', '/usr/lib/node_modules');
