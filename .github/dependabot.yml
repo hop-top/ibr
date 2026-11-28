@@ -32,6 +32,10 @@ updates:
   # playwright is held below 1.63: Camoufox (optional, user-installed) peers
   # on playwright-core <1.63, and ibr drives it with its own playwright. Lift
   # the ignore when Camoufox raises its ceiling.
+  # better-sqlite3 is held below 13: 13 has no install script and relies on
+  # `gypfile: false`, which npm 10 (bundled with Node 22) ignores during
+  # `npm ci`, so it compiles from source and fails on windows-latest. Lift
+  # when Node 22's npm handles it or CI drops npm 10.
   - package-ecosystem: npm
     directories:
       - "/"
@@ -43,6 +47,8 @@ updates:
     ignore:
       - dependency-name: "playwright"
         versions: [">=1.63.0"]
+      - dependency-name: "better-sqlite3"
+        versions: [">=13.0.0"]
     rebase-strategy: disabled
     groups:
       npm-security:
