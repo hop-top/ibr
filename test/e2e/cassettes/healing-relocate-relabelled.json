@@ -1,0 +1,5 @@
+[
+  "{\"url\": \"{SERVER_URL}/relabelled-select.html\", \"instructions\": [{\"name\": \"click\", \"prompt\": \"click the combobox 'Field to search'\"}]}",
+  "{\"elements\": [{\"role\": \"combobox\", \"name\": \"Field to search\"}], \"type\": \"click\"}",
+  "{\"elements\": [{\"role\": \"combobox\", \"name\": \"Field\"}], \"type\": \"click\"}"
+]
