@@ -35,7 +35,9 @@ import {
   readFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
 } from 'node:fs';
+import yaml from 'js-yaml';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -85,7 +87,8 @@ function startXrrReplayServer(cassetteDir, vars = {}) {
     }
 
     let body = '';
-    req.on('data', c => { body += c; });
+    const diagChunks = [];
+    req.on('data', c => { diagChunks.push(Buffer.from(c)); body += c; });
     req.on('end', async () => {
       const port = server.address().port;
       const url = makeRequestUrl(
@@ -113,6 +116,45 @@ function startXrrReplayServer(cassetteDir, vars = {}) {
         );
         res.end(respBody);
       } catch {
+        // TEMP diagnostic: report what differs from the recorded bodies.
+        try {
+          const raw = Buffer.concat(diagChunks);
+          const exact = raw.toString('utf8');
+          const sizes = diagChunks.map(b => b.length);
+          let off = 0;
+          const splitBoundaries = [];
+          for (const b of diagChunks.slice(0, -1)) {
+            off += b.length;
+            if (off < raw.length && (raw[off] & 0xc0) === 0x80) splitBoundaries.push(off);
+          }
+          const diag = {
+            dir: cassetteDir.split(/[\\/]/).pop(),
+            chunkSizes: sizes,
+            splitBoundaries,
+            fffdInBody: (body.match(/�/g) || []).length,
+            fffdInExact: (exact.match(/�/g) || []).length,
+            bodyEqualsExact: body === exact,
+            len: body.length,
+            hasCR: body.includes('\r') || body.includes('\\r'),
+            recorded: [],
+          };
+          for (const f of readdirSync(cassetteDir).filter(n => n.endsWith('.req.yaml'))) {
+            const rec = yaml.load(readFileSync(resolve(cassetteDir, f), 'utf8')).payload.body;
+            let i = 0;
+            while (i < rec.length && i < body.length && rec[i] === body[i]) i++;
+            diag.recorded.push({
+              f,
+              len: rec.length,
+              firstDiff: i,
+              exactMatchesRecorded: exact === rec,
+              rec: JSON.stringify(rec.slice(Math.max(0, i - 120), i + 200)),
+              got: JSON.stringify(body.slice(Math.max(0, i - 120), i + 200)),
+            });
+          }
+          process.stderr.write(`\nXRR-MISS-DIAG ${JSON.stringify(diag)}\n`);
+        } catch (e) {
+          process.stderr.write(`\nXRR-MISS-DIAG failed: ${e.stack}\n`);
+        }
         res.writeHead(500, {
           'Content-Type': 'application/json',
         });
