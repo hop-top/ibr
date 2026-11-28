@@ -11,7 +11,7 @@ to extract the latest papers on "browser agents" every morning.
 ## Instructions
 
 ```bash
-ibr tool arxiv --param query="cat:cs.AI AND browser agents" --param count=5
+ibr tool arxiv --param query="cat:cs.AI AND browser agents" --param max_results=5
 ```
 
 ## Augmentations
@@ -26,7 +26,7 @@ ibr tool arxiv --param query="cat:cs.AI AND browser agents" --param count=5
 - [business-manager.test.js](../../test/e2e/showcase/business-manager.test.js) —
   `it('068: ArXiv AI Research Feed (arxiv tool)')` — cassette-backed
   (`showcase-068-arxiv-tool`), invokes `ibr tool arxiv --param
-  query="cat:cs.AI AND browser agents" --param count=2`. Proves the `arxiv` tool
+  query="cat:cs.AI AND browser agents" --param max_results=2`. Proves the `arxiv` tool
   subcommand parses its params and the run completes (exit 0).
 - Gated: `test/e2e/**` excluded unless a real Playwright Chromium launches
   ([vitest.config.js](../../test/vitest.config.js)); browser is real, only the AI

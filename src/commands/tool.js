@@ -25,7 +25,7 @@
  *   - {{param}} → value from --param param=value
  *   - Missing required param → error
  *   - Missing optional param with default → default value
- *   - Extra --param values not declared in params → allowed (passed through)
+ *   - --param key not declared in params → error naming the valid params
  *   - An instruction step whose placeholders all resolve empty or unset is
  *     dropped, so optional params need no "if {{x}} is not empty" wording
  */
@@ -208,6 +208,15 @@ export function parseToolArgs(args) {
  * @returns {Record<string,string>} Merged params with defaults applied
  */
 export function resolveParams(paramDefs, supplied) {
+  const declared = (paramDefs ?? []).map(def => def.name);
+  for (const key of Object.keys(supplied)) {
+    if (!declared.includes(key)) {
+      throw new Error(
+        `Unknown param: ${key}. ` +
+        `Valid params: ${declared.length ? declared.join(', ') : '(none)'}.`
+      );
+    }
+  }
   const resolved = { ...supplied };
   for (const def of paramDefs ?? []) {
     const { name, required, default: dflt } = def;

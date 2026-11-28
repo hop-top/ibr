@@ -77,7 +77,7 @@ On failure, ibr emits one JSON object to stderr (prefixed by a leading newline):
 
 | Error Code | Trigger |
 |------------|---------|
-| `CONFIG_ERROR` | Missing prompt/URL, invalid flag, bad env var, missing `--param` |
+| `CONFIG_ERROR` | Missing prompt/URL, invalid flag, bad env var, missing or unknown `--param` |
 | `AI_PARSE_ERROR` | AI returned unparseable response |
 | `RUNTIME_ERROR` | Browser launch/action failed during execution (`step`/`action` when known) |
 | `ROBOTS_DISALLOWED` | robots.txt check failed (`--obey-robots` / `OBEY_ROBOTS=true`) |
@@ -362,6 +362,11 @@ ibr tool arxiv --param query="LLM agents" \
 Missing required param → exit 1 **before** browser launch:
 ```json
 {"error":{"code":"CONFIG_ERROR","message":"Missing required param: query. Pass it with --param query=<value>."}}
+```
+
+Unknown param key → same exit 1 / `CONFIG_ERROR`, naming the valid params:
+```json
+{"error":{"code":"CONFIG_ERROR","message":"Unknown param: count. Valid params: query, max_results, category."}}
 ```
 
 List available tools (machine-readable):

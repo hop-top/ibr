@@ -12,7 +12,7 @@ I need to confirm if a specific laptop has overheating issues. I use the
 ## Instructions
 
 ```bash
-ibr tool amazon --param query="macbook pro m3 overheating" --param count=1
+ibr tool amazon --param query="macbook pro m3 overheating" --param max_results=1
 ```
 
 ## Augmentations
@@ -50,7 +50,7 @@ Related tool story: [049 — amazon tool](049-tool-amazon.md) (the underlying
 - Review extraction — the story is about pulling reviews mentioning "heat" /
   "fan", but the test extracts a **product title**, not reviews. No review
   content, filtering, or summary is exercised.
-- The `ibr tool amazon --param query=… --param count=1` tool path the narrative
+- The `ibr tool amazon --param query=… --param max_results=1` tool path the narrative
   uses (cross-ref story 049), rather than a bare `/dp/…` URL.
 - Review-isolation augmentation (`{"isolate": ["#customerReviews", …]}`) effect.
 - A non-empty cassette pinning a real extracted value instead of the

@@ -12,10 +12,10 @@ to compare prices on eBay US and eBay UK.
 
 ```bash
 # Search eBay US
-ibr tool ebay --param query="vintage rolex datejust" --param domain="ebay.com"
+ibr tool ebay --param query="vintage rolex datejust" --param country=com
 
 # Search eBay UK
-ibr tool ebay --param query="vintage rolex datejust" --param domain="ebay.co.uk"
+ibr tool ebay --param query="vintage rolex datejust" --param country=co.uk
 ```
 
 ## Augmentations
@@ -46,7 +46,7 @@ ibr tool ebay --param query="vintage rolex datejust" --param domain="ebay.co.uk"
 **Expected E2E coverage for full criteria**
 
 - Multi-domain price comparison (`ebay.com` vs `ebay.co.uk`) and the `ebay`
-  tool path — the test uses a bare item URL, not `ibr tool ebay --param domain=…`
+  tool path — the test uses a bare item URL, not `ibr tool ebay --param country=…`
   as the narrative describes.
 - Sponsored-removal augmentation (`{"remove": [".s-item__sep", …]}`) effect.
 - Assert an actual extracted price rather than replaying an empty `[]`; a

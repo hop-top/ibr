@@ -95,7 +95,7 @@ instructions:
     ai = await startFromCassette('showcase-068-arxiv-tool');
     
     const result = await runIbr(
-      ['tool', 'arxiv', '--param', 'query=cat:cs.AI AND browser agents', '--param', 'count=2'],
+      ['tool', 'arxiv', '--param', 'query=cat:cs.AI AND browser agents', '--param', 'max_results=2'],
       { 
         ...TEST_ENV, 
         OPENAI_BASE_URL: ai.baseUrl,

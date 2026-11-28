@@ -252,6 +252,9 @@ ibr tool <name> [--param key=value ...]
 ibr tool --list                           # list available tools
 ```
 
+A `--param` key the tool does not declare is rejected (exit 1, `CONFIG_ERROR`,
+message lists the valid params).
+
 ### Built-in Tools
 
 | Tool | Required Params | Optional Params |
