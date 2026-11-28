@@ -19,7 +19,31 @@
 import { DomSimplifier } from '../DomSimplifier.js';
 import { resolveBrowser } from '../browser/index.js';
 import { AnnotationService } from '../services/AnnotationService.js';
+import { CliError } from '../utils/cliErrors.js';
 import logger from '../utils/logger.js';
+
+/** URL placeholder meaning "use the page already open in the browser". */
+export const CURRENT_URL = 'current';
+
+/**
+ * Fail fast when `current` is requested with BROWSER_REUSE_PAGE but there is
+ * no open page at BROWSER_TAB_INDEX to reuse (e.g. a freshly launched browser
+ * instead of one attached via BROWSER_CDP_URL). Without this guard the literal
+ * string "current" is handed to page.goto().
+ *
+ * @param {{ url: string, reusePage: boolean, openPages: number, tabIndex: number }} opts
+ * @throws {CliError} CONFIG_ERROR
+ */
+export function assertReusablePage({ url, reusePage, openPages, tabIndex }) {
+  if (url !== CURRENT_URL || !reusePage || openPages > tabIndex) return;
+  throw new CliError(
+    'CONFIG_ERROR',
+    `URL "current" needs a connected browser with an open page to reuse, ` +
+    `but there is no page at BROWSER_TAB_INDEX=${tabIndex} (${openPages} open). ` +
+    'Set BROWSER_CDP_URL to a running browser (started with --remote-debugging-port) ' +
+    'that has the page open, or pass a real URL instead of "current".'
+  );
+}
 
 /**
  * Parse argv flags for the snap subcommand.
@@ -119,6 +143,9 @@ export async function runDomCommand(args, browserConfig = {}) {
       ?? await browser.newContext();
     const existingPages = reusePage ? context.pages() : [];
     const tabIndex = parseInt(process.env.BROWSER_TAB_INDEX || '0', 10);
+    assertReusablePage({
+      url: opts.url, reusePage, openPages: existingPages.length, tabIndex,
+    });
     const page = existingPages.length > tabIndex
       ? existingPages[tabIndex]
       : await context.newPage();
@@ -126,7 +153,7 @@ export async function runDomCommand(args, browserConfig = {}) {
     // Skip navigation when reusing page and URL is current page or omitted
     const currentUrl = page.url();
     const skipNav = reusePage && existingPages.length > tabIndex
-      && (opts.url === currentUrl || opts.url === 'current');
+      && (opts.url === currentUrl || opts.url === CURRENT_URL);
     if (skipNav) {
       logger.debug('snap: reusing current page', { url: currentUrl });
     } else {
