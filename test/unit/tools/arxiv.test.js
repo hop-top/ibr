@@ -32,11 +32,10 @@ describe('arxiv tool category', () => {
     expect(tool.instructions.join('\n')).not.toMatch(/category/i);
   });
 
-  it('extraction steps unchanged', () => {
+  it('single extraction step: count and fields together', () => {
     const { tool } = loadAndBuildPrompt('arxiv', { query: 'llm', category: 'cs.AI' });
     expect(tool.instructions).toEqual([
-      'extract up to 5 papers from the results list',
-      'for each paper extract title, authors (as a list), abstract, and arXiv URL',
+      'extract up to 5 papers from the results list; for each include title, authors (as a list), abstract, and arXiv URL',
     ]);
   });
 });
