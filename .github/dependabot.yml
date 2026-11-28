@@ -1,0 +1,77 @@
+# Org policy (hop-top/.github templates/dependabot.yml).
+#
+# Version updates: one PR at a time across every ecosystem. All entries join
+#   the `dependencies` multi-ecosystem group (open-pull-requests-limit 1);
+#   while its PR is open, Dependabot updates that PR instead of opening
+#   another. Sets that must move together (vitest + @vitest/*) therefore land
+#   in the same PR. Weekly, Monday 06:00.
+# Cooldown: a new release is proposed only once it is 14 days old (the
+#   dependency age gate). Owned packages (@hop-top/*) are excluded, as they
+#   are from the age gate. It holds back version updates only.
+# Security updates: immediate (cooldown never applies); one grouped PR per
+#   ecosystem. Needs the repo setting "Dependabot security updates".
+# rebase-strategy disabled: an open PR is not rebased, and its CI not
+#   re-run, each time main moves. Comment `@dependabot rebase` on a PR to
+#   refresh it. This applies to security PRs as well.
+# Schedule, PR limit and commit prefix live on the group; a group-only key
+#   on an entry is a configuration error.
+version: 2
+
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: "build(deps):"
+
+updates:
+  # Root package (package-lock.json).
+  # playwright is held below 1.63: Camoufox (optional, user-installed) peers
+  # on playwright-core <1.63, and ibr drives it with its own playwright. Lift
+  # the ignore when Camoufox raises its ceiling.
+  - package-ecosystem: npm
+    directories:
+      - "/"
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    cooldown:
+      default-days: 14
+      exclude: ["@hop-top/*"]
+    ignore:
+      - dependency-name: "playwright"
+        versions: [">=1.63.0"]
+    rebase-strategy: disabled
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # Benchmark image (bench/Dockerfile).
+  - package-ecosystem: docker
+    directories:
+      - "/bench"
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    cooldown:
+      default-days: 14
+    rebase-strategy: disabled
+    groups:
+      docker-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    cooldown:
+      default-days: 14
+    rebase-strategy: disabled
+    groups:
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
