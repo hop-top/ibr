@@ -1,5 +1,4 @@
 import dotenv from 'dotenv';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createAIProvider } from './ai/provider.js';
@@ -12,6 +11,7 @@ import { loadAndBuildPrompt, listTools, parseToolArgs } from './commands/tool.js
 import { wsmAdapter } from './services/WsmAdapter.js';
 import { infraManager } from './browser/resolvers/InfraManager.js';
 import { CliError, ensureCliError, serializeCliError } from './utils/cliErrors.js';
+import { readPromptFromStdin } from './utils/stdinPrompt.js';
 import { fatalExit } from './utils/fatalExit.js';
 import { createUpgrader } from './utils/upgrader.js';
 import { resolveBrowser } from './browser/index.js';
@@ -109,32 +109,6 @@ function getBrowserConfig(interactive = false) {
 
 function emitStructuredError(error) {
   fs.writeSync(process.stderr.fd, `\n${JSON.stringify(serializeCliError(error))}\n`);
-}
-
-async function readPromptFromStdin() {
-  const stat = fs.fstatSync(0);
-  const hasPipedInput = stat.isFIFO() || stat.isFile() || stat.isSocket();
-
-  if (process.stdin.isTTY || !hasPipedInput) {
-    return '';
-  }
-
-  const stdinReady = await Promise.race([
-    once(process.stdin, 'readable').then(() => true),
-    once(process.stdin, 'end').then(() => true),
-    new Promise((resolve) => setTimeout(() => resolve(false), 50)),
-  ]);
-
-  if (!stdinReady) {
-    return '';
-  }
-
-  const chunks = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(chunk);
-  }
-
-  return Buffer.concat(chunks).toString('utf8').trim();
 }
 
 function parseExecutionTimeoutMs() {
