@@ -13,4 +13,4 @@ params:
 # advanced search: an empty category term is ignored by arXiv
 url: "https://arxiv.org/search/advanced?advanced=1&terms-0-operator=AND&terms-0-field=all&terms-0-term={{query}}&terms-1-operator=AND&terms-1-field=cross_list_category&terms-1-term={{category}}"
 instructions:
-  - extract up to {{max_results}} papers from the results list; for each include title, authors (as a list), abstract, and arXiv URL
+  - extract up to {{max_results}} papers from the results list as a list of objects, each with title, authors (as a list), abstract, and arXiv URL
