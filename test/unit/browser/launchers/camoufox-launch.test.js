@@ -202,7 +202,8 @@ describe('loadCamoufox()', () => {
       platform: 'win32',
       realpath: (p) => p,
     });
-    expect(win).toContain(path.join('C:\\Users\\u\\AppData\\Roaming', 'npm', 'node_modules'));
+    expect(win).toContain('C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules');
+    expect(win).toContain('C:\\node\\node_modules');
   });
 
   it('returns null when the module is absent everywhere', async () => {
