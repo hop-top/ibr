@@ -14,6 +14,5 @@ url: "https://{{lang}}.wikipedia.org/wiki/{{topic}}"
 instructions:
   - navigate to the article page; if redirected, accept the redirect
   - extract the introductory summary (the paragraphs before the first section heading)
-  - if section param is not empty, locate the section with heading matching {{section}}
-    and extract its full text content
+  - locate the section with heading matching {{section}} and extract its full text content
   - return topic, url, summary, and (if requested) the section text

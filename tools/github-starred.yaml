@@ -13,5 +13,5 @@ params:
 url: "https://github.com/{{username}}?tab=stars"
 instructions:
   - navigate to https://github.com/{{username}}?tab=stars and wait for the page to load
-  - if {{query}} is non-empty, locate the filter/search box on the stars page, type {{query}} into it, and wait for results to update
+  - locate the filter/search box on the stars page, type {{query}} into it, and wait for results to update
   - extract the top {{count}} starred repositories; for each include name, description, primary language, and star count

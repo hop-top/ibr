@@ -561,6 +561,9 @@ instructions:
 ```
 
 `{{param}}` placeholders are interpolated in both `url` and `instructions`.
+An instruction step whose placeholders all resolve to an empty or unset value is
+dropped, so a step that only uses an optional param (e.g. `select {{category}}`)
+runs only when that param has a value — no "if {{x}} is not empty" wording needed.
 Missing required params → non-zero exit with a clear error before the browser starts.
 
 ### VCR Test Record Mode

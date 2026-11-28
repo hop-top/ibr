@@ -15,8 +15,7 @@ params:
     default: "5"
 url: "https://www.reddit.com/search/?q={{query}}&sort={{sort}}"
 instructions:
-  - if subreddit param is non-empty, navigate to
-    https://www.reddit.com/r/{{subreddit}}/search/?q={{query}}&sort={{sort}} instead
+  - navigate to the search page of r/{{subreddit}} with the same query and sort instead
   - wait for search results to load
   - extract the top {{max_results}} results; for each result include title, subreddit,
     score, comment_count, url, and snippet
