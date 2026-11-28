@@ -364,6 +364,47 @@ describe('loadAndBuildPrompt', () => {
     expect(() => loadAndBuildPrompt(toolPath, {}))
       .toThrow('Missing required param: query');
   });
+
+  describe('IBR_TOOL_BASE_URL', () => {
+    let saved;
+    beforeEach(() => { saved = process.env.IBR_TOOL_BASE_URL; });
+    afterEach(() => {
+      if (saved === undefined) delete process.env.IBR_TOOL_BASE_URL;
+      else process.env.IBR_TOOL_BASE_URL = saved;
+    });
+
+    it('replaces scheme + host, keeps path and query byte-for-byte', () => {
+      process.env.IBR_TOOL_BASE_URL = 'http://127.0.0.1:8080';
+      const { tool, prompt } = loadAndBuildPrompt('arxiv', { query: '"a b" OR c' });
+      expect(tool.url).toBe(
+        'http://127.0.0.1:8080/search/advanced?advanced=1&terms-0-operator=AND' +
+        '&terms-0-field=all&terms-0-term="a b" OR c&terms-1-operator=AND' +
+        '&terms-1-field=cross_list_category&terms-1-term='
+      );
+      expect(prompt).toContain(`url: ${tool.url}`);
+    });
+
+    it('prefixes a base path and ignores a trailing slash', () => {
+      process.env.IBR_TOOL_BASE_URL = 'http://localhost:9/mirror/';
+      const { tool } = loadAndBuildPrompt('arxiv', { query: 'llm' });
+      expect(tool.url).toMatch(/^http:\/\/localhost:9\/mirror\/search\/advanced\?advanced=1&/);
+    });
+
+    it('unset or empty leaves the tool url unchanged', () => {
+      delete process.env.IBR_TOOL_BASE_URL;
+      const unset = loadAndBuildPrompt('arxiv', { query: 'llm' }).tool.url;
+      process.env.IBR_TOOL_BASE_URL = '';
+      const empty = loadAndBuildPrompt('arxiv', { query: 'llm' }).tool.url;
+      expect(unset).toMatch(/^https:\/\/arxiv\.org\/search\/advanced\?/);
+      expect(empty).toBe(unset);
+    });
+
+    it('rejects a value that is not an absolute http(s) URL', () => {
+      process.env.IBR_TOOL_BASE_URL = 'localhost:8080';
+      expect(() => loadAndBuildPrompt('arxiv', { query: 'llm' }))
+        .toThrow('IBR_TOOL_BASE_URL must be an absolute http(s) URL');
+    });
+  });
 });
 
 // ─── listTools ────────────────────────────────────────────────────────────────

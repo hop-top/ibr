@@ -323,8 +323,30 @@ export function buildPrompt(tool) {
   return lines.join('\n');
 }
 
+const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i;
+
+/**
+ * Point a tool URL at another host: replace its scheme + host (+ port) with
+ * `baseUrl` and keep path, query and fragment byte-for-byte. A path in
+ * `baseUrl` is prefixed to the tool's path. Empty `baseUrl` → no change.
+ *
+ * @param {string|undefined} url  Interpolated tool URL
+ * @param {string|undefined} baseUrl  e.g. http://127.0.0.1:8080
+ * @returns {string|undefined}
+ */
+export function rebaseToolUrl(url, baseUrl) {
+  if (!url || !baseUrl) return url;
+  if (!/^https?:\/\/[^/?#]+/i.test(baseUrl)) {
+    throw new Error(
+      `IBR_TOOL_BASE_URL must be an absolute http(s) URL (got: ${baseUrl}).`
+    );
+  }
+  return url.replace(ORIGIN, baseUrl.replace(/\/+$/, ''));
+}
+
 /**
  * Load a tool, interpolate params, and return the prompt string.
+ * IBR_TOOL_BASE_URL, when set, rebases the tool URL (see rebaseToolUrl).
  *
  * @param {string} nameOrPath  Tool name or file path
  * @param {Record<string,string>} params  Param values from --param flags
@@ -348,7 +370,9 @@ export function loadAndBuildPrompt(nameOrPath, params) {
   // Interpolate all string fields
   const interpolated = {
     ...tool,
-    url: tool.url ? interpolate(tool.url, resolvedParams) : undefined,
+    url: tool.url
+      ? rebaseToolUrl(interpolate(tool.url, resolvedParams), process.env.IBR_TOOL_BASE_URL)
+      : undefined,
     instructions: Array.isArray(tool.instructions)
       ? renderInstructions(tool.instructions, resolvedParams)
       : [],
