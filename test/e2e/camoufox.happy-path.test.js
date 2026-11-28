@@ -103,6 +103,7 @@ function resolvedEvent(stderr) {
     try {
       const { resolveBrowser } = await import('../../src/browser/index.js');
       handle = await resolveBrowser(envWithoutChannel({ BROWSER_CHANNEL: 'camoufox' }), {
+        headless: true,
         timeout: Number(LAUNCH_TIMEOUT_MS),
       });
     } finally {
