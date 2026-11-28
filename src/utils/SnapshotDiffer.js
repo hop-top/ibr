@@ -91,20 +91,44 @@ function diffAttrs(prev, curr) {
 // ─── ARIA mode helpers ───────────────────────────────────────────────────────
 
 /**
- * Extract a stable key from an ariaSnapshot line (role + name when present).
- * Lines look like: "- role 'name': text" or "- role:" or indented variants.
- * Returns the raw line as fallback — good enough for exact-match detection.
+ * Base identity of an ariaSnapshot line: role + name when present.
+ * Playwright emits double-quoted names ("- button "Submit" [checked]");
+ * single quotes are accepted too. Role-only lines ("- list:") key on role.
+ * Unparseable lines (e.g. "- /url: x") fall back to the trimmed line.
  * @param {string} line
  * @returns {string}
  */
-function ariaLineKey(line) {
-  // Match patterns: "- button 'Submit'" or "- heading 'Title' [level=2]"
-  const m = line.match(/^\s*-\s+(\w[\w-]*)\s+'([^']+)'/);
-  if (m) return `${m[1]}:'${m[2]}'`;
-  // Match "- role:" without a name
-  const r = line.match(/^\s*-\s+(\w[\w-]*):/);
-  if (r) return r[1];
-  return line;
+function ariaBaseKey(line) {
+  const m = line.match(/^\s*-\s+([\w-]+)(?:\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)'))?/);
+  if (!m) return line.trim();
+  const name = m[2] !== undefined ? m[2] : m[3];
+  return name !== undefined ? `${m[1]}:${JSON.stringify(name)}` : m[1];
+}
+
+/**
+ * Build unique keys for every line: ancestor path (by indent) + base key +
+ * occurrence index among same-path siblings with equal base key. Mirrors the
+ * dom-mode path scheme so duplicate roles/names do not collide.
+ * @param {string[]} lines
+ * @returns {Map<string, string>} key -> line
+ */
+function ariaLineKeys(lines) {
+  const keys = new Map();
+  const counts = new Map();
+  const stack = []; // [{indent, seg}]
+  for (const line of lines) {
+    const indent = line.match(/^\s*/)[0].length;
+    while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+    const path = stack.map(e => e.seg).join('/');
+    const base = ariaBaseKey(line);
+    const slot = `${path}>${base}`;
+    const n = counts.get(slot) || 0;
+    counts.set(slot, n + 1);
+    const seg = `${base}#${n}`;
+    keys.set(`${path}>${seg}`, line);
+    stack.push({ indent, seg });
+  }
+  return keys;
 }
 
 /**
@@ -121,8 +145,8 @@ function diffAriaSnapshots(prevSnap, currSnap) {
   const currSet = new Set(currLines);
 
   // Build key → line maps for modified detection
-  const prevKeys = new Map(prevLines.map(l => [ariaLineKey(l), l]));
-  const currKeys = new Map(currLines.map(l => [ariaLineKey(l), l]));
+  const prevKeys = ariaLineKeys(prevLines);
+  const currKeys = ariaLineKeys(currLines);
 
   const added = [];
   const removed = [];

@@ -139,6 +139,41 @@ describe('SnapshotDiffer.computeDiff — aria mode', () => {
     expect(r.removed).toEqual([]);
   });
 
+  it('reports a double-quoted named line with changed state as modified', () => {
+    const differ = new SnapshotDiffer();
+    differ.captureSnapshot('- checkbox "Accept terms"', null, 'aria');
+    const r = differ.computeDiff('- checkbox "Accept terms" [checked]', null);
+    expect(r.modified).toEqual([
+      { prev: '- checkbox "Accept terms"', curr: '- checkbox "Accept terms" [checked]' },
+    ]);
+    expect(r.added).toEqual([]);
+    expect(r.removed).toEqual([]);
+  });
+
+  it('does not collide same-role role-only lines', () => {
+    const differ = new SnapshotDiffer();
+    differ.captureSnapshot('- list:\n  - listitem: a\n  - listitem: b', null, 'aria');
+    const r = differ.computeDiff('- list:\n  - listitem: a\n  - listitem: c', null);
+    expect(r.modified).toEqual([{ prev: '  - listitem: b', curr: '  - listitem: c' }]);
+    expect(r.added).toEqual([]);
+    expect(r.removed).toEqual([]);
+  });
+
+  it('reports a removed duplicate role-only line', () => {
+    const differ = new SnapshotDiffer();
+    differ.captureSnapshot('- row: a\n- row: b', null, 'aria');
+    const r = differ.computeDiff('- row: a', null);
+    expect(r.removed).toEqual(['- row: b']);
+    expect(r.modified).toEqual([]);
+  });
+
+  it('keeps same-name lines under different parents distinct', () => {
+    const differ = new SnapshotDiffer();
+    differ.captureSnapshot('- nav:\n  - link "Home"\n- footer:\n  - link "Home"', null, 'aria');
+    const r = differ.computeDiff('- nav:\n  - link "Home" [current]\n- footer:\n  - link "Home"', null);
+    expect(r.modified).toEqual([{ prev: '  - link "Home"', curr: '  - link "Home" [current]' }]);
+  });
+
   it('flags largeChange relative to the previous line count', () => {
     const differ = new SnapshotDiffer();
     differ.captureSnapshot('- banner\n- main', null, 'aria');
