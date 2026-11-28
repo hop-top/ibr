@@ -403,7 +403,7 @@ async function main() {
   // Create context pool
   const operationOptions = getOperationOptions();
   const { maxClients, queueTimeoutMs } = getPoolConfig();
-  pool = new ContextPool(browser, { maxClients, queueTimeoutMs, operationOptions });
+  pool = new ContextPool(browser, { maxClients, queueTimeoutMs, operationOptions, browserKind: browserHandle.kind });
   logger.info('ContextPool ready', { maxClients, queueTimeoutMs });
 
   // Token

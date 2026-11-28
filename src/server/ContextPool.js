@@ -25,6 +25,7 @@ export class ContextPool {
    * @param {number}  [opts.queueTimeoutMs]
    * @param {Object}  [opts.operationOptions]  — passed to each new Operations
    * @param {Function} [opts.aiProviderFactory] — () => aiProvider; default createAIProvider
+   * @param {string}  [opts.browserKind]  — backend kind (BrowserHandle.kind) for each Operations ctx
    */
   constructor(browser, opts = {}) {
     this._browser = browser;
@@ -32,6 +33,7 @@ export class ContextPool {
     this._queueTimeoutMs = opts.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS;
     this._operationOptions = opts.operationOptions ?? {};
     this._aiProviderFactory = opts.aiProviderFactory ?? createAIProvider;
+    this._browserKind = opts.browserKind ?? null;
 
     /** @type {number} active checkouts */
     this._active = 0;
@@ -163,7 +165,9 @@ export class ContextPool {
       const context = await this._browser.newContext();
       const page = await context.newPage();
       const aiProvider = this._aiProviderFactory();
-      const ops = new Operations({ aiProvider, page }, this._operationOptions);
+      const ctx = { aiProvider, page };
+      if (this._browserKind) ctx.browserKind = this._browserKind;
+      const ops = new Operations(ctx, this._operationOptions);
       logger.debug('ContextPool: slot allocated', { active: this._active });
       return { context, page, ops };
     } catch (err) {
