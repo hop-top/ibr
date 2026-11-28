@@ -112,6 +112,21 @@ export class NdjsonStreamer {
      * @param {string} [p.code] - the error's code where it has one (e.g. MISSING_ACTION_VALUE)
      * @param {string} [p.target] - `visual-mark=<label>` / `visual-grid=<label>`, when a mark resolved
      */
+    /**
+     * A planned target that matched nothing was relocated on the same page
+     * and the action on the new target succeeded. Emitted only after that
+     * success, never for a relocation whose action then failed.
+     *
+     * @param {Object} p
+     * @param {number} p.step - instruction index
+     * @param {string} p.from - the descriptor that matched nothing
+     * @param {string} p.to - the target the action ran on
+     * @param {'reask'|'visual'|'healing'} p.via - which recovery rung found it
+     */
+    elementRelocated({ step, from, to, via }) {
+        this.emit({ event: 'element.relocated', timestamp: iso(), step, from, to, via });
+    }
+
     visualEscalationFailed({ instructionIndex, phase, error, code, target }) {
         const ev = {
             event: 'visual.escalation_failed',
