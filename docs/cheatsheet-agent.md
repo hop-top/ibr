@@ -254,6 +254,7 @@ string field is present on failures).
 {"event":"visual.escalation","timestamp":"<iso>","instructionIndex":2,"reason":"text find/act failed","escalationsUsed":1,"cap":3}
 {"event":"visual.escalation_capped","timestamp":"<iso>","instructionIndex":5,"cap":3}
 {"event":"visual.escalation_failed","timestamp":"<iso>","instructionIndex":2,"phase":"execution","error":"element is detached from the DOM","target":"visual-mark=@e2"}
+{"event":"element.relocated","timestamp":"<iso>","step":3,"from":"{\"role\":\"combobox\",\"name\":\"Field to search\"}","to":"{\"role\":\"combobox\",\"name\":\"Field\"}","via":"reask"}
 ```
 
 ### Event Types
@@ -269,6 +270,32 @@ string field is present on failures).
 | `visual.escalation` | `--mode auto` escalated a failed text find/act to a visual attempt; `instructionIndex` + `reason` + `escalationsUsed` + `cap` |
 | `visual.escalation_capped` | `VISUAL_MAX_ESCALATIONS` reached — no visual attempt made, the failure goes straight to healing; `instructionIndex` + `cap` |
 | `visual.escalation_failed` | A visual attempt **errored and was absorbed**; `instructionIndex` + `phase` + `error`, plus `code`/`target` when known. See below |
+| `element.relocated` | A target that matched nothing was found again on the same page and the action on it **succeeded**; `step` + `from` + `to` + `via`. See below |
+
+### Relocated targets (`element.relocated`)
+
+A planned descriptor that matches nothing (the page changed, e.g. a control
+was relabelled) is recovered on the same page: one re-ask with a fresh
+snapshot, then visual (`--mode auto`), then a healing relocate hypothesis.
+The event fires once, only after the action on the new target succeeds.
+
+| Field | Meaning |
+|-------|---------|
+| `step` | Instruction index |
+| `from` | The descriptor that matched nothing (locator description) |
+| `to` | The target the action ran on: a descriptor, `scoped(...)`, or `visual-mark=<label>` / `visual-grid=<label>` |
+| `via` | `"reask"`, `"visual"` or `"healing"`: which rung found it |
+
+If no rung finds a single unambiguous match the run fails with
+`ELEMENT_NOT_FOUND` naming both the original and the re-asked descriptor.
+Another page is never searched. **DO** treat `element.relocated` in a
+replayed plan or tool as a sign that the plan is stale and should be
+refreshed.
+
+```bash
+NDJSON_STREAM=true ibr "..." 2>&1 1>/dev/null \
+  | jq -c 'select(.event == "element.relocated")'
+```
 
 ### Absorbed escalation failures (`visual.escalation_failed`)
 

@@ -325,7 +325,7 @@ falling back to dom mode: empty
 | `visual` | Canvas apps, custom widgets, unlabelled elements, overlays blocking text find/act |
 | `auto` | Unknown sites; safe default — quality-checked per page; escalates to visual as last resort when text fails |
 
-**Auto-escalation ladder** (`--mode auto`): when the aria + dom text-based attempt fails, ibr escalates to `--mode visual` (screenshot + Set-of-Marks). Two failure points trigger it: the model reports it could not find the element (`"outcome": "not_found"`), or the element is found but the action throws (click/type/etc.). An instruction that legitimately needs no element — a page-level scroll, an optional action the model marks `"no_element_needed"` — is skipped as before and never spends an escalation. The visual attempt is capped at `VISUAL_MAX_ESCALATIONS` (default 3 per run; explicit `--mode visual` ignores the cap). Each escalation is logged via progress feedback. On an action failure a visual-informed healing step follows if visual also fails; on a find miss there is no element or error to heal, so a visual attempt that resolves nothing leaves the instruction skipped. This allows recovery from obstructions (modals, paywalls) the text representation cannot describe.
+**Auto-escalation ladder** (`--mode auto`): when the aria + dom text-based attempt fails, ibr escalates to `--mode visual` (screenshot + Set-of-Marks). Two failure points trigger it: the model reports it could not find the element (`"outcome": "not_found"`), or the element is found but the action throws (click/type/etc.). An instruction that legitimately needs no element — a page-level scroll, an optional action the model marks `"no_element_needed"` — is skipped as before and never spends an escalation. The visual attempt is capped at `VISUAL_MAX_ESCALATIONS` (default 3 per run; explicit `--mode visual` ignores the cap). Each escalation is logged via progress feedback. On an action failure a visual-informed healing step follows if visual also fails. When the model itself reports `not_found` (no element at all), a visual attempt that resolves nothing leaves the instruction skipped. A descriptor the model *did* return but that matches nothing on the page (for example a control relabelled since the plan was made) is handled by [element relocation](#element-relocation). This allows recovery from obstructions (modals, paywalls) the text representation cannot describe.
 
 If the visual attempt itself errors — the vision call fails, or acting on the resolved mark throws — the error is **absorbed** so the instruction still falls through to healing, and the run frequently still succeeds. It is not silent: each absorbed error is emitted as a `visual.escalation_failed` NDJSON event and recorded on the run in `visualEscalationFailures` (empty on a clean run), so an automated consumer can tell a genuinely clean run from one that healed past a real fault. See [docs/cheatsheet-agent.md](docs/cheatsheet-agent.md#absorbed-escalation-failures-visualescalation_failed).
 
@@ -919,6 +919,40 @@ When an operation fails (e.g., a button is obscured by a modal), `ibr` enters **
 2.  **Test**: It removes the element and re-verifies if the target is now clickable.
 3.  **Learn**: Successful fixes are saved to `~/.ibr/learnings.json` indexed by the page's **structural signature**.
 4.  **Intuition**: If Site B looks structurally similar to Site A, `ibr` uses Site A's successful learnings to guide its first healing hypothesis for Site B.
+
+#### Element relocation
+
+A planned target can match nothing because the page changed: arxiv, for
+example, relabelled its search select from "Field to search" to "Field", so a
+replayed `combobox "Field to search"` no longer exists. `ibr` checks the match
+count before scrolling or acting (allowing about a second for an element still
+being rendered) and treats zero matches as a find miss, then recovers on the
+same page, cheapest first:
+
+1.  **Re-ask**: one more call to the action model for this instruction, with a
+    fresh page snapshot and a note naming the descriptor that matched nothing.
+    The answer is used only if it matches exactly one element (or is scoped to
+    one by the instruction's context); an ambiguous answer is refused rather
+    than guessed.
+2.  **Visual** (`--mode auto` only): the usual Set-of-Marks escalation, within
+    `VISUAL_MAX_ESCALATIONS`.
+3.  **Healing relocate**: Heal Mode may propose
+    `{ "action": "relocate", "descriptor": { "role": ..., "name": ... } }`. It is
+    scored on the new locator (exactly one match, visible, enabled) and the
+    action is retried there once. This hypothesis is offered only when the
+    original target matches nothing; overlay removal behaves as before.
+    Relocations are not saved as augmentation rules or learnings.
+
+If every rung fails the run stops with `ELEMENT_NOT_FOUND`, naming both the
+original and the re-asked descriptor. Each instruction gets at most one re-ask
+and one heal, with no loop. When the action on the new target succeeds, an
+`element.relocated` NDJSON event records `step`, `from`, `to` and `via`
+(`reask`, `visual` or `healing`); it is never emitted for a relocation whose
+action then failed. Healing's checks on a target are bounded to 2 s each, so a
+doomed heal no longer waits the 30 s Playwright default.
+
+Relocation works on the current page only: if the target moved to another
+page, `ibr` does not navigate there.
 
 ### Run Recording (`xrr` SDK)
 
