@@ -48,6 +48,18 @@ import { CliError, ensureCliError } from './utils/cliErrors.js';
  */
 const VISUAL_ACTION_TYPES = new Set(['click', 'fill', 'type', 'press']);
 
+/**
+ * How long a zero-match target may take to attach before it counts as a
+ * find miss (covers an element still being rendered).
+ */
+const ZERO_MATCH_SETTLE_MS = 1000;
+
+/**
+ * Instructions that may change the page (or let it change). Counted on
+ * dispatch so a loop can tell an extract-only iteration from one that acted.
+ */
+const PAGE_STEP_INSTRUCTIONS = new Set(['click', 'fill', 'type', 'press', 'scroll', 'wait', 'wait_for_human']);
+
 /** Sentinel action type for an instruction the visual path must not perform. */
 
 /** Strip query params from URL before emitting to NDJSON stream (avoid leaking tokens/keys). */
@@ -137,6 +149,7 @@ export class Operations {
         this.mode = options.mode ?? 'auto';
         this.quiet = !!options.quiet;
         this.executionIndex = 0;
+        this._pageStepCount = 0;
 
         // Auto-mode visual-escalation cap (SPEC Unit 3, auto path): read
         // once at construction, per-run counter. Explicit --mode visual
@@ -190,6 +203,7 @@ export class Operations {
     }
 
     async #executeInstruction(instruction) {
+        if (PAGE_STEP_INSTRUCTIONS.has(instruction.name)) this._pageStepCount++;
         switch (instruction.name) {
             case 'loop':
                 return await this.#loopInstruction(instruction);
@@ -569,6 +583,21 @@ export class Operations {
         }
     }
 
+    /**
+     * A loop iteration made no progress when it ran no page-affecting step
+     * (action, wait, human hand-off), produced extracts, left the URL
+     * unchanged, and extracted exactly what the previous iteration did.
+     * Extract-free iterations never count: an empty or wait-free body may
+     * be polling a page that changes on its own.
+     */
+    static #isNoProgress(previous, current) {
+        return previous !== null
+            && current.pageSteps === 0
+            && current.extractCount > 0
+            && current.url === previous.url
+            && current.data === previous.data;
+    }
+
     async #loopInstruction(instruction) {
         const context = createErrorContext('loop instruction', {
             instructionIndex: this.executionIndex
@@ -579,6 +608,9 @@ export class Operations {
         try {
             let iterationCount = 0;
             const maxIterations = 100; // Safety limit
+
+            let previous = null;
+            let stalled = false;
 
             while (iterationCount < maxIterations) {
                 await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
@@ -591,7 +623,22 @@ export class Operations {
                         loopInstructions: instruction.instructions?.length || 0
                     });
                     await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
+                    const extractsBefore = this.extracts.length;
+                    const pageStepsBefore = this._pageStepCount;
                     await this.#executeInstructions(instruction.instructions);
+
+                    const current = {
+                        pageSteps: this._pageStepCount - pageStepsBefore,
+                        url: this.#getCurrentPageUrl(),
+                        data: JSON.stringify(this.extracts.slice(extractsBefore)),
+                        extractCount: this.extracts.length - extractsBefore,
+                    };
+                    if (Operations.#isNoProgress(previous, current)) {
+                        stalled = true;
+                        logger.warn(`${context}: Iteration ${iterationCount} made no progress (same page, same extracted data as the previous iteration), breaking loop`);
+                        break;
+                    }
+                    previous = current;
                 } else {
                     logger.debug(`${context}: Condition FALSE, breaking loop`, {
                         totalIterations: iterationCount
@@ -600,7 +647,7 @@ export class Operations {
                 }
             }
 
-            if (iterationCount >= maxIterations) {
+            if (!stalled && iterationCount >= maxIterations) {
                 logger.warn(`${context}: Reached maximum iteration limit (${maxIterations}), breaking to prevent infinite loop`);
             }
 
@@ -792,84 +839,11 @@ export class Operations {
                 });
                 action = await this.#resolveVisualAction(instruction);
             } else {
-                const { context: pageContext, isAria: ariaFlag } = await this.#getPageContext();
-                isAria = ariaFlag;
-                const domSignature = createDomSignature(pageContext);
-
-                // Check cache first
-                const cacheKey = this.cacheManager.generateKey(this.url, instruction.prompt, 'action');
-                const cached = await this.cacheManager.get('action', cacheKey);
-
-                if (cached && isDomCompatible(cached.metadata.lastDomSignature, domSignature)) {
-                    try {
-                        // Try to apply cached schema (ARIA descriptors)
-                        const { elementDescriptors, actionType, actionValue } = cached.schema;
-                        if (elementDescriptors && elementDescriptors.length > 0) {
-                            action = {
-                                elements: elementDescriptors,
-                                type: actionType,
-                                value: actionValue
-                            };
-                            await this.cacheManager.recordSuccess('action', cacheKey);
-                            logger.info(`${context} completed (CACHE HIT)`, { actionType });
-                        }
-                    } catch (error) {
-                        logger.debug('Cache application failed', { error: error.message });
-                        await this.cacheManager.recordFailure('action', cacheKey);
-                        action = null;
-                    }
-                }
-
-                // Cache miss or invalid - call AI
-                if (!action) {
-                    const makeAction = isAria ? makeActionInstructionMessage : makeActionInstructionMessageDom;
-                    const messages = makeAction(instruction.prompt, pageContext);
-
-                    logger.debug('Sending action instruction to AI', {
-                        promptLength: instruction.prompt.length,
-                        contextLength: pageContext.length,
-                        isAria
-                    });
-
-                    const response = await generateAIResponse(
-                        this.ctx.aiProvider.modelInstance,
-                        messages,
-                        { temperature: this.temperature }
-                    );
-
-                    this.#updateTokenUsage(response.usage);
-
-                    const output = response.content?.trim();
-
-                    try {
-                        action = output ? parseActionInstructionResponse(output) : { elements: [] };
-                    } catch (parseErr) {
-                        logger.warn(createParseErrorMessage('action', output, parseErr));
-                        action = { elements: [] };
-                    }
-
-                    logger.debug(`${context} parsed`, {
-                        actionType: action.type,
-                        elementCount: action.elements?.length || 0,
-                        promptTokens: response.usage.promptTokens,
-                        completionTokens: response.usage.completionTokens
-                    });
-
-                    // Cache successful result
-                    if (action.elements && action.elements.length > 0) {
-                        const schema = extractSchema('action', action);
-                        await this.cacheManager.set('action', cacheKey, {
-                            schema,
-                            metadata: { lastDomSignature: domSignature }
-                        });
-                    }
-                }
+                ({ action, isAria } = await this.#resolveTextAction(instruction, context));
             }
 
             if (action && action.elements && action.elements.length > 0) {
-                const descriptor = action.elements[0];
-                const elementRef = descriptor.x;
-                const refStr = elementRef != null ? String(elementRef).replace(/^@/, '') : '';
+                let descriptor = action.elements[0];
 
                 let locator;
                 let locatorDesc;
@@ -929,21 +903,8 @@ export class Operations {
 
                         return;
                     }
-                } else if (!isAria && refStr.startsWith('c') && this.pseudoButtonRefs[refStr]) {
-                    locator = this.#resolvePseudoButtonRef(refStr);
-                    locatorDesc = `data-ibr-ref=${refStr}`;
-                } else if (!isAria && refStr) {
-                    const xpath = this.domSimplifier.xpaths[elementRef];
-                    if (xpath) {
-                        locator = this.ctx.page.locator(`xpath=${xpath}`);
-                        locatorDesc = `xpath=${xpath}`;
-                    } else {
-                        locator = resolveElement(this.ctx.page, descriptor);
-                        locatorDesc = JSON.stringify(descriptor);
-                    }
                 } else {
-                    locator = resolveElement(this.ctx.page, descriptor);
-                    locatorDesc = JSON.stringify(descriptor);
+                    ({ locator, locatorDesc } = this.#locatorForDescriptor(descriptor, isAria));
                 }
 
                 if (!locator) {
@@ -955,6 +916,26 @@ export class Operations {
                         `then retry with a more specific prompt.`,
                         { step: this.executionIndex, action: action.type?.toLowerCase() || instruction.name }
                     );
+                }
+
+                // Zero-match pre-check (text path): a descriptor that matches
+                // nothing is a find miss. Never scroll or act on it; re-ask
+                // once against a fresh snapshot instead.
+                let relocation = null;
+                if (!action.visual && await this.#settledCount(locator) === 0) {
+                    const found = await this.#reaskZeroMatch(context, instruction, action, locator, locatorDesc, isAria);
+                    if (found.visualTarget) {
+                        streamer.elementRelocated({
+                            step: this.executionIndex,
+                            from: locatorDesc,
+                            to: found.visualTarget,
+                            via: 'visual',
+                        });
+                        await this.#completeEscalatedAction(context, instruction, action, found.visualTarget, actionStartMs);
+                        return;
+                    }
+                    relocation = { from: locatorDesc, to: found.locatorDesc, via: found.via };
+                    ({ action, isAria, descriptor, locator, locatorDesc } = found);
                 }
 
                 try {
@@ -970,10 +951,6 @@ export class Operations {
                             locatorDesc = `scoped(${JSON.stringify(descriptor)})`;
                         }
                     }
-
-                    logger.debug(`Scrolling element into view`, { locator: locatorDesc });
-                    await locator.scrollIntoViewIfNeeded();
-                    await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
 
                     const actionType = action.type?.toLowerCase();
                     const performAction = async () => {
@@ -1010,8 +987,18 @@ export class Operations {
                     };
 
                     try {
+                        // Scroll inside the recovery try: a stale locator
+                        // times out here first, and that failure needs the
+                        // same escalation/healing as a failed action.
+                        logger.debug(`Scrolling element into view`, { locator: locatorDesc });
+                        await locator.scrollIntoViewIfNeeded();
+                        await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
                         await performAction();
                     } catch (actionError) {
+                        // A target relocated by healing has already been
+                        // through every rung for this instruction: no loop.
+                        if (relocation?.via === 'healing') throw actionError;
+
                         // Auto-mode escalation ladder (aria->dom->visual,
                         // capped) — SPEC Unit 3 auto path: before reaching
                         // for healing, try a visual (Set-of-Marks) attempt
@@ -1053,7 +1040,16 @@ export class Operations {
                                     markMap: this._visualRepresentation.markMap,
                                 })
                                 : await this.healingService.attemptHeal(this.ctx.page, instruction, locator, actionError);
-                            if (fix) {
+                            if (fix?.action === 'relocate' && fix.locator) {
+                                // The target is gone; healing named its
+                                // replacement. Retry once there, not persisted.
+                                const to = JSON.stringify(fix.descriptor);
+                                logger.info(`${context}: Retrying action on relocated target after heal`, { from: locatorDesc, to });
+                                relocation = { from: relocation?.from ?? locatorDesc, to, via: 'healing' };
+                                locator = fix.locator;
+                                locatorDesc = to;
+                                await performAction();
+                            } else if (fix) {
                                 if (fix.action === 'switch_provider') {
                                     logger.info(`${context}: Switching infrastructure`, { provider: fix.provider });
                                     // 1. Resolve new infra
@@ -1114,6 +1110,9 @@ export class Operations {
                         }
                     }
 
+                    if (relocation) {
+                        streamer.elementRelocated({ step: this.executionIndex, ...relocation });
+                    }
                     streamer.action({
                         actionType: actionType || instruction.name,
                         selector: locatorDesc,
@@ -1241,6 +1240,208 @@ export class Operations {
                 ? error
                 : ensureCliError(error, 'RUNTIME_ERROR', { message: errMsg });
         }
+    }
+
+    /**
+     * Build the Playwright locator for a text-path (aria/dom) descriptor:
+     * pseudo-button ref, DOM xpath ref, or role/name resolution.
+     * @param {Object} descriptor
+     * @param {boolean} isAria
+     * @returns {{locator: import('playwright').Locator|null, locatorDesc: string}}
+     */
+    #locatorForDescriptor(descriptor, isAria) {
+        const elementRef = descriptor.x;
+        const refStr = elementRef != null ? String(elementRef).replace(/^@/, '') : '';
+        if (!isAria && refStr.startsWith('c') && this.pseudoButtonRefs[refStr]) {
+            return { locator: this.#resolvePseudoButtonRef(refStr), locatorDesc: `data-ibr-ref=${refStr}` };
+        }
+        if (!isAria && refStr) {
+            const xpath = this.domSimplifier.xpaths[elementRef];
+            if (xpath) {
+                return { locator: this.ctx.page.locator(`xpath=${xpath}`), locatorDesc: `xpath=${xpath}` };
+            }
+        }
+        return { locator: resolveElement(this.ctx.page, descriptor), locatorDesc: JSON.stringify(descriptor) };
+    }
+
+    /**
+     * Match count for a locator, allowing a brief settle for an element still
+     * being rendered before calling it zero. Null when counting itself fails
+     * (the caller then proceeds exactly as before this check existed).
+     * @param {import('playwright').Locator} locator
+     * @returns {Promise<number|null>}
+     */
+    async #settledCount(locator) {
+        let count;
+        try {
+            count = await locator.count();
+        } catch {
+            return null;
+        }
+        if (count !== 0) return count;
+        try {
+            await locator.first().waitFor({ state: 'attached', timeout: ZERO_MATCH_SETTLE_MS });
+            return await locator.count();
+        } catch {
+            return 0;
+        }
+    }
+
+    /**
+     * The planned target matched nothing: re-ask the action model ONCE with
+     * a fresh snapshot and a note naming the stale descriptor. Accept the
+     * answer only when it matches exactly one element (or is scoped to one
+     * by the prompt context). Otherwise try the visual rung under --mode
+     * auto, then a healing relocate hypothesis, then raise ELEMENT_NOT_FOUND
+     * naming both descriptors.
+     *
+     * @returns {Promise<{action, isAria, descriptor, locator, locatorDesc, via: 'reask'|'healing'}|{visualTarget: string}>}
+     */
+    async #reaskZeroMatch(context, instruction, action, staleLocator, fromDesc, staleIsAria) {
+        logger.info(`${context}: target matched nothing, re-asking once with a fresh snapshot`, { from: fromDesc });
+        const note = `Note: the element chosen previously, ${fromDesc}, matched nothing on the current page. ` +
+            `Choose the element on the current page that fulfils the instruction, or return no elements if none does.`;
+        const { action: reAction, isAria } = await this.#resolveTextAction(instruction, context, { note, useCache: false });
+
+        const reDescriptor = reAction?.elements?.[0];
+        let reDesc = 'none';
+        let reason = 'returned no element';
+        if (reDescriptor) {
+            let { locator, locatorDesc } = this.#locatorForDescriptor(reDescriptor, isAria);
+            reDesc = locatorDesc;
+            const count = locator ? await this.#settledCount(locator) : 0;
+            if (count > 1 && instruction.prompt) {
+                const scoped = await this.#scopeByPromptContext(reDescriptor, instruction.prompt);
+                if (scoped) {
+                    return { action: reAction, isAria, descriptor: reDescriptor, locator: scoped, locatorDesc: `scoped(${JSON.stringify(reDescriptor)})`, via: 'reask' };
+                }
+            }
+            if (count === 1) {
+                logger.info(`${context}: re-ask relocated the target`, { from: fromDesc, to: locatorDesc });
+                return { action: reAction, isAria, descriptor: reDescriptor, locator, locatorDesc, via: 'reask' };
+            }
+            reason = count > 1 ? `matched ${count} elements` : 'also matched nothing';
+        }
+
+        if (this.mode === 'auto') {
+            const visualTarget = await this.#attemptVisualEscalation(instruction, 'text target matched nothing', action.value);
+            if (visualTarget) return { visualTarget };
+        }
+
+        const notFound = new CliError(
+            'ELEMENT_NOT_FOUND',
+            `Element ${fromDesc} matched nothing on the current page; the re-asked target ${reDesc} ${reason}. ` +
+            `The page may have changed since the plan was made. ` +
+            `Run "ibr snap <url> -i" to inspect available interactive elements, then retry with a more specific prompt.`,
+            { step: this.executionIndex, action: action.type?.toLowerCase() || instruction.name }
+        );
+
+        if (!this.ignoreAugmentations) {
+            const visual = this._visualRepresentation;
+            const fix = visual
+                ? await this.healingService.attemptHeal(this.ctx.page, instruction, staleLocator, notFound, {
+                    image: visual.image, mime: visual.mime, markMap: visual.markMap,
+                })
+                : await this.healingService.attemptHeal(this.ctx.page, instruction, staleLocator, notFound);
+            // Only a relocation can help a target that matches nothing.
+            if (fix?.action === 'relocate' && fix.locator) {
+                const locatorDesc = JSON.stringify(fix.descriptor);
+                logger.info(`${context}: healing relocated the target`, { from: fromDesc, to: locatorDesc });
+                return { action, isAria: staleIsAria, descriptor: fix.descriptor, locator: fix.locator, locatorDesc, via: 'healing' };
+            }
+        }
+
+        throw notFound;
+    }
+
+    /**
+     * Resolve a text (aria/dom) action for an instruction: fresh page
+     * snapshot, cache lookup, then the action model. Used for the first
+     * attempt and for the single zero-match re-ask.
+     *
+     * @param {Object} instruction
+     * @param {string} context - log prefix
+     * @param {{note?: string, useCache?: boolean}} [opts] - `note` is appended
+     *   to the prompt sent to the model (never to the cache key); `useCache`
+     *   false skips the cache read so the model sees the current page
+     * @returns {Promise<{action: Object|null, isAria: boolean}>}
+     */
+    async #resolveTextAction(instruction, context, { note = null, useCache = true } = {}) {
+        const { context: pageContext, isAria } = await this.#getPageContext();
+        let action = null;
+        const domSignature = createDomSignature(pageContext);
+
+        // Check cache first
+        const cacheKey = this.cacheManager.generateKey(this.url, instruction.prompt, 'action');
+        const cached = await this.cacheManager.get('action', cacheKey);
+
+        if (useCache && cached && isDomCompatible(cached.metadata.lastDomSignature, domSignature)) {
+            try {
+                // Try to apply cached schema (ARIA descriptors)
+                const { elementDescriptors, actionType, actionValue } = cached.schema;
+                if (elementDescriptors && elementDescriptors.length > 0) {
+                    action = {
+                        elements: elementDescriptors,
+                        type: actionType,
+                        value: actionValue
+                    };
+                    await this.cacheManager.recordSuccess('action', cacheKey);
+                    logger.info(`${context} completed (CACHE HIT)`, { actionType });
+                }
+            } catch (error) {
+                logger.debug('Cache application failed', { error: error.message });
+                await this.cacheManager.recordFailure('action', cacheKey);
+                action = null;
+            }
+        }
+
+        // Cache miss or invalid - call AI
+        if (!action) {
+            const makeAction = isAria ? makeActionInstructionMessage : makeActionInstructionMessageDom;
+            const prompt = note ? `${instruction.prompt}\n\n${note}` : instruction.prompt;
+            const messages = makeAction(prompt, pageContext);
+
+            logger.debug('Sending action instruction to AI', {
+                promptLength: instruction.prompt.length,
+                contextLength: pageContext.length,
+                isAria
+            });
+
+            const response = await generateAIResponse(
+                this.ctx.aiProvider.modelInstance,
+                messages,
+                { temperature: this.temperature }
+            );
+
+            this.#updateTokenUsage(response.usage);
+
+            const output = response.content?.trim();
+
+            try {
+                action = output ? parseActionInstructionResponse(output) : { elements: [] };
+            } catch (parseErr) {
+                logger.warn(createParseErrorMessage('action', output, parseErr));
+                action = { elements: [] };
+            }
+
+            logger.debug(`${context} parsed`, {
+                actionType: action.type,
+                elementCount: action.elements?.length || 0,
+                promptTokens: response.usage.promptTokens,
+                completionTokens: response.usage.completionTokens
+            });
+
+            // Cache successful result
+            if (action.elements && action.elements.length > 0) {
+                const schema = extractSchema('action', action);
+                await this.cacheManager.set('action', cacheKey, {
+                    schema,
+                    metadata: { lastDomSignature: domSignature }
+                });
+            }
+        }
+
+        return { action, isAria };
     }
 
     /**

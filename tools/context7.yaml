@@ -13,7 +13,7 @@ params:
 url: "https://context7.com/{{library}}"
 instructions:
   - navigate to the page and wait for content to load
-  - if a version selector is visible and version param is not empty, select version {{version}}
+  - if a version selector is visible, select version {{version}}
   - locate the documentation content or search functionality on the page
   - answer the following question using only content visible on the page: {{question}}
   - extract a concise answer including any relevant code examples

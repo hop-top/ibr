@@ -10,7 +10,7 @@ params:
 url: "https://web.archive.org/web/{{date}}*/{{url}}"
 instructions:
   - wait for the Wayback Machine calendar or snapshot list to load
-  - if {{date}} is not empty, navigate to the closest snapshot on or before {{date}}
-  - otherwise click the most recent available snapshot link
+  - navigate to the closest snapshot on or before {{date}}
+  - if no snapshot is open yet, click the most recent available snapshot link
   - wait for the archived page to load inside the Wayback Machine frame
   - extract the main textual content of the archived page including headings and body text

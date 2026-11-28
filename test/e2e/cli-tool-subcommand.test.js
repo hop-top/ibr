@@ -71,6 +71,19 @@ describe('ibr tool subcommand (T-0002)', () => {
     expect(combined).toMatch(/query|required param/i);
   }, 10000);
 
+  it('ibr tool arxiv --param count=2 (undeclared param) → exit 1, CONFIG_ERROR naming key and valid params', async () => {
+    const result = await runIbr(
+      ['tool', 'arxiv', '--param', 'query=x', '--param', 'count=2'],
+      NO_KEY_ENV,
+    );
+    expect(result.code).toBe(1);
+    const payload = result.stderr.split('\n').find(l => l.startsWith('{"error"'));
+    expect(JSON.parse(payload).error).toEqual({
+      code: 'CONFIG_ERROR',
+      message: 'Unknown param: count. Valid params: query, max_results, category.',
+    });
+  }, 10000);
+
   it('ibr tool web-search --param query=test → fails only on missing API key, not config', async () => {
     // With a valid tool invocation but no AI key, the error should be about
     // the missing API key (browser/AI path), not about tool config.

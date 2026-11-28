@@ -145,6 +145,8 @@ Auto escalation: in `--mode auto`, when the aria + dom text attempt fails (the m
 
 If the visual attempt errors, the error is absorbed and the instruction falls through to healing — so the run often still exits 0. The absorbed error is reported as a `visual.escalation_failed` NDJSON event and in `visualEscalationFailures` on the run, never only in the logs.
 
+Element relocation: a returned descriptor that matches nothing on the page (e.g. a relabelled control) is re-asked once with a fresh snapshot, then tried visually (`--mode auto`), then offered to healing as a relocate hypothesis. Success emits an `element.relocated` NDJSON event `{step, from, to, via}` (`via`: `reask` / `visual` / `healing`), only after the action succeeds; failure raises `ELEMENT_NOT_FOUND` naming both descriptors. Same page only, no navigation.
+
 The model's `outcome` on an element-less reply decides whether escalation happens at all:
 
 | `outcome` | Means | Auto-mode effect |
@@ -258,6 +260,9 @@ ibr tool <name> [--param key=value ...]
 ibr tool --list                           # list available tools
 ```
 
+A `--param` key the tool does not declare is rejected (exit 1, `CONFIG_ERROR`,
+message lists the valid params).
+
 ### Built-in Tools
 
 | Tool | Required Params | Optional Params |
@@ -311,6 +316,9 @@ url: "https://example.com/search?q={{query}}"
 instructions:
   - extract the top {{count}} results with titles and URLs
 ```
+
+A step whose placeholders all resolve empty/unset is dropped (optional-param steps
+need no "if not empty" wording).
 
 ---
 
@@ -467,6 +475,12 @@ AI_MODEL=gpt-4o ibr "url: ... quick extraction"
 NDJSON_STREAM=true ibr "url: https://example.com ..." 2>&1 1>/dev/null \
   | jq -c 'select(.event == "extract")' \
   | while read line; do echo "$line" | process_event; done
+```
+
+```bash
+# Stale plan detector: targets found again after the page changed
+NDJSON_STREAM=true ibr "..." 2>&1 1>/dev/null \
+  | jq -c 'select(.event == "element.relocated") | {step, from, to, via}'
 ```
 
 ### robots.txt as a gate in CI

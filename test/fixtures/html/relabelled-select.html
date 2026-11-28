@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Relabelled Search</title>
+</head>
+<body>
+  <!-- The search-field select was relabelled from "Field to search" to "Field". -->
+  <form id="search" action="#" onsubmit="event.preventDefault(); document.getElementById('status').textContent = 'submitted';">
+    <label for="query">Search term</label>
+    <input id="query" name="query" type="text">
+    <label for="field">Field</label>
+    <select id="field" name="field">
+      <option value="all">All fields</option>
+      <option value="title">Title</option>
+      <option value="author">Author</option>
+    </select>
+    <button type="submit">Search</button>
+  </form>
+  <p id="status"></p>
+</body>
+</html>

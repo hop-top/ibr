@@ -134,9 +134,20 @@ describe('interpolate', () => {
 // ─── resolveParams ────────────────────────────────────────────────────────────
 
 describe('resolveParams', () => {
-  it('passes through supplied params', () => {
-    const result = resolveParams([], { query: 'foo' });
+  it('passes through supplied declared params', () => {
+    const result = resolveParams([{ name: 'query' }], { query: 'foo' });
     expect(result.query).toBe('foo');
+  });
+
+  it('rejects a supplied param the tool does not declare', () => {
+    const defs = [{ name: 'query', required: true }, { name: 'max_results', default: '5' }];
+    expect(() => resolveParams(defs, { query: 'q', count: '2' }))
+      .toThrow('Unknown param: count. Valid params: query, max_results.');
+  });
+
+  it('rejects any supplied param when the tool declares none', () => {
+    expect(() => resolveParams([], { foo: 'bar' }))
+      .toThrow('Unknown param: foo. Valid params: (none).');
   });
 
   it('applies default for missing optional param', () => {
@@ -168,8 +179,7 @@ describe('resolveParams', () => {
   });
 
   it('handles null paramDefs', () => {
-    const result = resolveParams(null, { foo: 'bar' });
-    expect(result.foo).toBe('bar');
+    expect(resolveParams(null, {})).toEqual({});
   });
 });
 
@@ -277,6 +287,71 @@ describe('loadAndBuildPrompt', () => {
   it('throws if tool file not found', () => {
     expect(() => loadAndBuildPrompt('/nonexistent/path/tool.yaml', {}))
       .toThrow('Tool not found');
+  });
+
+  describe('steps whose placeholders are all empty', () => {
+    const optionalStepTool = () => writeTool('optional-step', [
+      'url: https://example.com',
+      'params:',
+      '  - name: query',
+      '    required: true',
+      '  - name: category',
+      '    default: ""',
+      '  - name: note',
+      '    description: no default',
+      'instructions:',
+      '  - search for {{query}}',
+      '  - select category {{category}}',
+      '  - add note {{note}}',
+      '  - filter {{query}} by {{category}}',
+      '  - extract results',
+    ].join('\n'));
+
+    it('drops a step when every placeholder resolves empty or unset', () => {
+      const { tool } = loadAndBuildPrompt(optionalStepTool(), { query: 'q' });
+      expect(tool.instructions).toEqual([
+        'search for q',
+        'filter q by ',
+        'extract results',
+      ]);
+    });
+
+    it('keeps the step when its value is supplied', () => {
+      const { tool } = loadAndBuildPrompt(optionalStepTool(), {
+        query: 'q', category: 'cs.AI', note: 'n',
+      });
+      expect(tool.instructions).toEqual([
+        'search for q',
+        'select category cs.AI',
+        'add note n',
+        'filter q by cs.AI',
+        'extract results',
+      ]);
+    });
+
+    it('arxiv: empty category leaves no category step', () => {
+      const { tool } = loadAndBuildPrompt('arxiv', { query: 'llm' });
+      expect(tool.instructions.join('\n')).not.toMatch(/category/i);
+      expect(tool.instructions.join('\n')).toContain('extract up to 5 papers');
+    });
+
+    it('arxiv: category value lands in the URL, not in a step', () => {
+      const { tool } = loadAndBuildPrompt('arxiv', { query: 'llm', category: 'cs.AI' });
+      expect(tool.url).toContain('terms-1-term=cs.AI');
+      expect(tool.instructions.join('\n')).not.toMatch(/category/i);
+    });
+
+    it('no shipped tool phrases a step as "if {{x}} is not empty"', () => {
+      for (const name of listTools()) {
+        const raw = fs.readFileSync(resolveToolPath(name), 'utf8');
+        expect(raw, name).not.toMatch(/is (not|non)[- ]empty/);
+      }
+    });
+  });
+
+  it('arxiv: unknown param names the key and the valid params', () => {
+    expect(() => loadAndBuildPrompt('arxiv', { query: 'q', count: '2' }))
+      .toThrow('Unknown param: count. Valid params: query, max_results, category.');
   });
 
   it('throws if required param missing', () => {

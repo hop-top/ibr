@@ -4,12 +4,37 @@ import { generateAIResponse } from '../ai/provider.js';
 import { augmentationEngine } from './AugmentationEngine.js';
 import { infraManager } from '../browser/resolvers/InfraManager.js';
 import { createDomSignature } from '../cache/CacheUtils.js';
+import { resolveElement } from '../utils/ariaSimplifier.js';
 import logger from '../utils/logger.js';
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
 
 const LEARNINGS_PATH = path.join(os.homedir(), '.ibr', 'learnings.json');
+
+/**
+ * Upper bound for each scorer check on the target. Playwright's isEnabled
+ * waits for a match (30 s default) and isVisible ignores its timeout, so a
+ * locator that matches nothing would otherwise stall every scorer step.
+ */
+export const TARGET_CHECK_TIMEOUT_MS = 2000;
+
+/**
+ * Run one locator state check with a hard bound. A timeout (the option or
+ * the race) counts as false; any other error propagates.
+ */
+async function boundedCheck(check, timeoutMs = TARGET_CHECK_TIMEOUT_MS) {
+  let timer;
+  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+  try {
+    return await Promise.race([check({ timeout: timeoutMs }), expired]);
+  } catch (err) {
+    if (err?.name === 'TimeoutError') return false;
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * LearningsStore — indexes successful heals by structural signature and error type.
@@ -62,12 +87,70 @@ class LearningsStore {
 }
 
 /**
+ * A relocate hypothesis names its new target by aria role + accessible name.
+ * Anything else is malformed and scores null.
+ */
+function isRelocateDescriptor(d) {
+  return d != null && typeof d === 'object'
+    && typeof d.role === 'string' && d.role.trim() !== ''
+    && typeof d.name === 'string' && d.name.trim() !== '';
+}
+
+/**
+ * Whether the target currently matches nothing. Unknown (no count, or the
+ * count fails) is treated as "still matches", which keeps relocation off.
+ */
+async function targetMatchesNothing(locator) {
+  try {
+    return typeof locator?.count === 'function' && (await locator.count()) === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * HealingScorer — verifies if a proposed fix makes the target element clickable.
  */
 class HealingScorer {
-  constructor(page, targetLocator) {
+  /**
+   * @param {import('playwright').Page} page
+   * @param {import('playwright').Locator} targetLocator
+   * @param {{allowRelocate?: boolean}} [opts] - relocation is only scored
+   *   when the original target matches nothing
+   */
+  constructor(page, targetLocator, { allowRelocate = false } = {}) {
     this.page = page;
     this.targetLocator = targetLocator;
+    this.allowRelocate = allowRelocate;
+  }
+
+  /**
+   * Score a relocate hypothesis on the NEW locator: exactly one match,
+   * visible and enabled. The page is not mutated.
+   */
+  async scoreRelocate(rule) {
+    if (!isRelocateDescriptor(rule.descriptor)) {
+      logger.warn('HealingScorer: malformed relocate descriptor', { ruleId: rule.id });
+      return { score: null, metadata: { error: 'malformed relocate descriptor' } };
+    }
+    if (!this.allowRelocate) {
+      logger.debug('HealingScorer: relocate rejected, original target still matches', { ruleId: rule.id });
+      return { score: null, metadata: { error: 'relocate not allowed: target still matches' } };
+    }
+
+    const candidate = resolveElement(this.page, rule.descriptor);
+    const count = candidate ? await candidate.count() : 0;
+    if (count !== 1) {
+      return { score: 0.0, breakdown: { unique: 0.0 } };
+    }
+    const isVisible = await boundedCheck((o) => candidate.isVisible(o));
+    const isEnabled = await boundedCheck((o) => candidate.isEnabled(o));
+    logger.debug('HealingScorer: check relocated target state', { isVisible, isEnabled });
+
+    if (isVisible && isEnabled) {
+      return { score: 1.0, breakdown: { unique: 1.0, visible: 1.0, enabled: 1.0 }, metadata: { rule } };
+    }
+    return { score: 0.0, breakdown: { unique: 1.0, visible: isVisible ? 1.0 : 0.0, enabled: isEnabled ? 1.0 : 0.0 } };
   }
 
   async score(output, context) {
@@ -79,6 +162,10 @@ class HealingScorer {
           return { score: 1.0, breakdown: { switch: 1.0 }, metadata: { rule } };
       }
 
+      if (rule.action === 'relocate') {
+          return await this.scoreRelocate(rule);
+      }
+
       logger.debug('HealingScorer: testing rule', { ruleId: rule.id, mutations: rule.domMutations });
       
       await this.page.evaluate((r) => {
@@ -88,8 +175,8 @@ class HealingScorer {
         });
       }, rule);
 
-      const isVisible = await this.targetLocator.isVisible();
-      const isEnabled = await this.targetLocator.isEnabled();
+      const isVisible = await boundedCheck((o) => this.targetLocator.isVisible(o));
+      const isEnabled = await boundedCheck((o) => this.targetLocator.isEnabled(o));
       
       logger.debug('HealingScorer: check target state', { isVisible, isEnabled });
 
@@ -143,6 +230,9 @@ export class HealingService {
     const html = await page.content(); // Fallback context
     const signature = createDomSignature(html);
     const errorType = error.name || 'UNKNOWN_ERROR';
+    // Relocation is offered only for a target that matches nothing (e.g. a
+    // relabelled control); an existing target keeps the removal-only prompt.
+    const allowRelocate = await targetMatchesNothing(targetLocator);
 
     // 1. Get similar learnings to guide inference
     const similarRules = this.learningsStore.getSimilarLearnings(signature, errorType);
@@ -171,6 +261,10 @@ export class HealingService {
           ? `\n\nYou can also suggest switching to one of these cloud providers if the site is blocking local traffic: ${availableCloud.join(', ')}.
 If you want to switch, return ONLY this JSON: { "id": "infra-switch", "action": "switch_provider", "provider": "provider-name" }`
           : '';
+        const relocateContext = allowRelocate
+          ? `\n\nThe target matches NO element on the current page; it may have been renamed or relabelled. If an element on the current page fulfils the operation under a different name, return ONLY this JSON instead:
+{ "id": "relocate-${Date.now()}", "action": "relocate", "descriptor": { "role": "aria-role", "name": "accessible name" } }`
+          : '';
 
         const prompt = `You are an expert browser automation healer. 
 An operation failed: "${input.prompt}"
@@ -184,7 +278,7 @@ Return ONLY a valid JSON object matching AugmentationProfile schema:
   "urlPattern": "${url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}",
   "domMutations": { "remove": ["#the-blocking-selector"] }
 }
-${iclContext}${cloudContext}${visualContextText}`;
+${iclContext}${cloudContext}${relocateContext}${visualContextText}`;
 
         const response = await generateAIResponse(
             this.ops.ctx.aiProvider.modelInstance,
@@ -216,7 +310,7 @@ ${iclContext}${cloudContext}${visualContextText}`;
       }
     };
 
-    const scorer = new HealingScorer(page, targetLocator);
+    const scorer = new HealingScorer(page, targetLocator, { allowRelocate });
     const session = new Session(healerAdvisor, executionAdapter, scorer, {
       mode: 'multi-turn',
       maxSteps: 3,
@@ -230,6 +324,11 @@ ${iclContext}${cloudContext}${visualContextText}`;
       if (successfulStep) {
         const rule = JSON.parse(successfulStep.output);
         logger.info('HealingService: found successful fix', { ruleId: rule.id });
+
+        if (rule.action === 'relocate') {
+          // Not recorded as a learning: relocations are not persisted.
+          return { ...rule, locator: resolveElement(page, rule.descriptor) };
+        }
         
         // Record for future Site B "intuition"
         await this.learningsStore.recordSuccess(signature, errorType, rule);

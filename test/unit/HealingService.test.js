@@ -133,6 +133,208 @@ describe('HealingService', () => {
     expect(persisted[`${signature}:Error`]).toEqual([generatedRule]);
   });
 
+  describe('relocate hypothesis', () => {
+    const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
+    const relocateRule = {
+      id: 'relocate-1',
+      action: 'relocate',
+      descriptor: { role: 'combobox', name: 'Field' },
+    };
+
+    function makeTarget(count) {
+      return {
+        count: vi.fn().mockResolvedValue(count),
+        isVisible: vi.fn().mockResolvedValue(false),
+        isEnabled: vi.fn().mockResolvedValue(false),
+      };
+    }
+
+    function makeCandidate({ count = 1, visible = true, enabled = true } = {}) {
+      return {
+        count: vi.fn().mockResolvedValue(count),
+        isVisible: vi.fn().mockResolvedValue(visible),
+        isEnabled: vi.fn().mockResolvedValue(enabled),
+      };
+    }
+
+    function pageWith(candidate) {
+      return { ...makePage(), getByRole: vi.fn().mockReturnValue(candidate) };
+    }
+
+    function healerReturns(rule) {
+      generateAIResponse.mockResolvedValue({
+        content: JSON.stringify(rule),
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      });
+    }
+
+    it('returns the relocated locator when the target matches nothing', async () => {
+      healerReturns(relocateRule);
+      const candidate = makeCandidate();
+      const page = pageWith(candidate);
+      const service = new HealingService(mockOps);
+      await service.init();
+
+      const fix = await service.attemptHeal(page, { prompt: 'open the field select' }, makeTarget(0), new Error('not found'));
+
+      expect(fix).toMatchObject({ action: 'relocate', descriptor: relocateRule.descriptor });
+      expect(fix.locator).toBe(candidate);
+      expect(page.getByRole).toHaveBeenCalledWith('combobox', { name: 'Field' });
+      // No DOM mutation for a relocation, and nothing persisted as a learning.
+      expect(page.evaluate).not.toHaveBeenCalled();
+      expect(service.learningsStore.learnings).toEqual({});
+    });
+
+    it('offers relocation in the prompt only when the target matches nothing', async () => {
+      healerReturns(relocateRule);
+      const service = new HealingService(mockOps);
+      await service.init();
+
+      await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, makeTarget(0), new Error('x'));
+      expect(generateAIResponse.mock.calls[0][1][0].content).toMatch(/"action": "relocate"/);
+
+      generateAIResponse.mockClear();
+      await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, makeTarget(1), new Error('x'));
+      expect(generateAIResponse.mock.calls[0][1][0].content).not.toMatch(/relocate/);
+    });
+
+    it('rejects a relocation while the original target still matches', async () => {
+      healerReturns(relocateRule);
+      const service = new HealingService(mockOps);
+      await service.init();
+
+      const fix = await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, makeTarget(1), new Error('x'));
+
+      expect(fix).toBeNull();
+    });
+
+    it('rejects a relocated descriptor that matches several elements', async () => {
+      healerReturns(relocateRule);
+      const service = new HealingService(mockOps);
+      await service.init();
+
+      const fix = await service.attemptHeal(pageWith(makeCandidate({ count: 2 })), { prompt: 'click' }, makeTarget(0), new Error('x'));
+
+      expect(fix).toBeNull();
+    });
+
+    it('rejects a relocated element that is not visible or not enabled', async () => {
+      healerReturns(relocateRule);
+      const service = new HealingService(mockOps);
+      await service.init();
+
+      const hidden = await service.attemptHeal(pageWith(makeCandidate({ visible: false })), { prompt: 'c' }, makeTarget(0), new Error('x'));
+      const disabled = await service.attemptHeal(pageWith(makeCandidate({ enabled: false })), { prompt: 'c' }, makeTarget(0), new Error('x'));
+
+      expect(hidden).toBeNull();
+      expect(disabled).toBeNull();
+    });
+
+    it.each([
+      ['no descriptor', { id: 'r', action: 'relocate' }],
+      ['descriptor without name', { id: 'r', action: 'relocate', descriptor: { role: 'combobox' } }],
+      ['descriptor without role', { id: 'r', action: 'relocate', descriptor: { name: 'Field' } }],
+      ['non-string name', { id: 'r', action: 'relocate', descriptor: { role: 'combobox', name: 3 } }],
+    ])('scores a malformed relocation (%s) as null', async (_label, rule) => {
+      healerReturns(rule);
+      const service = new HealingService(mockOps);
+      await service.init();
+      const page = pageWith(makeCandidate());
+
+      await service.attemptHeal(page, { prompt: 'c' }, makeTarget(0), new Error('x'));
+      const scorer = Session.mock.calls.at(-1)[2];
+      const reward = await scorer.score(JSON.stringify(rule), {});
+
+      expect(reward.score).toBeNull();
+      expect(page.getByRole).not.toHaveBeenCalled();
+    });
+
+    it('keeps the removal path unchanged when the target matches nothing', async () => {
+      const removal = { id: 'fix-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+      healerReturns(removal);
+      const service = new HealingService(mockOps);
+      await service.init();
+      const target = makeTarget(0);
+      const page = pageWith(makeCandidate());
+
+      const fix = await service.attemptHeal(page, { prompt: 'c' }, target, new Error('x'));
+
+      // Removal is still tested against the ORIGINAL target, which matches
+      // nothing, so it cannot be accepted.
+      expect(fix).toBeNull();
+      expect(page.evaluate).toHaveBeenCalled();
+      expect(target.isVisible).toHaveBeenCalled();
+      expect(page.getByRole).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('scorer target checks are time-bounded', () => {
+    const rule = { id: 'fix-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+    const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
+
+    async function scorerFor(locator) {
+      generateAIResponse.mockResolvedValue({
+        content: JSON.stringify(rule),
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      });
+      const service = new HealingService(mockOps);
+      await service.init();
+      await service.attemptHeal(makePage(), { prompt: 'click' }, locator, new Error('timeout'));
+      return Session.mock.calls.at(-1)[2];
+    }
+
+    it('scores 0 within the bound when the target checks never settle', async () => {
+      const locator = makeLocator();
+      const scorer = await scorerFor(locator);
+      const never = () => new Promise(() => {});
+      locator.isVisible = vi.fn(never);
+      locator.isEnabled = vi.fn(never);
+
+      vi.useFakeTimers();
+      try {
+        let reward;
+        scorer.score(JSON.stringify(rule), {}).then((r) => { reward = r; });
+        // Two sequential checks, each capped at the 2000 ms bound.
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(reward).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(reward.score).toBe(0);
+        expect(reward.breakdown).toEqual({ visible: 0, enabled: 0 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('treats a TimeoutError from the target checks as not visible / not enabled', async () => {
+      const timeout = () => {
+        const err = new Error('locator.isEnabled: Timeout 2000ms exceeded.');
+        err.name = 'TimeoutError';
+        return Promise.reject(err);
+      };
+      const locator = makeLocator();
+      const scorer = await scorerFor(locator);
+      locator.isVisible = vi.fn(timeout);
+      locator.isEnabled = vi.fn(timeout);
+
+      const reward = await scorer.score(JSON.stringify(rule), {});
+
+      expect(reward.score).toBe(0);
+    });
+
+    it('passes the short explicit timeout to both checks', async () => {
+      const locator = makeLocator();
+      const scorer = await scorerFor(locator);
+      locator.isVisible.mockClear();
+      locator.isEnabled.mockClear();
+
+      await scorer.score(JSON.stringify(rule), {});
+
+      expect(locator.isVisible).toHaveBeenCalledWith({ timeout: 2000 });
+      expect(locator.isEnabled).toHaveBeenCalledWith({ timeout: 2000 });
+    });
+  });
+
   describe('visualContext (optional 5th arg)', () => {
     function makeMockOps() {
       return {
