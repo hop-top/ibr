@@ -8,7 +8,20 @@ const resolverMock = vi.hoisted(() => ({
   applyDefaultPolicy: vi.fn(async (resolution) => resolution),
 }));
 
+const launcherMock = vi.hoisted(() => ({
+  describeInstall: vi.fn(),
+}));
+
 vi.mock('../../../../src/browser/resolver.js', () => resolverMock);
+vi.mock('../../../../src/browser/launchers/camoufox-launch.js', () => launcherMock);
+
+const NOT_INSTALLED = {
+  installed: false,
+  version: null,
+  executablePath: null,
+  installDir: null,
+  reason: 'The camoufox package is not installed or not resolvable.',
+};
 
 let whichCmd;
 let stdoutSpy;
@@ -18,6 +31,7 @@ beforeEach(async () => {
   vi.resetModules();
   resolverMock.resolveRecord.mockReset();
   resolverMock.applyDefaultPolicy.mockReset().mockImplementation(async (resolution) => resolution);
+  launcherMock.describeInstall.mockReset().mockResolvedValue(NOT_INSTALLED);
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   whichCmd = await import('../../../../src/commands/browser/which.js');
   origEnv = { ...process.env };
@@ -164,5 +178,67 @@ describe('browser which', () => {
     expect(out).toContain('channel: camoufox');
     expect(out).toContain('kind: firefox-launch');
     expect(out).toContain('source: default');
+  });
+
+  it('reports Camoufox as not installed, with the reason, in text output', async () => {
+    resolverMock.resolveRecord.mockReturnValue({
+      record: { kind: 'chromium-launch', source: 'default', version: null, bundled: true },
+      channelId: null,
+    });
+    await whichCmd.run([]);
+    const out = stdoutSpy.mock.calls.map((c) => c[0]).join('');
+    expect(out).toContain('camoufox: not installed (The camoufox package is not installed or not resolvable.)');
+  });
+
+  it('reports the installed Camoufox version and binary in text output', async () => {
+    launcherMock.describeInstall.mockResolvedValue({
+      installed: true,
+      version: '158.0.1-beta.41',
+      executablePath: '/cache/camoufox/bin/camoufox',
+      installDir: '/cache/camoufox',
+    });
+    resolverMock.resolveRecord.mockReturnValue({
+      record: { kind: 'firefox-launch', source: 'default', version: null, executablePath: null, channel: 'camoufox' },
+      channelId: 'camoufox',
+    });
+    await whichCmd.run([]);
+    const out = stdoutSpy.mock.calls.map((c) => c[0]).join('');
+    expect(out).toContain('camoufox: 158.0.1-beta.41 (/cache/camoufox/bin/camoufox)');
+    expect(launcherMock.describeInstall).toHaveBeenCalledWith(process.env);
+  });
+
+  it('--json carries the Camoufox install state', async () => {
+    launcherMock.describeInstall.mockResolvedValue({
+      installed: true,
+      version: '158.0.1-beta.41',
+      executablePath: '/cache/camoufox/bin/camoufox',
+      installDir: '/cache/camoufox',
+    });
+    resolverMock.resolveRecord.mockReturnValue({
+      record: { kind: 'firefox-launch', source: 'default', version: null, executablePath: null, channel: 'camoufox' },
+      channelId: 'camoufox',
+    });
+    await whichCmd.run(['--json']);
+    const parsed = JSON.parse(stdoutSpy.mock.calls.map((c) => c[0]).join(''));
+    expect(parsed.camoufox).toEqual({
+      installed: true,
+      version: '158.0.1-beta.41',
+      executablePath: '/cache/camoufox/bin/camoufox',
+    });
+  });
+
+  it('--json reports camoufox installed=false with the reason', async () => {
+    resolverMock.resolveRecord.mockReturnValue({
+      record: { kind: 'chromium-launch', source: 'default', version: null, bundled: true },
+      channelId: null,
+    });
+    await whichCmd.run(['--json']);
+    const parsed = JSON.parse(stdoutSpy.mock.calls.map((c) => c[0]).join(''));
+    expect(parsed.camoufox).toEqual({
+      installed: false,
+      version: null,
+      executablePath: null,
+      reason: 'The camoufox package is not installed or not resolvable.',
+    });
   });
 });

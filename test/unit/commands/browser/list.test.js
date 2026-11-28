@@ -15,7 +15,12 @@ const cacheMock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../../src/browser/registry.js', () => registryMock);
+const launcherMock = vi.hoisted(() => ({
+  describeInstall: vi.fn(),
+}));
+
 vi.mock('../../../../src/browser/cache.js', () => cacheMock);
+vi.mock('../../../../src/browser/launchers/camoufox-launch.js', () => launcherMock);
 
 let listCmd;
 let stdoutSpy;
@@ -26,6 +31,13 @@ beforeEach(async () => {
   registryMock.listEntries.mockReset();
   registryMock.getEntry.mockReset();
   cacheMock.listVersions.mockReset();
+  launcherMock.describeInstall.mockReset().mockResolvedValue({
+    installed: false,
+    version: null,
+    executablePath: null,
+    installDir: null,
+    reason: 'No Camoufox browser build is installed.',
+  });
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   listCmd = await import('../../../../src/commands/browser/list.js');
@@ -120,5 +132,54 @@ describe('browser list', () => {
     const out = stdoutSpy.mock.calls.map((c) => c[0]).join('');
     expect(out).toContain('brave');
     expect(stderrSpy).not.toHaveBeenCalled();
+  });
+
+  describe('installer entries (camoufox)', () => {
+    const camoufox = {
+      id: 'camoufox',
+      kind: 'firefox-launch',
+      downloadable: false,
+      installer: 'camoufox',
+      launcher: 'camoufox-launch',
+    };
+
+    it('shows "not installed" when Camoufox is missing', async () => {
+      setupRegistry([camoufox]);
+      cacheMock.listVersions.mockResolvedValue([]);
+      await listCmd.run([]);
+      const out = stdoutSpy.mock.calls.map((c) => c[0]).join('');
+      expect(out).toMatch(/camoufox\s+firefox-launch\s+no\s+installer\s+not installed/);
+    });
+
+    it('shows the installed version, and JSON carries installer + installed', async () => {
+      launcherMock.describeInstall.mockResolvedValue({
+        installed: true,
+        version: '158.0.1-beta.41',
+        executablePath: '/cache/camoufox/bin',
+        installDir: '/cache/camoufox',
+      });
+      setupRegistry([camoufox]);
+      cacheMock.listVersions.mockResolvedValue([]);
+
+      await listCmd.run([]);
+      const text = stdoutSpy.mock.calls.map((c) => c[0]).join('');
+      expect(text).toMatch(/camoufox\s+firefox-launch\s+no\s+installer\s+158\.0\.1-beta\.41/);
+
+      stdoutSpy.mockClear();
+      await listCmd.run(['--json']);
+      const rows = JSON.parse(stdoutSpy.mock.calls.map((c) => c[0]).join(''));
+      expect(rows[0]).toMatchObject({
+        id: 'camoufox',
+        installer: 'camoufox',
+        installed: { version: '158.0.1-beta.41', executablePath: '/cache/camoufox/bin' },
+      });
+    });
+
+    it('does not inspect Camoufox when no installer entry is listed', async () => {
+      setupRegistry([{ id: 'lightpanda', kind: 'cdp-server', downloadable: true, localProbe: [] }]);
+      cacheMock.listVersions.mockResolvedValue([]);
+      await listCmd.run([]);
+      expect(launcherMock.describeInstall).not.toHaveBeenCalled();
+    });
   });
 });

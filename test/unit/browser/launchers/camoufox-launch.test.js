@@ -14,6 +14,8 @@ import {
   launch,
   hostFingerprintOs,
   launchFileFor,
+  locateCamoufox,
+  describeInstall,
 } from '../../../../src/browser/launchers/camoufox-launch.js';
 
 const NODE_OK = '22.15.0';
@@ -426,5 +428,84 @@ describe('launch()', () => {
     expect(handle.context).toBeNull();
     await expect(handle.close()).resolves.toBeUndefined();
     expect(browser.close).toHaveBeenCalledOnce();
+  });
+});
+
+// ── locateCamoufox / describeInstall ────────────────────────────────────────
+function makePackage(dir) {
+  const pkgDir = mkdirp(dir);
+  fs.writeFileSync(
+    path.join(pkgDir, 'package.json'),
+    JSON.stringify({ name: 'camoufox', main: 'dist/index.js', bin: { camoufox: 'dist/__main__.js' } }),
+  );
+  const main = touch(path.join(pkgDir, 'dist', 'index.js'));
+  return { pkgDir, main };
+}
+
+describe('locateCamoufox()', () => {
+  it('returns the module and its package dir for CAMOUFOX_MODULE_PATH', async () => {
+    const { pkgDir, main } = makePackage(path.join(tmp, 'custom', 'camoufox'));
+    const mod = fakeModule();
+    const importer = vi.fn(async (spec) => {
+      if (spec === pathToFileURL(main).href) return mod;
+      throw new Error(`unexpected ${spec}`);
+    });
+    const got = await locateCamoufox({ env: { CAMOUFOX_MODULE_PATH: pkgDir }, importer, nodeVersion: NODE_OK });
+    expect(got.module).toBe(mod);
+    expect(got.packageDir).toBe(pkgDir);
+    expect(got.packageJson.bin).toEqual({ camoufox: 'dist/__main__.js' });
+  });
+
+  it('derives the package dir of a bare import from the injected resolver', async () => {
+    const { pkgDir, main } = makePackage(path.join(tmp, 'nm', 'camoufox'));
+    const mod = fakeModule();
+    const got = await locateCamoufox({
+      env: {},
+      importer: importerFor(mod),
+      resolveBare: () => main,
+      nodeVersion: NODE_OK,
+      argv1: undefined,
+    });
+    expect(got.module).toBe(mod);
+    expect(got.packageDir).toBe(pkgDir);
+  });
+
+  it('returns null when the module is absent', async () => {
+    const got = await locateCamoufox({ env: {}, importer: absentImporter(), nodeVersion: NODE_OK, argv1: undefined });
+    expect(got).toBeNull();
+  });
+});
+
+describe('describeInstall()', () => {
+  it('reports version (installedVerStr), binary path and install dir when installed', async () => {
+    const { installDir, buildDir, bin } = makeInstall();
+    const mod = fakeModule({ installDir, builds: [{ path: buildDir, isActive: true }] });
+    const got = await describeInstall({}, { importer: importerFor(mod), nodeVersion: NODE_OK, platform: 'darwin' });
+    expect(got).toEqual({ installed: true, version: '158.0.1-beta.41', executablePath: bin, installDir });
+    expect(mod.installedVerStr).toHaveBeenCalledOnce();
+  });
+
+  it('reports not installed with a reason and never calls installedVerStr', async () => {
+    const mod = fakeModule({ builds: [] });
+    const got = await describeInstall({}, { importer: importerFor(mod), nodeVersion: NODE_OK, platform: 'darwin' });
+    expect(got.installed).toBe(false);
+    expect(got.version).toBeNull();
+    expect(got.reason).toMatch(/No Camoufox browser build/);
+    expect(mod.installedVerStr).not.toHaveBeenCalled();
+  });
+
+  it('keeps installed=true with version null when installedVerStr throws', async () => {
+    const { installDir, buildDir } = makeInstall();
+    const mod = fakeModule({ installDir, builds: [{ path: buildDir, isActive: true }] });
+    mod.installedVerStr.mockImplementation(() => { throw new Error('boom'); });
+    const got = await describeInstall({}, { importer: importerFor(mod), nodeVersion: NODE_OK, platform: 'darwin' });
+    expect(got.installed).toBe(true);
+    expect(got.version).toBeNull();
+  });
+
+  it('reports the module as absent', async () => {
+    const got = await describeInstall({}, { importer: absentImporter(), nodeVersion: NODE_OK, argv1: undefined });
+    expect(got).toMatchObject({ installed: false, version: null, executablePath: null });
+    expect(got.reason).toMatch(/not installed or not resolvable/);
   });
 });
