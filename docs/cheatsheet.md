@@ -12,6 +12,14 @@ npm run browser:install         # install Playwright browser
 ibr version                     # verify install
 ```
 
+Optional Camoufox (default once installed; else Chromium, silently; Node >= 22.15):
+
+```bash
+npm i -g camoufox               # user install, not an ibr dependency
+camoufox fetch                  # or: ibr browser pull camoufox (1.3 GB download)
+ibr browser which               # channel: camoufox | (none) = bundled Chromium
+```
+
 Config: `.env` (copy from `.env.example`)
 
 ```env
@@ -340,7 +348,8 @@ ibr upgrade preamble         # emit agent skill preamble fragment
 | `BROWSER_HEADLESS` | `true` | `false` = show a visible window |
 | `BROWSER_SLOWMO` | `100` | ms between actions |
 | `BROWSER_TIMEOUT` | `30000` | ms per action |
-| `BROWSER_CHANNEL` | _(chromium)_ | `brave` / `chrome` / `msedge` / `arc` / `comet` |
+| `BROWSER_CHANNEL` | _(camoufox if installed, else playwright-chromium)_ | `camoufox` / `playwright-chromium` / `brave` / `chrome` / `msedge` / `arc` / `comet` / `chromium` (system) |
+| `BROWSER_ARGS` | — | Extra Chromium flags; ignored for Camoufox |
 | `BROWSER_EXECUTABLE_PATH` | — | Explicit browser binary path (overrides `BROWSER_CHANNEL`) |
 | `BROWSER_PROFILE` | `Default` | Browser profile to read cookies from |
 | `EXECUTION_TIMEOUT_MS` | _(none)_ | Global cap on a run, in ms (e.g. `60000`) |
@@ -482,4 +491,7 @@ OBEY_ROBOTS=true ibr "url: https://example.com ..." || exit 1
 | Prompt rejected (no URL) | Include `url:` field or a bare `https://` in prompt |
 | robots.txt abort | Remove `--obey-robots` or target a different URL |
 | "No usable Chromium browser found" | Run `npx playwright install chromium`, or set `BROWSER_CHANNEL=chrome` (ibr auto-tries cached + system builds first) |
+| "Camoufox is not available" | Only with `BROWSER_CHANNEL=camoufox`: `npm i -g camoufox && camoufox fetch`; package elsewhere → `CAMOUFOX_MODULE_PATH` |
+| `camoufox fetch` fails with 403 | GitHub API rate limit on a shared IP; set `GITHUB_TOKEN` |
+| First Camoufox run slow (8-14 s) | One-time host GPU probe per process; later launches ~0.6 s; daemon mode amortises it |
 | "wait for me to log in" hangs / errors when piped | Human-waits need a TTY; run interactively, or set `IBR_WAIT_FOR_HUMAN_ALLOW_PIPED=true` to wait on stdin. Page/element waits ("wait for the page to load") are timed waits — no TTY needed |

@@ -28,6 +28,7 @@ An AI-powered instruction parser that converts human-readable instructions into 
 - **Proactive Infra Routing**: URL-aware infrastructure selection (e.g. force Cloud for Jira or high-entropy domains)
 - **Infra-Switching**: Autonomous migration from local to cloud browser during self-healing
 - **CDP Tab Reuse**: Connect to running browser via `BROWSER_CDP_URL` + reuse existing authenticated tabs with `BROWSER_REUSE_PAGE=true`
+- **Camoufox when installed**: fingerprint-spoofing Firefox; else bundled Chromium, silently
 - **Custom Launch Args**: `BROWSER_ARGS` env var for Chromium flags (`--user-data-dir`, `--profile-directory`)
 - **Popup Auto-Switch**: After click opens a popup window, ibr preemptively switches context for subsequent instructions; auto-returns on popup close
 - **Strict Mode Scoping**: When multiple identical elements match (e.g. 9 "delete" links), ibr extracts disambiguating text from the instruction prompt and scopes to the nearest ancestor row
@@ -57,6 +58,21 @@ If the interaction works and I am logged in to GitHub (check via `--cookies chro
 npm install @hop/ibr
 npm run browser:install
 ```
+
+`browser:install` fetches Playwright's bundled Chromium, the browser ibr runs on
+by default.
+
+**Optional: Camoufox.** Install it yourself and ibr uses it by default; without
+it ibr runs on Chromium and prints nothing about it. Needs Node >= 22.15.
+
+```bash
+npm i -g camoufox
+camoufox fetch              # or: ibr browser pull camoufox
+ibr browser which           # channel: camoufox
+```
+
+Cost: 1.3 GB download, 2.7 GB on disk (incl. 213 MB fingerprint model). See
+[Camoufox](#camoufox--default-when-installed).
 
 ### 2. Configure Environment
 
@@ -645,6 +661,96 @@ ibr snap https://example.com -i -a > dom.json
 
 ---
 
+## Camoufox — default when installed
+
+[Camoufox](https://github.com/daijro/camoufox): patched Firefox with
+fingerprint spoofing, driven through Playwright's Firefox protocol. Optional,
+installed by you, never by ibr; not an ibr dependency.
+
+**Default rule** (no `BROWSER_CHANNEL`, `BROWSER_EXECUTABLE_PATH`, CDP or cloud
+config):
+
+- Camoufox installed → Camoufox
+- not installed → Playwright's bundled Chromium; no warning, no extra output
+
+"Installed" = Node >= 22.15, `camoufox` package resolvable, a fetched browser
+build, and its fingerprint model. Anything missing → Chromium.
+
+**Install**
+
+```bash
+npm i -g camoufox
+camoufox fetch              # or: ibr browser pull camoufox
+```
+
+- `camoufox fetch` calls the GitHub API anonymously; a shared IP can hit the
+  rate limit (`403`). Set `GITHUB_TOKEN` and retry.
+- `ibr browser pull camoufox` runs the package's own `camoufox fetch` (its
+  output goes to stderr). From the standalone `dist/ibr` binary it only prints
+  the two commands above.
+- Package not found from ibr (e.g. `npm link`ed checkout, different Node
+  prefix): set `CAMOUFOX_MODULE_PATH` to the `camoufox` package dir.
+
+**Channels**
+
+| `BROWSER_CHANNEL` | Browser | Install |
+|-------------------|---------|---------|
+| `camoufox` | Camoufox (Firefox, fingerprint spoofing) | you: `npm i -g camoufox && camoufox fetch` |
+| `playwright-chromium` | Playwright's bundled Chromium | `npm run browser:install` |
+| `chromium` | system Chromium | your OS package manager |
+| `chrome` / `msedge` / `brave` / `arc` / `comet` | system browser | the vendor installer |
+| `lightpanda` | Lightpanda | ibr auto-download |
+
+**Select explicitly**
+
+```bash
+BROWSER_CHANNEL=camoufox ibr "..."              # Camoufox or BROWSER_NOT_FOUND
+BROWSER_CHANNEL=playwright-chromium ibr "..."   # bundled Chromium, even if Camoufox is installed
+ibr browser which                               # what the default resolves to + install state
+```
+
+- Explicit `camoufox` and not installed → `BROWSER_NOT_FOUND` with the install
+  hint; no fallback.
+- Installed but fails to launch → error; no silent retry on Chromium.
+- `browser.resolved` (stderr) reports what ran: `"channel":"camoufox"` on the
+  Camoufox default path, `"channel":null` when the default fell back to Chromium.
+
+**Measured costs** (macOS arm64, build 158.0.1-beta.41)
+
+| What | Cost |
+|------|------|
+| Download | 1.3 GB browser + 53 MB GeoIP |
+| Disk | 2.7 GB (`~/Library/Caches/camoufox` on macOS), incl. 213 MB fingerprint model |
+| First launch per process | 8-14 s (host GPU probe launch first) |
+| Later launches, same process | ~0.6 s |
+
+Daemon mode waits up to 30 s for a Camoufox daemon to start (8 s for Chromium).
+
+**Behaviour notes**
+
+- Fingerprint OS = host OS (`darwin` → macos, `win32` → windows, `linux` →
+  linux); other fingerprint settings are Camoufox defaults
+- Window size is random per launch (from the fingerprint); `viewport` is null,
+  screenshots differ in size between runs
+- `BROWSER_ARGS` is ignored (Chromium flags)
+- `page.evaluate()` runs in an isolated world: page globals are invisible.
+  Augmentation rules with `scripting.evaluateBeforeSnapshot` still run against
+  the DOM; ibr writes one `augmentation.script_isolated` JSON line to stderr
+  per rule per process
+- `--cookies` reads Chromium-family cookie stores only; importing into a
+  Camoufox session works, a Firefox cookie store is not a source
+- Camoufox cache is shared with every other camoufox user on the machine
+- One fingerprint identity per daemon (one browser launch serves all contexts)
+- Standalone `dist/ibr` (SEA) cannot load the package: always Chromium
+
+**License note**: the camoufox package is MIT, but its dependency tree pulls in
+`ua-parser-js` 2.x (AGPL-3.0-or-later). One reason it stays a user install
+rather than an ibr dependency.
+
+See [docs/testing-camoufox.md](docs/testing-camoufox.md) for the gated e2e suite.
+
+---
+
 ## Lightpanda — fast headless mode
 
 [Lightpanda](https://github.com/lightpanda-io/browser) is a Zig-built headless
@@ -659,11 +765,13 @@ BROWSER_CHANNEL=lightpanda ibr "go to example.com and extract the heading"
 ```
 
 **With fallback** (recommended during lightpanda beta — ibr silently retries
-on chromium when a scenario hits an unimplemented Web API and records the
-failure in a capability manifest for future pre-flight warnings):
+on Playwright's bundled Chromium when a scenario hits an unimplemented Web API
+and records the failure in a capability manifest for future pre-flight
+warnings). `BROWSER_FALLBACK` takes a channel name: `playwright-chromium` is
+the bundled build; `chromium` means a system Chromium install.
 
 ```bash
-BROWSER_CHANNEL=lightpanda BROWSER_FALLBACK=chromium ibr "..."
+BROWSER_CHANNEL=lightpanda BROWSER_FALLBACK=playwright-chromium ibr "..."
 ```
 
 **Pre-warm the cache in CI** (avoids first-run download latency):
@@ -720,7 +828,8 @@ Get the CDP websocket URL: `curl -s http://localhost:9333/json/version`
 
 ### Custom Launch Args
 
-Pass extra Chromium flags to launch with a specific profile:
+Pass extra Chromium flags to launch with a specific profile (Chromium-family
+channels only; ignored for Camoufox):
 
 ```bash
 BROWSER_CHANNEL=brave \
@@ -731,10 +840,10 @@ BROWSER_CHANNEL=brave \
 ### `ibr browser` subcommands
 
 ```
-ibr browser list                     Show registry + cache state
-ibr browser pull [channel] [version] Pre-warm browser cache
+ibr browser list                     Show registry + cache state (Camoufox: installed version)
+ibr browser pull [channel] [version] Pre-warm browser cache (camoufox: runs camoufox fetch)
 ibr browser prune [--older-than]     GC old cache entries
-ibr browser which                    Print resolver decision for current env
+ibr browser which                    Print resolver decision + Camoufox install state
 ```
 
 ---
@@ -1050,16 +1159,18 @@ Now you can watch exactly what the script is doing and see where it fails.
 | `BROWSER_HEADLESS` | true/false | true | Run browser headless |
 | `BROWSER_SLOWMO` | milliseconds | 100 | Slow down browser actions |
 | `BROWSER_TIMEOUT` | milliseconds | 30000 | Page load timeout |
-| `BROWSER_CHANNEL` | chrome/brave/arc/comet/chromium/msedge/lightpanda | _(chromium)_ | Browser to launch |
+| `BROWSER_CHANNEL` | camoufox/playwright-chromium/chrome/brave/arc/comet/chromium/msedge/lightpanda | _(camoufox if installed, else playwright-chromium)_ | Browser to launch. `chromium` = system Chromium |
 | `BROWSER_EXECUTABLE_PATH` | path | — | Direct binary override; bypasses probe + cache |
 | `BROWSER_CDP_URL` | ws URL | — | Connect to running CDP server; skips spawn |
-| `BROWSER_ARGS` | space-separated | — | Extra Chromium launch flags (e.g. `--user-data-dir=... --profile-directory=...`) |
+| `BROWSER_ARGS` | space-separated | — | Extra Chromium launch flags (e.g. `--user-data-dir=... --profile-directory=...`); ignored for Camoufox |
 | `BROWSER_REUSE_PAGE` | true/false | false | Reuse existing page/tab in CDP-connected browser instead of opening new tab |
 | `BROWSER_TAB_INDEX` | integer | 0 | Which tab to reuse when `BROWSER_REUSE_PAGE=true` and multiple tabs open |
 | `LIGHTPANDA_WS` | ws URL | — | **Deprecated** alias of `BROWSER_CDP_URL` |
 | `BROWSER_VERSION` | stable/nightly/latest/exact | stable | Version for downloadable browsers |
 | `BROWSER_DOWNLOAD_URL` | URL | — | Mirror / air-gap binary source |
-| `BROWSER_FALLBACK` | channel name | — | Fallback channel on lightpanda failure |
+| `BROWSER_FALLBACK` | channel name | — | Fallback channel on lightpanda failure (`playwright-chromium` = bundled Chromium) |
+| `CAMOUFOX_MODULE_PATH` | path | — | `camoufox` package dir when not resolvable from ibr |
+| `CAMOUFOX_EXECUTABLE_PATH` | path | — | Camoufox binary to launch instead of the fetched build |
 | `BROWSER_STRICT` | true/false | false | Refuse launch on known-broken capability entries |
 | `BROWSER_REQUIRE_CHECKSUM` | true/false | false | Refuse install without sha256 checksum |
 | `LIGHTPANDA_TELEMETRY` | true/false | false | Opt-in lightpanda upstream telemetry |
