@@ -141,15 +141,21 @@ function assertSupportedPlatform() {
   }
 }
 
+// Browser paths follow the target platform's path rules, not the host's.
+function platformPath() {
+  return process.platform === 'win32' ? path.win32 : path.posix;
+}
+
 function getConfigBase() {
   assertSupportedPlatform();
+  const p = platformPath();
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support');
+    return p.join(os.homedir(), 'Library', 'Application Support');
   }
   if (process.platform === 'win32') {
-    return process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return process.env.LOCALAPPDATA || p.join(os.homedir(), 'AppData', 'Local');
   }
-  return process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return process.env.XDG_CONFIG_HOME || p.join(os.homedir(), '.config');
 }
 
 function getSupportedBrowsers() {
@@ -322,14 +328,15 @@ function getCookieDbPath(browser, profile) {
 }
 
 function getCookieDbCandidates(browser, profile) {
-  const basePath = path.join(getConfigBase(), getBrowserDataDir(browser), profile);
+  const p = platformPath();
+  const basePath = p.join(getConfigBase(), getBrowserDataDir(browser), profile);
   if (process.platform === 'win32') {
     return [
-      path.join(basePath, 'Network', 'Cookies'),
-      path.join(basePath, 'Cookies'),
+      p.join(basePath, 'Network', 'Cookies'),
+      p.join(basePath, 'Cookies'),
     ];
   }
-  return [path.join(basePath, 'Cookies')];
+  return [p.join(basePath, 'Cookies')];
 }
 
 // ─── Internal: SQLite Access ─────────────────────────────────────
@@ -458,7 +465,7 @@ function getKeychainPassword(service) {
 }
 
 function getWindowsMasterKey(browser) {
-  const localStatePath = path.join(getConfigBase(), getBrowserDataDir(browser), 'Local State');
+  const localStatePath = platformPath().join(getConfigBase(), getBrowserDataDir(browser), 'Local State');
   let localStateRaw;
   try {
     localStateRaw = fs.readFileSync(localStatePath, 'utf8');
