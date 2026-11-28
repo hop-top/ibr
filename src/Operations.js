@@ -971,10 +971,6 @@ export class Operations {
                         }
                     }
 
-                    logger.debug(`Scrolling element into view`, { locator: locatorDesc });
-                    await locator.scrollIntoViewIfNeeded();
-                    await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
-
                     const actionType = action.type?.toLowerCase();
                     const performAction = async () => {
                         switch (actionType) {
@@ -1010,6 +1006,12 @@ export class Operations {
                     };
 
                     try {
+                        // Scroll inside the recovery try: a stale locator
+                        // times out here first, and that failure needs the
+                        // same escalation/healing as a failed action.
+                        logger.debug(`Scrolling element into view`, { locator: locatorDesc });
+                        await locator.scrollIntoViewIfNeeded();
+                        await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
                         await performAction();
                     } catch (actionError) {
                         // Auto-mode escalation ladder (aria->dom->visual,
