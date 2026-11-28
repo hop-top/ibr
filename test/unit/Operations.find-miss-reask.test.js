@@ -285,3 +285,142 @@ describe('Operations: zero-match find miss re-asks once', () => {
         expect(generateAIResponse).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('Operations: healing relocate rung', () => {
+    let page;
+    let staleLocator;
+    let healedLocator;
+    let attemptHealSpy;
+    let relocatedSpy;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        generateAIResponse.mockReset();
+        page = makePage();
+        staleLocator = makeLocator(0);
+        healedLocator = makeLocator(1);
+        resolveElement.mockImplementation(() => makeLocator(0));
+        resolveElement.mockImplementationOnce(() => staleLocator);
+        mockRepresent = vi.fn().mockResolvedValue({
+            image: Buffer.from('png'), mime: 'image/png', markMap: new Map(), strategy: 'elements',
+        });
+        attemptHealSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue({
+            id: 'relocate-1', action: 'relocate', descriptor: RENAMED, locator: healedLocator,
+        });
+        relocatedSpy = vi.spyOn(streamer, 'elementRelocated');
+    });
+
+    afterEach(() => {
+        attemptHealSpy.mockRestore();
+        relocatedSpy.mockRestore();
+    });
+
+    it('heals a zero-match target after re-ask misses, acting on the relocated locator', async () => {
+        generateAIResponse
+            .mockResolvedValueOnce(clickOn(STALE))
+            .mockResolvedValueOnce(clickOn(STALE));
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+        const upsert = vi.spyOn(ops.augmentationEngine, 'upsertRule').mockResolvedValue(undefined);
+
+        await expect(ops.executeTask(TASK)).resolves.toBeUndefined();
+
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
+        const [, , healTarget, healError] = attemptHealSpy.mock.calls[0];
+        expect(healTarget).toBe(staleLocator);
+        expect(healError.code).toBe('ELEMENT_NOT_FOUND');
+        expect(healedLocator.click).toHaveBeenCalledTimes(1);
+        expect(upsert).not.toHaveBeenCalled();
+        expect(relocatedSpy).toHaveBeenCalledWith({
+            step: expect.any(Number),
+            from: JSON.stringify(STALE),
+            to: JSON.stringify(RENAMED),
+            via: 'healing',
+        });
+    });
+
+    it('runs healing after the visual rung in --mode auto', async () => {
+        generateAIResponse
+            .mockResolvedValueOnce(clickOn(STALE))
+            .mockResolvedValueOnce(clickOn(STALE))
+            .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@nope' }])));
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'auto' });
+
+        await expect(ops.executeTask(TASK)).resolves.toBeUndefined();
+
+        expect(mockRepresent).toHaveBeenCalledTimes(1);
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
+        expect(healedLocator.click).toHaveBeenCalledTimes(1);
+        expect(relocatedSpy).toHaveBeenCalledWith(expect.objectContaining({ via: 'healing' }));
+    });
+
+    it('raises ELEMENT_NOT_FOUND when healing declines, and skips healing when augmentations are ignored', async () => {
+        attemptHealSpy.mockResolvedValue(null);
+        generateAIResponse
+            .mockResolvedValueOnce(clickOn(STALE))
+            .mockResolvedValueOnce(clickOn(STALE));
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+        const err = await ops.executeTask(TASK).catch((e) => e);
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
+
+        attemptHealSpy.mockClear();
+        resolveElement.mockImplementation(() => makeLocator(0));
+        generateAIResponse
+            .mockResolvedValueOnce(clickOn(STALE))
+            .mockResolvedValueOnce(clickOn(STALE));
+        const raw = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria', ignoreAugmentations: true });
+        const rawErr = await raw.executeTask(TASK).catch((e) => e);
+        expect(rawErr.code).toBe('ELEMENT_NOT_FOUND');
+        expect(attemptHealSpy).not.toHaveBeenCalled();
+    });
+
+    it('ignores a non-relocate fix on the zero-match path', async () => {
+        attemptHealSpy.mockResolvedValue({ id: 'fix-1', urlPattern: 'x', domMutations: { remove: ['.overlay'] } });
+        generateAIResponse
+            .mockResolvedValueOnce(clickOn(STALE))
+            .mockResolvedValueOnce(clickOn(STALE));
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+
+        const err = await ops.executeTask(TASK).catch((e) => e);
+
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
+        expect(staleLocator.click).not.toHaveBeenCalled();
+    });
+
+    it('retries a failed action on a relocated locator from the act-failure path', async () => {
+        // The target matched at pre-check, then vanished before the action.
+        const vanishing = makeLocator(1, { clickFails: true });
+        resolveElement.mockReset();
+        resolveElement.mockImplementation(() => vanishing);
+        generateAIResponse.mockResolvedValueOnce(clickOn(STALE));
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+        const upsert = vi.spyOn(ops.augmentationEngine, 'upsertRule').mockResolvedValue(undefined);
+
+        await expect(ops.executeTask(TASK)).resolves.toBeUndefined();
+
+        expect(vanishing.click).toHaveBeenCalledTimes(1);
+        expect(healedLocator.click).toHaveBeenCalledTimes(1);
+        expect(upsert).not.toHaveBeenCalled();
+        expect(relocatedSpy).toHaveBeenCalledWith({
+            step: expect.any(Number),
+            from: JSON.stringify(STALE),
+            to: JSON.stringify(RENAMED),
+            via: 'healing',
+        });
+    });
+
+    it('does not emit element.relocated when the healed action fails', async () => {
+        healedLocator.click = vi.fn().mockRejectedValue(new Error('detached'));
+        generateAIResponse
+            .mockResolvedValueOnce(clickOn(STALE))
+            .mockResolvedValueOnce(clickOn(STALE));
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+
+        await expect(ops.executeTask(TASK)).rejects.toThrow();
+
+        expect(healedLocator.click).toHaveBeenCalledTimes(1);
+        expect(relocatedSpy).not.toHaveBeenCalled();
+        // Heal attempted once only, no second round after the healed action failed.
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
+    });
+});

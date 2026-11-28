@@ -881,7 +881,7 @@ export class Operations {
                 // once against a fresh snapshot instead.
                 let relocation = null;
                 if (!action.visual && await this.#settledCount(locator) === 0) {
-                    const found = await this.#reaskZeroMatch(context, instruction, action, locatorDesc);
+                    const found = await this.#reaskZeroMatch(context, instruction, action, locator, locatorDesc, isAria);
                     if (found.visualTarget) {
                         streamer.elementRelocated({
                             step: this.executionIndex,
@@ -892,7 +892,7 @@ export class Operations {
                         await this.#completeEscalatedAction(context, instruction, action, found.visualTarget, actionStartMs);
                         return;
                     }
-                    relocation = { from: locatorDesc, to: found.locatorDesc, via: 'reask' };
+                    relocation = { from: locatorDesc, to: found.locatorDesc, via: found.via };
                     ({ action, isAria, descriptor, locator, locatorDesc } = found);
                 }
 
@@ -953,6 +953,10 @@ export class Operations {
                         await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
                         await performAction();
                     } catch (actionError) {
+                        // A target relocated by healing has already been
+                        // through every rung for this instruction: no loop.
+                        if (relocation?.via === 'healing') throw actionError;
+
                         // Auto-mode escalation ladder (aria->dom->visual,
                         // capped) — SPEC Unit 3 auto path: before reaching
                         // for healing, try a visual (Set-of-Marks) attempt
@@ -994,7 +998,16 @@ export class Operations {
                                     markMap: this._visualRepresentation.markMap,
                                 })
                                 : await this.healingService.attemptHeal(this.ctx.page, instruction, locator, actionError);
-                            if (fix) {
+                            if (fix?.action === 'relocate' && fix.locator) {
+                                // The target is gone; healing named its
+                                // replacement. Retry once there, not persisted.
+                                const to = JSON.stringify(fix.descriptor);
+                                logger.info(`${context}: Retrying action on relocated target after heal`, { from: locatorDesc, to });
+                                relocation = { from: relocation?.from ?? locatorDesc, to, via: 'healing' };
+                                locator = fix.locator;
+                                locatorDesc = to;
+                                await performAction();
+                            } else if (fix) {
                                 if (fix.action === 'switch_provider') {
                                     logger.info(`${context}: Switching infrastructure`, { provider: fix.provider });
                                     // 1. Resolve new infra
@@ -1237,11 +1250,12 @@ export class Operations {
      * a fresh snapshot and a note naming the stale descriptor. Accept the
      * answer only when it matches exactly one element (or is scoped to one
      * by the prompt context). Otherwise try the visual rung under --mode
-     * auto, then raise ELEMENT_NOT_FOUND naming both descriptors.
+     * auto, then a healing relocate hypothesis, then raise ELEMENT_NOT_FOUND
+     * naming both descriptors.
      *
-     * @returns {Promise<{action, isAria, descriptor, locator, locatorDesc}|{visualTarget: string}>}
+     * @returns {Promise<{action, isAria, descriptor, locator, locatorDesc, via: 'reask'|'healing'}|{visualTarget: string}>}
      */
-    async #reaskZeroMatch(context, instruction, action, fromDesc) {
+    async #reaskZeroMatch(context, instruction, action, staleLocator, fromDesc, staleIsAria) {
         logger.info(`${context}: target matched nothing, re-asking once with a fresh snapshot`, { from: fromDesc });
         const note = `Note: the element chosen previously, ${fromDesc}, matched nothing on the current page. ` +
             `Choose the element on the current page that fulfils the instruction, or return no elements if none does.`;
@@ -1257,12 +1271,12 @@ export class Operations {
             if (count > 1 && instruction.prompt) {
                 const scoped = await this.#scopeByPromptContext(reDescriptor, instruction.prompt);
                 if (scoped) {
-                    return { action: reAction, isAria, descriptor: reDescriptor, locator: scoped, locatorDesc: `scoped(${JSON.stringify(reDescriptor)})` };
+                    return { action: reAction, isAria, descriptor: reDescriptor, locator: scoped, locatorDesc: `scoped(${JSON.stringify(reDescriptor)})`, via: 'reask' };
                 }
             }
             if (count === 1) {
                 logger.info(`${context}: re-ask relocated the target`, { from: fromDesc, to: locatorDesc });
-                return { action: reAction, isAria, descriptor: reDescriptor, locator, locatorDesc };
+                return { action: reAction, isAria, descriptor: reDescriptor, locator, locatorDesc, via: 'reask' };
             }
             reason = count > 1 ? `matched ${count} elements` : 'also matched nothing';
         }
@@ -1272,13 +1286,30 @@ export class Operations {
             if (visualTarget) return { visualTarget };
         }
 
-        throw new CliError(
+        const notFound = new CliError(
             'ELEMENT_NOT_FOUND',
             `Element ${fromDesc} matched nothing on the current page; the re-asked target ${reDesc} ${reason}. ` +
             `The page may have changed since the plan was made. ` +
             `Run "ibr snap <url> -i" to inspect available interactive elements, then retry with a more specific prompt.`,
             { step: this.executionIndex, action: action.type?.toLowerCase() || instruction.name }
         );
+
+        if (!this.ignoreAugmentations) {
+            const visual = this._visualRepresentation;
+            const fix = visual
+                ? await this.healingService.attemptHeal(this.ctx.page, instruction, staleLocator, notFound, {
+                    image: visual.image, mime: visual.mime, markMap: visual.markMap,
+                })
+                : await this.healingService.attemptHeal(this.ctx.page, instruction, staleLocator, notFound);
+            // Only a relocation can help a target that matches nothing.
+            if (fix?.action === 'relocate' && fix.locator) {
+                const locatorDesc = JSON.stringify(fix.descriptor);
+                logger.info(`${context}: healing relocated the target`, { from: fromDesc, to: locatorDesc });
+                return { action, isAria: staleIsAria, descriptor: fix.descriptor, locator: fix.locator, locatorDesc, via: 'healing' };
+            }
+        }
+
+        throw notFound;
     }
 
     /**
