@@ -113,11 +113,12 @@ export function parseDomArgs(args) {
  * @param {string} ariaYaml
  * @returns {string}
  */
-function filterAriaInteractive(ariaYaml) {
+export function filterAriaInteractive(ariaYaml) {
   const lines = ariaYaml.split('\n');
-  // Keep lines that have: "- role 'name'" pattern (role + quoted name)
+  // Keep lines that have: - role "name" (Playwright emits double-quoted
+  // names; inner quotes/backslashes are backslash-escaped)
   const kept = lines.filter(line => {
-    const m = line.match(/^\s*-\s+(\w[\w-]*)\s+'([^']+)'/);
+    const m = line.match(/^\s*-\s+(\w[\w-]*)\s+"((?:[^"\\]|\\.)*)"/);
     return m && m[2].trim().length > 0;
   });
   return kept.join('\n');
