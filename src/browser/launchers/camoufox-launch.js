@@ -1,0 +1,231 @@
+/**
+ * Camoufox launcher — `firefox-launch` kind backends.
+ *
+ * Camoufox (patched Firefox with fingerprint spoofing) is driven in-process
+ * through the user's own `camoufox` npm install. ibr never depends on it:
+ * the module is loaded lazily and every failure reads as "not installed".
+ *
+ * Install check never downloads: Camoufox's NewBrowser self-downloads the
+ * browser (and may delete a legacy cache dir) when no `executable_path` is
+ * given, and fetches its fingerprint model when that is missing. So:
+ *   - installed = Node >= 22.15, module loads, a build binary exists, and
+ *     the fingerprint model dir exists;
+ *   - launch() always passes a resolved `executable_path`;
+ *   - stdout writes during NewBrowser go to stderr (camoufox prints notices
+ *     such as "Skipping unknown patch" with process.stdout.write).
+ */
+
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { createRequire } from 'module';
+import { pathToFileURL } from 'url';
+
+import { firefox } from 'playwright';
+
+const MIN_NODE = [22, 15];
+
+const PULL_HINT =
+  'Install it with `npm i -g camoufox && camoufox fetch` (or `ibr browser pull camoufox`).';
+
+const defaultImporter = (spec) => import(spec);
+
+function nodeSupported(version) {
+  const [major, minor] = String(version).split('.').map((n) => parseInt(n, 10) || 0);
+  return major > MIN_NODE[0] || (major === MIN_NODE[0] && minor >= MIN_NODE[1]);
+}
+
+function exists(p) {
+  try {
+    return Boolean(p) && fs.existsSync(p);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Binary path inside a Camoufox build dir, per OS.
+ * @param {string} [platform]
+ */
+export function launchFileFor(platform = os.platform()) {
+  if (platform === 'darwin') return path.join('Camoufox.app', 'Contents', 'MacOS', 'camoufox');
+  if (platform === 'win32') return 'camoufox.exe';
+  return 'camoufox-bin';
+}
+
+/**
+ * Camoufox fingerprint `os` for the host (fingerprint OS = host OS).
+ * @param {string} [platform]
+ */
+export function hostFingerprintOs(platform = os.platform()) {
+  if (platform === 'darwin') return 'macos';
+  if (platform === 'win32') return 'windows';
+  return 'linux';
+}
+
+/** node_modules dirs that may hold camoufox beside ibr as invoked. */
+function anchorsFromArgv(argv1) {
+  if (!argv1) return [];
+  const binDir = path.dirname(argv1);
+  const anchors = [];
+  if (path.basename(binDir) === '.bin') anchors.push(path.dirname(binDir));
+  anchors.push(path.join(path.dirname(binDir), 'lib', 'node_modules'));
+  return anchors;
+}
+
+async function importResolved(anchorFile, request, importer) {
+  const resolved = createRequire(anchorFile).resolve(request);
+  return importer(pathToFileURL(resolved).href);
+}
+
+/**
+ * Load the user-installed camoufox module, or null.
+ *
+ * Order: CAMOUFOX_MODULE_PATH (package dir), bare `import('camoufox')`,
+ * then the node_modules dir containing ibr's unresolved bin path
+ * (covers `npm link`ed ibr beside a global camoufox).
+ *
+ * @param {object}   [opts]
+ * @param {object}   [opts.env]
+ * @param {Function} [opts.importer]     (specifier) => Promise<module>
+ * @param {string}   [opts.nodeVersion]
+ * @param {string}   [opts.argv1]
+ * @returns {Promise<object|null>}
+ */
+export async function loadCamoufox({
+  env = process.env,
+  importer = defaultImporter,
+  nodeVersion = process.versions.node,
+  argv1 = process.argv[1],
+} = {}) {
+  if (!nodeSupported(nodeVersion)) return null;
+
+  const attempts = [];
+  if (env.CAMOUFOX_MODULE_PATH) {
+    const dir = path.resolve(env.CAMOUFOX_MODULE_PATH);
+    attempts.push(() => importResolved(path.join(dir, 'noop.js'), dir, importer));
+  }
+  attempts.push(() => importer('camoufox'));
+  for (const anchor of anchorsFromArgv(argv1)) {
+    attempts.push(() => importResolved(path.join(anchor, 'noop.js'), 'camoufox', importer));
+  }
+
+  for (const attempt of attempts) {
+    try {
+      const mod = await attempt();
+      if (mod && typeof mod.NewBrowser === 'function') return mod;
+    } catch {
+      // try next layout
+    }
+  }
+  return null;
+}
+
+function listedBuildBinary(mod, platform) {
+  let builds;
+  try {
+    builds = mod.listInstalled();
+  } catch {
+    return null; // CamoufoxNotInstalled or anything else: not installed
+  }
+  if (!Array.isArray(builds) || builds.length === 0) return null;
+  const ordered = [...builds.filter((b) => b && b.isActive), ...builds.filter((b) => b && !b.isActive)];
+  for (const build of ordered) {
+    if (!build.path) continue;
+    const bin = path.join(build.path, launchFileFor(platform));
+    if (exists(bin)) return bin;
+  }
+  return null;
+}
+
+/**
+ * Inspect the Camoufox install without side effects (no download, no
+ * installedVerStr(), which can write camoufox's config.json).
+ *
+ * @param {object} [env]
+ * @param {object} [opts]  executablePath plus loadCamoufox() deps and platform
+ * @returns {Promise<{installed: boolean, reason?: string, executablePath?: string, module?: object}>}
+ */
+export async function inspectInstall(env = process.env, opts = {}) {
+  const { executablePath, platform = os.platform(), nodeVersion = process.versions.node } = opts;
+  if (!nodeSupported(nodeVersion)) {
+    return { installed: false, reason: `Camoufox needs Node >= ${MIN_NODE.join('.')} (running ${nodeVersion}).` };
+  }
+  const mod = await loadCamoufox({ ...opts, env, nodeVersion });
+  if (!mod) return { installed: false, reason: 'The camoufox package is not installed or not resolvable.' };
+
+  const bin = [executablePath, env.CAMOUFOX_EXECUTABLE_PATH].find(exists) ?? listedBuildBinary(mod, platform);
+  if (!bin) return { installed: false, reason: 'No Camoufox browser build is installed.', module: mod };
+
+  const modelDir = env.CAMOUFOX_FPGEN_DATA || (mod.INSTALL_DIR ? path.join(mod.INSTALL_DIR, 'fpgen') : null);
+  if (!exists(modelDir)) {
+    return { installed: false, reason: 'The Camoufox fingerprint model is not installed.', module: mod };
+  }
+  return { installed: true, executablePath: bin, module: mod };
+}
+
+/**
+ * Is Camoufox usable right now? Never downloads.
+ * @param {object} [env]
+ * @param {object} [opts]
+ * @returns {Promise<boolean>}
+ */
+export async function probeInstalled(env = process.env, opts = {}) {
+  try {
+    return (await inspectInstall(env, opts)).installed;
+  } catch {
+    return false;
+  }
+}
+
+function notInstalledError(reason) {
+  const err = new Error(`Camoufox is not available: ${reason} ${PULL_HINT}`);
+  err.code = 'BROWSER_NOT_FOUND';
+  return err;
+}
+
+async function withStdoutToStderr(fn) {
+  const original = process.stdout.write;
+  process.stdout.write = (...args) => process.stderr.write(...args);
+  try {
+    return await fn();
+  } finally {
+    process.stdout.write = original;
+  }
+}
+
+/**
+ * Launch Camoufox via NewBrowser(firefox, ...) using ibr's own Playwright.
+ *
+ * @param {object} args
+ * @param {string} [args.executablePath]  explicit binary (BROWSER_EXECUTABLE_PATH)
+ * @param {object} [args.launchOptions]   headless / slowMo / timeout used; args dropped
+ * @param {object} [args.env]
+ * @returns {Promise<{browser: import('playwright').Browser, context: null, close: () => Promise<void>}>}
+ */
+export async function launch({ executablePath, launchOptions = {}, env = process.env, ...deps } = {}) {
+  const platform = deps.platform ?? os.platform();
+  const info = await inspectInstall(env, {
+    ...deps,
+    platform,
+    executablePath: executablePath ?? launchOptions.executablePath,
+  });
+  if (!info.installed) throw notInstalledError(info.reason);
+
+  const opts = {};
+  for (const key of ['headless', 'slowMo', 'timeout']) {
+    if (launchOptions[key] !== undefined) opts[key] = launchOptions[key];
+  }
+  opts.executable_path = info.executablePath;
+  opts.os = hostFingerprintOs(platform);
+
+  const browser = await withStdoutToStderr(() => info.module.NewBrowser(firefox, opts));
+
+  return {
+    browser,
+    context: null,
+    close: async () => {
+      try { await browser.close(); } catch { /* already closed */ }
+    },
+  };
+}
