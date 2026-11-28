@@ -12,9 +12,13 @@
  *       → throws an error whose message names `npx playwright install chromium`
  *   (c) a hard override (BROWSER_EXECUTABLE_PATH) launch failure is surfaced,
  *       NOT masked by the fallback (error propagates, not swallowed)
+ *   (d) the rescue keys on the failed record being bundled Chromium: explicit
+ *       BROWSER_CHANNEL=playwright-chromium is rescued; explicit brave /
+ *       chrome / exec-path are not, even with the missing-build error
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'fs';
 import os from 'os';
 
 const launchMock = vi.fn();
@@ -160,5 +164,77 @@ describe('resolver — chromium pinned-build fallback', () => {
     ).rejects.toThrow(/chrome channel not installed/);
 
     expect(fallbackCandidatesMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolver — pinned-build rescue keyed on record.bundled', () => {
+  const BRAVE = '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
+  let existsSpy;
+
+  beforeEach(() => {
+    existsSpy = vi.spyOn(fs, 'existsSync').mockImplementation((p) => p === BRAVE);
+  });
+
+  afterEach(() => {
+    existsSpy.mockRestore();
+  });
+
+  it('bundled missing -> system chrome: explicit playwright-chromium is rescued', async () => {
+    launchMock
+      .mockRejectedValueOnce(missingBuildError())
+      .mockResolvedValueOnce({ browser: { close: vi.fn() }, context: null, close: vi.fn() });
+    fallbackCandidatesMock.mockReturnValue([{ source: 'system-channel', channel: 'chrome' }]);
+
+    const handle = await resolve({ BROWSER_CHANNEL: 'playwright-chromium' }, {});
+
+    expect(launchMock).toHaveBeenCalledTimes(2);
+    expect(launchMock.mock.calls[0][0].channel).toBeUndefined();
+    expect(launchMock.mock.calls[0][0].executablePath).toBeUndefined();
+    expect(launchMock.mock.calls[1][0].channel).toBe('chrome');
+    expect(handle).toBeTruthy();
+    expect(ndjson().find((e) => e.event === 'browser.fallback')).toBeTruthy();
+  });
+
+  it('bundled missing + nothing available -> actionable error naming playwright-chromium', async () => {
+    launchMock.mockRejectedValue(missingBuildError());
+    fallbackCandidatesMock.mockReturnValue([]);
+
+    const err = await resolve({ BROWSER_CHANNEL: 'playwright-chromium' }, {}).catch((e) => e);
+    expect(err.code).toBe('BROWSER_NOT_FOUND');
+    expect(err.message).toMatch(/npx playwright install chromium/);
+    expect(err.message).toMatch(/playwright-chromium/);
+  });
+
+  it('explicit brave not rescued, even with the missing-build error', async () => {
+    launchMock.mockRejectedValue(missingBuildError());
+
+    const err = await resolve({ BROWSER_CHANNEL: 'brave' }, {}).catch((e) => e);
+    expect(err.message).toMatch(/Executable doesn't exist/);
+    expect(launchMock).toHaveBeenCalledTimes(1);
+    expect(fallbackCandidatesMock).not.toHaveBeenCalled();
+  });
+
+  it('explicit chrome not rescued, even with the missing-build error', async () => {
+    launchMock.mockRejectedValue(missingBuildError());
+
+    await expect(resolve({ BROWSER_CHANNEL: 'chrome' }, {})).rejects.toThrow(/Executable doesn't exist/);
+    expect(fallbackCandidatesMock).not.toHaveBeenCalled();
+  });
+
+  it('explicit exec path not rescued, even with the missing-build error', async () => {
+    launchMock.mockRejectedValue(missingBuildError());
+
+    await expect(resolve({ BROWSER_EXECUTABLE_PATH: '/opt/custom/chrome' }, {})).rejects.toThrow(
+      /Executable doesn't exist/,
+    );
+    expect(fallbackCandidatesMock).not.toHaveBeenCalled();
+  });
+
+  it('the propagated launch error carries the failed record', async () => {
+    launchMock.mockRejectedValue(missingBuildError());
+
+    const err = await resolve({ BROWSER_CHANNEL: 'brave' }, {}).catch((e) => e);
+    expect(err.browserRecord).toMatchObject({ kind: 'chromium-launch', executablePath: BRAVE });
+    expect(err.browserRecord.bundled).toBeFalsy();
   });
 });

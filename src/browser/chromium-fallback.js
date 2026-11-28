@@ -193,6 +193,7 @@ export function chromiumInstallHint({ searched = [], pinned } = {}) {
       ? `Playwright's pinned build is missing (${pinned}) and no cached or system fallback launched.`
       : `Playwright's pinned Chromium build is missing and no cached or system fallback launched.`,
     '',
+    'This is the build BROWSER_CHANNEL=playwright-chromium (and the default without Camoufox) launches.',
     'Install the pinned build with:',
     '    npx playwright install chromium',
     '',

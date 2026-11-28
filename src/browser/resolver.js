@@ -599,7 +599,13 @@ async function resolveInner(env, overrides = {}) {
   }
 
   emitResolved(record, channelId);
-  return dispatch(record, overrides, env);
+  try {
+    return await dispatch(record, overrides, env);
+  } catch (err) {
+    // Lets resolveWithCapability decide on a rescue from what actually failed.
+    if (err && typeof err === 'object') err.browserRecord = record;
+    throw err;
+  }
 }
 
 // ── [SECTION: CAPABILITY] ────────────────────────────────────────────────────
@@ -825,15 +831,16 @@ async function resolveWithCapability(env, overrides) {
     return await resolveInner(env, overrides);
   } catch (err) {
     if (channel !== 'lightpanda' || !env?.BROWSER_FALLBACK) {
-      // Chromium pinned-build fallback (T-0109): when the IMPLICIT chromium
-      // path (no explicit BROWSER_CHANNEL / BROWSER_EXECUTABLE_PATH) dies
-      // because Playwright's pinned chromium_headless_shell build is absent
-      // from the ms-playwright cache, retry an already-cached alternate build
-      // or a system channel before failing. Explicit user choices are never
-      // second-guessed — they fall through to `throw err` verbatim.
+      // Chromium pinned-build fallback: when Playwright's bundled
+      // Chromium (the implicit default or BROWSER_CHANNEL=playwright-chromium)
+      // dies because its pinned chromium_headless_shell build is absent from
+      // the ms-playwright cache, retry an already-cached alternate build or a
+      // system channel before failing. Other explicit choices (brave, chrome,
+      // BROWSER_EXECUTABLE_PATH) are never second-guessed — they fall through
+      // to `throw err` verbatim. Fallback candidate records are not bundled,
+      // so a failing candidate never re-enters this rescue.
       if (
-        !channel &&
-        !env?.BROWSER_EXECUTABLE_PATH &&
+        err?.browserRecord?.bundled === true &&
         chromiumFallback.isMissingBrowserError(err)
       ) {
         return await tryChromiumFallback(env, overrides, err);
