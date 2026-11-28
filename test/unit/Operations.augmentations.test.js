@@ -26,6 +26,7 @@ function makePage({ url = 'https://example.com' } = {}) {
     url: vi.fn().mockReturnValue(url),
     content: vi.fn().mockResolvedValue('<html></html>'),
     goto: vi.fn().mockResolvedValue(undefined),
+    waitForLoadState: vi.fn().mockResolvedValue(undefined),
     evaluate: vi.fn().mockImplementation(async (fn, arg) => {
       // Handle the case where fn is a function and we're mocking browser env
       if (typeof fn === 'function') {

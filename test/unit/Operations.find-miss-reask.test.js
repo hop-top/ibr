@@ -85,6 +85,7 @@ function makePage() {
     return {
         content: vi.fn().mockResolvedValue('<html><body></body></html>'),
         goto: vi.fn().mockResolvedValue(undefined),
+        waitForLoadState: vi.fn().mockResolvedValue(undefined),
         evaluate: vi.fn().mockResolvedValue(0),
         url: vi.fn().mockReturnValue('https://example.com/search'),
         locator: vi.fn().mockReturnValue(any),

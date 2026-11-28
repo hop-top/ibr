@@ -20,6 +20,7 @@ function stubPage(url = 'about:blank') {
   return {
     url: () => url,
     goto: vi.fn(async () => {}),
+    waitForLoadState: vi.fn(async () => {}),
     evaluate: vi.fn(async () => null),
     locator: vi.fn(() => ({ ariaSnapshot: async () => '- heading "Hi"' })),
   };
@@ -113,5 +114,23 @@ describe('runDomCommand with url "current"', () => {
     expect(page.goto).not.toHaveBeenCalled();
     expect(handle.context.newPage).not.toHaveBeenCalled();
     expect(write).toHaveBeenCalledWith('=== ARIA Snapshot ===\n');
+  });
+});
+
+describe('runDomCommand with a real url', () => {
+  it('navigates on load, then a bounded idle settle', async () => {
+    delete process.env.BROWSER_REUSE_PAGE;
+    const page = stubPage();
+    const handle = stubHandle([]);
+    handle.context.newPage.mockResolvedValue(page);
+    resolveBrowser.mockResolvedValue(handle);
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+    await runDomCommand(['https://example.com', '--aria']);
+
+    expect(page.goto).toHaveBeenCalledWith('https://example.com', { waitUntil: 'load' });
+    expect(page.waitForLoadState).toHaveBeenCalledWith('networkidle', {
+      timeout: expect.any(Number),
+    });
   });
 });

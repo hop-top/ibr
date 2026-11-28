@@ -18,6 +18,7 @@ import { SnapshotDiffer } from './utils/SnapshotDiffer.js';
 import { getSnapshot, resolveElement, selectMode } from './utils/ariaSimplifier.js';
 import { INSTRUCTION_EXECUTION_DELAY_MS, INSTRUCTION_EXECUTION_JITTER_MS, PAGE_LOADING_DELAY_MS, DIALOG_AUTO_ACCEPT, DIALOG_BUFFER_CAPACITY, DIALOG_DEFAULT_PROMPT_TEXT } from "./utils/constants.js";
 import { DialogManager } from './DialogManager.js';
+import { navigateAndSettle } from './utils/navigation.js';
 import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
@@ -412,7 +413,7 @@ export class Operations {
                     logger.debug('Reusing current page', { url: this.ctx.page.url() });
                 } else {
                     logger.debug('Navigating to URL', { url: taskDescription.url });
-                    await this.ctx.page.goto(taskDescription.url, { waitUntil: 'networkidle' });
+                    await navigateAndSettle(this.ctx.page, taskDescription.url);
                 }
                 streamer.navigation({ url: sanitizeUrlForStream(taskDescription.url), status: 'success' });
                 // WSM: record successful navigation
@@ -1087,7 +1088,7 @@ export class Operations {
                                         this.visualRepresenter.annotationService.page = newPage;
 
                                         if (resumeUrl) {
-                                            await newPage.goto(resumeUrl, { waitUntil: 'networkidle' });
+                                            await navigateAndSettle(newPage, resumeUrl);
                                         }
                                         
                                         // Re-resolve the locator on the new page
