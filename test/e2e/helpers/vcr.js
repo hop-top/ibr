@@ -15,7 +15,10 @@
  *
  * Cassettes use {SERVER_URL} as a placeholder for the
  * static test server's base URL — substituted at load
- * time in replay mode.
+ * time in replay mode. xrr cassettes also store request
+ * bodies with each var's value swapped for its
+ * placeholder, so the fingerprint does not depend on the
+ * static server's OS-assigned port.
  *
  * Usage (replay):
  *   const ai = await startFromCassette(
@@ -63,6 +66,28 @@ function makeRequestUrl(baseUrl, path) {
 }
 
 /**
+ * Replace each {NAME} placeholder with its var's value.
+ */
+function fromPlaceholders(str, vars) {
+  let out = str;
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.replaceAll(`{${k}}`, v);
+  }
+  return out;
+}
+
+/**
+ * Replace each var's value with its {NAME} placeholder.
+ */
+function toPlaceholders(str, vars) {
+  let out = str;
+  for (const [k, v] of Object.entries(vars)) {
+    if (v) out = out.replaceAll(v, `{${k}}`);
+  }
+  return out;
+}
+
+/**
  * Start a replay server backed by xrr FileCassette.
  */
 function startXrrReplayServer(cassetteDir, vars = {}) {
@@ -96,16 +121,13 @@ function startXrrReplayServer(cassetteDir, vars = {}) {
       try {
         const resp = await session.record(
           adapter,
-          { method: req.method, url, body },
+          { method: req.method, url, body: toPlaceholders(body, vars) },
           // never called in replay mode
           async () => ({ status: 500, body: '' }),
         );
 
         // Apply variable substitution to body
-        let respBody = resp.body ?? '';
-        for (const [k, v] of Object.entries(vars)) {
-          respBody = respBody.replaceAll(`{${k}}`, v);
-        }
+        const respBody = fromPlaceholders(resp.body ?? '', vars);
 
         res.writeHead(
           resp.status,
@@ -174,11 +196,7 @@ function startRecordingProxy(name, vars = {}) {
    * Replace actual values with placeholders.
    */
   function templateReplace(str) {
-    let out = str;
-    for (const [k, v] of Object.entries(vars)) {
-      if (v) out = out.replaceAll(v, `{${k}}`);
-    }
-    return out;
+    return toPlaceholders(str, vars);
   }
 
   const server = http.createServer((req, res) => {
@@ -207,7 +225,11 @@ function startRecordingProxy(name, vars = {}) {
       try {
         const resp = await session.record(
           adapter,
-          { method: req.method, url: localUrl, body: reqBody },
+          {
+            method: req.method,
+            url: localUrl,
+            body: templateReplace(reqBody),
+          },
           async () => {
             // Forward to upstream
             let path = req.url;
@@ -264,7 +286,8 @@ function startRecordingProxy(name, vars = {}) {
             resp.headers?.['content-type'] ||
             'application/json',
         });
-        res.end(resp.body);
+        // cassette keeps placeholders; ibr gets real values
+        res.end(fromPlaceholders(resp.body ?? '', vars));
       } catch (err) {
         res.writeHead(502, {
           'Content-Type': 'application/json',

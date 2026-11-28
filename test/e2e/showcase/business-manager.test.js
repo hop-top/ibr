@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import { startFromCassette } from '../helpers/vcr.js';
+import { startStaticServer } from '../../helpers/staticServer.js';
 import { expectExitOk } from '../../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -111,10 +112,14 @@ instructions:
   }, 90000);
 
   it('068: ArXiv AI Research Feed (arxiv tool)', async () => {
-    ai = await startFromCassette('showcase-068-arxiv-tool');
+    // Saved copy of the arxiv results page for this query: the live page
+    // varies per client IP (institution banner), which changes the hashed
+    // extraction request and misses the cassette.
+    const web = await startStaticServer({
+      routes: { '/search/advanced': 'arxiv-search-results.html' },
+    });
+    ai = await startFromCassette('showcase-068-arxiv-tool', { SERVER_URL: web.baseUrl });
 
-    // Exact titles keep the live result set fixed (3 papers) so the
-    // recorded extraction request stays byte-identical on replay.
     const query = [
       '"WebArena: A Realistic Web Environment for Building Autonomous Agents"',
       '"Mind2Web: Towards a Generalist Agent for the Web"',
@@ -125,10 +130,12 @@ instructions:
       {
         ...TEST_ENV,
         OPENAI_BASE_URL: ai.baseUrl,
+        IBR_TOOL_BASE_URL: web.baseUrl,
       }
     );
 
     await ai.close();
+    await web.close();
 
     expectExitOk(result);
     expect(extractedPapers(result.stdout).length).toBeGreaterThanOrEqual(1);
