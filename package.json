@@ -42,14 +42,14 @@
     "vitest": "^3.2.6"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.35",
-    "@ai-sdk/google": "^3.0.20",
-    "@ai-sdk/openai": "^3.0.25",
+    "@ai-sdk/anthropic": "^3.0.146",
+    "@ai-sdk/google": "^3.0.152",
+    "@ai-sdk/openai": "^3.0.147",
     "@boundaryml/baml": "latest",
     "@hop-top/fit": "0.1.0-alpha.1",
     "@hop-top/kit": "0.5.0-alpha.2",
     "@hop-top/xrr": "0.1.0-alpha.5",
-    "ai": "^6.0.67",
+    "ai": "^6.0.339",
     "better-sqlite3": "^12.8.0",
     "dotenv": "^16.5.0",
     "node-html-parser": "^7.0.1",
