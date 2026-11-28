@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
 import { startDaemon, stopDaemon } from '../helpers/daemon.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve_path(dirname(fileURLToPath(import.meta.url)), '../..');
 const NODE = process.execPath;
@@ -213,14 +214,14 @@ describe('cli daemon mode — IBR_DAEMON=true invocation (story 020)', () => {
   it('IBR_DAEMON=true exits 0 and returns extracted data', async () => {
     const prompt = `go to ${web.baseUrl}/product-page.html and get the price`;
     const result = await runIbr([prompt], baseEnv());
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout).toContain('9.99');
   }, 35000);
 
   it('reuses the same daemon pid on second call', async () => {
     const prompt = `go to ${web.baseUrl}/product-page.html and get the price`;
     const result = await runIbr([prompt], baseEnv());
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const pidAfter = readStateFile(stateFile)?.pid;
     expect(pidAfter).toBe(daemonState.pid);
   }, 35000);

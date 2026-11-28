@@ -12,6 +12,7 @@ import { resolve, dirname } from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFromCassette } from './helpers/vcr.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -63,7 +64,7 @@ describe('ibr tool trend-search (T-0007)', () => {
       ['tool', 'trend-search', '--param', 'topic=javascript'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const combined = result.stdout + result.stderr;
     expect(combined).toMatch(/Task execution completed/i);
   }, 30000);
@@ -98,7 +99,7 @@ describe('ibr tool github-search (T-0008)', () => {
       ['tool', 'github-search', '--param', 'query=playwright'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const combined = result.stdout + result.stderr;
     expect(combined).toMatch(/Task execution completed/i);
   }, 30000);
@@ -133,7 +134,7 @@ describe('ibr tool github-trending (T-0009)', () => {
       ['tool', 'github-trending'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('exits 0 with language + period params', async () => {
@@ -145,7 +146,7 @@ describe('ibr tool github-trending (T-0009)', () => {
         ['tool', 'github-trending', '--param', 'language=go', '--param', 'period=weekly'],
         { ...BASE_ENV, OPENAI_BASE_URL: ai2.baseUrl },
       );
-      expect(result.code).toBe(0);
+      expectExitOk(result);
       const combined = result.stdout + result.stderr;
       expect(combined).toMatch(/Task execution completed/i);
     } finally {
@@ -175,7 +176,7 @@ describe('ibr tool github-starred (T-0010)', () => {
       ['tool', 'github-starred', '--param', 'username=sindresorhus'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const combined = result.stdout + result.stderr;
     expect(combined).toMatch(/Task execution completed/i);
   }, 30000);
@@ -210,7 +211,7 @@ describe('ibr tool context7 (T-0005)', () => {
       ['tool', 'context7', '--param', 'library=playwright', '--param', 'question=how to click an element'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -253,7 +254,7 @@ describe('ibr tool ebay (T-0016)', () => {
       ['tool', 'ebay', '--param', 'query=iphone 15 pro'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -287,7 +288,7 @@ describe('ibr tool npm (T-0017)', () => {
       ['tool', 'npm', '--param', 'package=react'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -321,7 +322,7 @@ describe('ibr tool reddit (T-0020)', () => {
       ['tool', 'reddit', '--param', 'query=rust async'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -355,7 +356,7 @@ describe('ibr tool hackernews (T-0021)', () => {
       ['tool', 'hackernews', '--param', 'query=rust async'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -389,7 +390,7 @@ describe('ibr tool yahoo-finance (T-0022)', () => {
       ['tool', 'yahoo-finance', '--param', 'ticker=AAPL'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -423,7 +424,7 @@ describe('ibr tool dockerhub (T-0023)', () => {
       ['tool', 'dockerhub', '--param', 'image=nginx'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -457,7 +458,7 @@ describe('ibr tool wikipedia (T-0014)', () => {
       ['tool', 'wikipedia', '--param', 'topic=Playwright'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -491,7 +492,7 @@ describe('ibr tool amazon (T-0015)', () => {
       ['tool', 'amazon', '--param', 'query=noise cancelling headphones'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -525,7 +526,7 @@ describe('ibr tool pypi (T-0018)', () => {
       ['tool', 'pypi', '--param', 'package=requests'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -559,7 +560,7 @@ describe('ibr tool producthunt (T-0019)', () => {
       ['tool', 'producthunt', '--param', 'query=notion'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -593,7 +594,7 @@ describe('ibr tool arxiv (T-0012)', () => {
       ['tool', 'arxiv', '--param', 'query=attention transformer'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -627,7 +628,7 @@ describe('ibr tool web-archive (T-0013)', () => {
       ['tool', 'web-archive', '--param', 'url=https://example.com'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -661,7 +662,7 @@ describe('ibr tool web-search (story 058)', () => {
       ['tool', 'web-search', '--param', 'query=playwright testing'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 
@@ -695,7 +696,7 @@ describe('ibr tool web-fetch (story 059)', () => {
       ['tool', 'web-fetch', '--param', 'url=https://example.com'],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
   }, 30000);
 

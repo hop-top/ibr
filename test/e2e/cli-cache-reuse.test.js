@@ -11,6 +11,7 @@ import { mkdtemp, rm, readdir } from 'fs/promises';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -84,7 +85,7 @@ describe.skipIf(process.platform === 'win32')('cli cache reuse across runs (stor
           },
           prompt,
         );
-        expect(result.code).toBe(0);
+        expectExitOk(result);
       } finally {
         await localAi.close();
         await rm(cacheDir, { recursive: true, force: true });
@@ -116,7 +117,7 @@ describe.skipIf(process.platform === 'win32')('cli cache reuse across runs (stor
           },
           prompt,
         );
-        expect(result.code).toBe(0);
+        expectExitOk(result);
       } finally {
         await localAi.close();
       }
@@ -149,7 +150,7 @@ describe.skipIf(process.platform === 'win32')('cli cache reuse across runs (stor
           },
           prompt,
         );
-        expect(result.code).toBe(0);
+        expectExitOk(result);
         // Confirm cache dir was at minimum accessible
         const entries = await readdir(cacheDir).catch(() => []);
         expect(Array.isArray(entries)).toBe(true);
@@ -191,8 +192,8 @@ describe.skipIf(process.platform === 'win32')('cli cache reuse across runs (stor
         };
         const r1 = await runIbr([], env, prompt);
         const r2 = await runIbr([], env, prompt);
-        expect(r1.code).toBe(0);
-        expect(r2.code).toBe(0);
+        expectExitOk(r1);
+        expectExitOk(r2);
       } finally {
         await localAi.close();
         await rm(cacheDir, { recursive: true, force: true });
@@ -234,7 +235,7 @@ describe.skipIf(process.platform === 'win32')('cli cache reuse across runs (stor
           },
           prompt,
         );
-        expect(result.code).toBe(0);
+        expectExitOk(result);
       } finally {
         await localAi.close();
         await rm(xdgRoot, { recursive: true, force: true });

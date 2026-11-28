@@ -48,6 +48,7 @@ import { tmpdir } from 'os';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -121,7 +122,7 @@ describe('cli --mode visual: find + click (element strategy)', () => {
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl, LOG_LEVEL: 'info' },
     );
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const combined = result.stdout + result.stderr;
     expect(combined).toMatch(/Task execution completed/i);
 
@@ -193,7 +194,7 @@ describe('cli --mode visual: grid fallback (no detectable elements)', () => {
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const combined = result.stdout + result.stderr;
     expect(combined).toMatch(/Task execution completed/i);
 
@@ -228,7 +229,7 @@ describe('cli --mode visual: grid fallback (no detectable elements)', () => {
         { ...BASE_ENV, OPENAI_BASE_URL: ai2.baseUrl, LOG_LEVEL: 'info' },
       );
 
-      expect(result.code).toBe(0);
+      expectExitOk(result);
       const combined = result.stdout + result.stderr;
       // Cell r0c0 on an 8x8 grid over the default 1280x720 viewport is
       // {x:0,y:0,w:160,h:90} — center (80,45). This is the REAL grid-render
@@ -298,7 +299,7 @@ describe('cli --mode visual: extract-from-image', () => {
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout + result.stderr).toMatch(/Task execution completed/i);
 
     // Real outcome: the extracted value the "model" read from the image made

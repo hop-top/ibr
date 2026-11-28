@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { resolve, dirname } from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startStaticServer } from '../helpers/staticServer.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -60,7 +61,7 @@ describe('cli snap (story 027)', () => {
       ['snap', `${web.baseUrl}/product-page.html`],
       { ...env, ...SNAP_ENV },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 30000);
 
   it('default snap outputs DOM Tree header (=== DOM Tree ===)', async () => {
@@ -112,7 +113,7 @@ describe('cli snap (story 027)', () => {
       ['snap', '-i', `${web.baseUrl}/search-form.html`],
       { ...env, ...SNAP_ENV },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     expect(result.stdout).toContain('=== DOM Tree ===');
   }, 30000);
 
@@ -130,7 +131,7 @@ describe('cli snap (story 027)', () => {
       ['snap', '-a', `${web.baseUrl}/product-page.html`],
       { ...env, ...SNAP_ENV },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // Path emitted to stderr
     expect(result.stderr).toContain(annotatedPath);
     // File actually created

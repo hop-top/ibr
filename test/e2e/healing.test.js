@@ -8,6 +8,7 @@ import os from 'os';
 import { startFromCassette } from './helpers/vcr.js';
 import { startStaticServer } from '../helpers/staticServer.js';
 import logger from '../../src/utils/logger.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -76,7 +77,7 @@ describe('E2E — Self-Healing', () => {
     // Dynamic in-browser bypass: after the fix is verified live, the original
     // action is retried against the healed page and succeeds.
     expect(combinedA).toContain('Retrying action after successful heal');
-    expect(resultA.code).toBe(0);
+    expectExitOk(resultA);
 
     // Verify learning was saved
     const learnings = JSON.parse(await fs.readFile(learningsFile, 'utf8'));
@@ -93,7 +94,7 @@ describe('E2E — Self-Healing', () => {
     const combinedB = resultB.stdout + resultB.stderr;
     expect(combinedB).toContain('HealingService: initiating Heal Mode');
     expect(combinedB).toContain('HealingService: found successful fix');
-    expect(resultB.code).toBe(0);
+    expectExitOk(resultB);
 
     await ai.close();
 
@@ -118,7 +119,7 @@ describe('E2E — Self-Healing', () => {
     const result = await runIbr([`url: ${web.baseUrl}/relabelled-select.html\ninstructions:\n - click combobox "Field to search"`], env);
     await ai.close();
 
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const events = result.stderr
       .split('\n')
       .filter(line => line.startsWith('{'))

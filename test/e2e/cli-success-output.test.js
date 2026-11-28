@@ -14,6 +14,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
 import { startDaemon, stopDaemon } from '../helpers/daemon.js';
+import { expectExitOk } from '../helpers/expectExitOk.js';
 
 const CWD = resolvePath(dirname(fileURLToPath(import.meta.url)), '../..');
 const NODE = process.execPath;
@@ -127,7 +128,7 @@ describe('cli success output — daemon mode (story 030)', () => {
         IBR_STATE_FILE: stateFile,
       },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // stdout contains log lines followed by the JSON payload — find last JSON object
     const parsed = extractJsonFromOutput(result.stdout);
     expect(parsed).not.toBeNull();
@@ -144,7 +145,7 @@ describe('cli success output — daemon mode (story 030)', () => {
         IBR_STATE_FILE: stateFile,
       },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     const parsed = extractJsonFromOutput(result.stdout);
     expect(parsed).not.toBeNull();
     // Required top-level keys per story 030 schema
@@ -220,7 +221,7 @@ describe('cli success output — stderr/stdout separation (story 030)', () => {
       [prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
   }, 35000);
 
   it('stateless CLI success: stdout contains no structured error JSON', async () => {
@@ -238,7 +239,7 @@ describe('cli success output — stderr/stdout separation (story 030)', () => {
       [prompt],
       { ...BASE_ENV, OPENAI_BASE_URL: ai.baseUrl },
     );
-    expect(result.code).toBe(0);
+    expectExitOk(result);
     // On success, stdout must NOT contain a structured error object
     expect(result.stdout).not.toContain('"code":"RUNTIME_ERROR"');
     expect(result.stdout).not.toContain('"code":"CONFIG_ERROR"');
