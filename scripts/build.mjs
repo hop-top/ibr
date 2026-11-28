@@ -42,10 +42,14 @@ console.log('esbuild done -> dist/ibr.cjs, dist/ibr-server.cjs');
 //      - utf-8-validate  — optional ws native addon (graceful-degradation ok)
 //      - chromium-bidi   — phantom pnpm dep (playwright falls back without it)
 //      - electron        — Electron-specific; not used for Chromium headless
+//      - fsevents        — macOS native addon behind playwright's bundled chokidar
+//      - camoufox        — user-installed, never present at build time
 //   3. Patch playwright's require.resolve() calls that are unavailable in SEA.
 //   4. Prepend a banner that sets up _seaRequire = createRequire(execPath),
 //      then post-process the output to replace remaining external require()
-//      calls with _seaRequire() — so they use filesystem resolution.
+//      and import() calls with _seaRequire() — so they use filesystem
+//      resolution. Without a co-located camoufox, the import rejects and ibr
+//      treats Camoufox as not installed (bundled Chromium).
 //
 // Deployment: ship dist/ibr alongside dist/node_modules -> ../node_modules
 // (symlink created by sea.mjs). createRequire(execPath) then finds packages.
@@ -60,6 +64,8 @@ const seaExternalPackages = new Set([
   'utf-8-validate',   // optional ws native addon
   'chromium-bidi',    // phantom pnpm dep (playwright bidi protocol, not used by default)
   'electron',         // Electron runtime — not used for headless Chromium
+  'fsevents',         // macOS native addon (chokidar inside playwright-core); optional
+  'camoufox',         // user-installed browser adapter; loaded lazily, absent at build time
 ]);
 
 /** Patches require.resolve() calls that crash inside SEA embedderRequire. */
@@ -86,6 +92,21 @@ const seaPatchPlugin = {
         contents = contents.replace(
           /require\.resolve\(["']\.\/chromium\/appIcon\.png["']\)/g,
           '(typeof __dirname !== "undefined" ? __dirname + "/chromium/appIcon.png" : "")'
+        );
+        return { contents, loader: 'js' };
+      }
+    );
+    // coreBundle.js (playwright-core >= 1.62 ships lib/ as one bundle):
+    // package.json / browsers.json are required by a computed path from
+    // packageRoot, which SEA's embedderRequire cannot load. Static requires
+    // let esbuild inline both JSON files.
+    build.onLoad(
+      { filter: /playwright-core\/lib\/coreBundle\.js$/ },
+      ({ path }) => {
+        let contents = readFileSync(path, 'utf8');
+        contents = contents.replace(
+          /require\(import_path\d+\.default\.join\(packageRoot, "(package|browsers)\.json"\)\)/g,
+          'require("../$1.json")'
         );
         return { contents, loader: 'js' };
       }
@@ -142,6 +163,13 @@ async function buildSea(entryPoint, outfile) {
     const before = content.length;
     content = content.replace(re, `_seaRequire($1${pkg}$1)`);
     if (content.length !== before || content.includes(`_seaRequire("${pkg}")`)) count++;
+  }
+  // Dynamic import("pkg") of an external (camoufox): same loader, kept async
+  // so callers still await a promise and catch a rejection.
+  for (const pkg of seaExternalPackages) {
+    const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`\\bimport\\(([\"'])${escaped}\\1\\)`, 'g');
+    content = content.replace(re, `Promise.resolve().then(() => _seaRequire($1${pkg}$1))`);
   }
   // Also replace subpath requires for external packages (e.g. chromium-bidi/lib/...).
   // These appear as require("chromium-bidi/lib/...").
