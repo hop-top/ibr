@@ -23,7 +23,7 @@ subprocess or composing tool pipelines. Scannable in 30 seconds.
 | Stream | Carries |
 |--------|---------|
 | **stdout** | All winston console logs (info + debug), colorized, timestamped. The final extraction is one of those log lines: `... info: Extracted data:` followed by a multi-line pretty-printed JSON payload. |
-| **stderr** | Per-instruction progress lines (unless `--quiet`), a `{"event":"browser.resolved",...}` line, the NDJSON event stream (only if `NDJSON_STREAM=true`), and the structured error object on failure. |
+| **stderr** | Per-instruction progress lines (unless `--quiet`), a `{"event":"browser.resolved",...}` line, an `augmentation.script_isolated` line per scripted rule on Camoufox, the NDJSON event stream (only if `NDJSON_STREAM=true`), and the structured error object on failure. |
 
 > ⚠️ **stdout is not clean JSON in stateless mode.** Log lines carry a timestamp;
 > every line (log headers and the JSON body alike) is wrapped in ANSI color
@@ -527,6 +527,7 @@ error object and NDJSON events still come through.
 | Global run timeout | `TIMEOUT` | Raise `EXECUTION_TIMEOUT_MS` or trim the workflow |
 | robots.txt blocked | `ROBOTS_DISALLOWED` | Remove `--obey-robots` or change target URL |
 | No usable Chromium | `RUNTIME_ERROR` | Message names the fix: `npx playwright install chromium` or `BROWSER_CHANNEL=chrome`; ibr already tried cached + system builds |
+| `BROWSER_CHANNEL=camoufox`, not installed | `BROWSER_NOT_FOUND` | No fallback on an explicit channel. Install (`npm i -g camoufox && camoufox fetch`) or drop the channel to get the default |
 | "wait for me to …" on piped stdin | `WAIT_FOR_HUMAN_NO_TTY` | Rephrase as a timed wait, or set `IBR_WAIT_FOR_HUMAN_ALLOW_PIPED=true` |
 | Piped stdin closed mid-wait | `WAIT_FOR_HUMAN_STDIN_CLOSED` | Feed a line on stdin, or drop the human-wait step |
 | `scroll` (or other non-actionable type) reached the explicit `--mode visual` path | `UNSUPPORTED_VISUAL_ACTION` (+ `step`/`action`) | Always an error, never a silent skip — the run aborts at that instruction. Do **not** retry as-is; it is refused by design, never substituted. Re-run that instruction under `--mode auto`/`aria`/`dom` (a page-level scroll needs no element), or restate it as a `click`/`fill`/`type`/`press` on a real target |
@@ -568,8 +569,9 @@ Zig-built headless browser; ~9× faster startup, ~16× less memory than Chromium
 Opt-in, auto-downloaded on first use.
 
 - `BROWSER_CHANNEL=lightpanda` — auto-download + spawn + connect via CDP
-- Recommended during beta: `BROWSER_FALLBACK=chromium` — silently retries on
-  chromium when lightpanda hits an unimplemented Web API. Failures recorded
+- Recommended during beta: `BROWSER_FALLBACK=playwright-chromium` — silently
+  retries on bundled Chromium when lightpanda hits an unimplemented Web API
+  (`chromium` = system Chromium). Failures recorded
   in `~/.cache/ibr/browsers/lightpanda/capabilities.json` for future
   pre-flight warnings
 - Pre-warm in CI: `ibr browser pull lightpanda stable`
@@ -583,3 +585,40 @@ Opt-in, auto-downloaded on first use.
   `page.evaluate(() => fetch(...))` calls will fail. Use fallback
 - Telemetry: disabled by default; opt-in via `LIGHTPANDA_TELEMETRY=true`
 - See `docs/testing-lightpanda.md` for the gated e2e suite (`BROWSER_E2E=lightpanda`)
+
+---
+
+## Camoufox (default when installed)
+
+Patched Firefox with fingerprint spoofing. Optional, user-installed, not an ibr
+dependency.
+
+- Install: `npm i -g camoufox`, then `camoufox fetch` or `ibr browser pull camoufox`
+  (Node >= 22.15; 1.3 GB download, 2.7 GB disk incl. 213 MB fingerprint model;
+  `camoufox fetch` 403 → set `GITHUB_TOKEN`)
+- No browser configured: Camoufox if installed, else bundled Chromium. Fallback
+  is silent: no warning, nothing extra on stdout or stderr
+- Which one ran: `browser.resolved` on stderr
+
+```json
+{"event":"browser.resolved","channel":"camoufox","source":"default","version":null,"kind":"firefox-launch"}
+{"event":"browser.resolved","channel":null,"source":"default","version":null,"kind":"chromium-launch"}
+```
+
+  `channel` is `"camoufox"` on the Camoufox default path, `null` when the default
+  ran bundled Chromium. Do not read `channel: null` as "default"; read `kind`
+- Pin an engine: `BROWSER_CHANNEL=camoufox` (missing → `BROWSER_NOT_FOUND`) or
+  `BROWSER_CHANNEL=playwright-chromium`
+- Dry run: `ibr browser which --json` → `.channel`, `.record.kind`,
+  `.camoufox.installed`, `.camoufox.version`
+- First launch per process 8-14 s, later ~0.6 s; daemon start waits up to 30 s
+- `BROWSER_ARGS` ignored; random window size per launch; fingerprint OS = host OS
+- Rule scripts (`scripting.evaluateBeforeSnapshot`) run in an isolated world:
+  DOM yes, page globals no. One line per rule per process on stderr:
+
+```json
+{"event":"augmentation.script_isolated","rule":"<rule id>","kind":"firefox-launch","reason":"firefox-launch evaluates in an isolated world: ..."}
+```
+
+- Standalone `dist/ibr` binary: always Chromium (cannot load the package)
+- See `docs/testing-camoufox.md` for the gated e2e suite (`BROWSER_E2E=camoufox`)

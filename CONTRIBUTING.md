@@ -13,6 +13,10 @@ getting set up, running the tests, and submitting a change.
   reproducible install).
 - **Chromium**, installed through Playwright — needed for the browser-backed
   tests and to run the CLI against a real page.
+- Optional: **Camoufox** (`npm i -g camoufox && camoufox fetch`, Node >= 22.15)
+  — only for the gated Camoufox e2e suite, or to run the CLI on its default
+  engine. With it installed, `node src/index.js ...` with no `BROWSER_CHANNEL`
+  runs on Camoufox; without it, on Chromium.
 
 Optionally, [Task](https://taskfile.dev) — `Taskfile.yml` wraps the common npm
 scripts (`task test`, `task build`, `task bench`), but every one of them has a
@@ -93,6 +97,23 @@ on browser availability.
 Because the filter is an exclude list, running `npm run test:e2e` with no
 usable Chromium matches zero files and vitest exits non-zero — that failure is
 about the missing browser, not about your change.
+
+### The suite is pinned to Chromium; Camoufox is gated
+
+`test/vitest.config.js` sets `BROWSER_CHANNEL=playwright-chromium` for every
+test and every ibr process a test spawns, so a host with Camoufox installed
+runs the same suite as one without. A test that builds its own env for a child
+process must keep that pin. Unit tests that reach the implicit default mock the
+Camoufox install check; none may depend on what the host has installed.
+
+Camoufox coverage is opt-in:
+
+```bash
+BROWSER_E2E=camoufox npm run test:e2e        # adds test/e2e/camoufox.happy-path.test.js
+```
+
+See [docs/testing-camoufox.md](docs/testing-camoufox.md). Lightpanda has its
+own gate (`BROWSER_E2E=lightpanda`, [docs/testing-lightpanda.md](docs/testing-lightpanda.md)).
 
 ### Two known pre-existing failures
 

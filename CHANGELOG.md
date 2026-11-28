@@ -9,6 +9,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Added
 
+- **Camoufox backend** (`BROWSER_CHANNEL=camoufox`, kind `firefox-launch`):
+  patched Firefox with fingerprint spoofing, driven in-process through a
+  user-installed `camoufox` package. Not an ibr dependency.
+- **`playwright-chromium` channel**: Playwright's bundled Chromium by name
+  (`chromium` stays system Chromium).
+- `ibr browser pull camoufox` runs camoufox's own fetch; `ibr browser which` and
+  `ibr browser list` report the Camoufox install.
+- `augmentation.script_isolated` stderr event: rule scripts on Camoufox run in
+  an isolated world.
+- Gated e2e suite `BROWSER_E2E=camoufox`; engine parity harness
+  `test/e2e/engine-parity/run.js`. See `docs/testing-camoufox.md`.
+- New env vars: `CAMOUFOX_MODULE_PATH`, `CAMOUFOX_EXECUTABLE_PATH`.
+
 - **Browser-manager subsystem** (track: adopt-lightpanda). New `src/browser/`
   module replaces the narrow `src/utils/browserChannel.js` with a resolution
   chain, managed cache, and lifecycle dispatch.
@@ -28,6 +41,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   `LIGHTPANDA_TELEMETRY`.
 
 ### Changed
+
+- **Default browser**: with no browser configured, ibr runs Camoufox when it is
+  installed and Playwright's bundled Chromium otherwise, silently.
+  `browser.resolved` carries `"channel":"camoufox"` on the Camoufox default path.
+- `BROWSER_ARGS` applies to Chromium-family launches only.
+- Daemon startup wait: 30 s when the env resolves to Camoufox, 8 s otherwise.
+- Playwright pinned to 1.62.1.
 
 - `src/utils/browserChannel.js` is now a thin shim delegating to the new
   resolver. Public API unchanged.
