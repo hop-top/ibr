@@ -403,6 +403,21 @@ describe('launch()', () => {
     });
   });
 
+  // Upstream fingerprint defaults unless the user opts into the faster start.
+  it('passes canvas_noise only when CAMOUFOX_CANVAS_NOISE is true', async () => {
+    const { installDir, buildDir } = makeInstall();
+    const run = async (env) => {
+      const mod = fakeModule({ installDir, builds: [{ path: buildDir, isActive: true }] });
+      await launch({ env, importer: importerFor(mod), nodeVersion: NODE_OK, platform: 'darwin' });
+      return mod.NewBrowser.mock.calls[0][1];
+    };
+    expect(await run({ CAMOUFOX_CANVAS_NOISE: 'true' })).toMatchObject({ canvas_noise: true });
+    expect(await run({ CAMOUFOX_CANVAS_NOISE: 'TRUE' })).toMatchObject({ canvas_noise: true });
+    for (const env of [{}, { CAMOUFOX_CANVAS_NOISE: 'false' }, { CAMOUFOX_CANVAS_NOISE: '' }, { CAMOUFOX_CANVAS_NOISE: '1' }]) {
+      expect(await run(env)).not.toHaveProperty('canvas_noise');
+    }
+  });
+
   // camoufox treats a missing headless as headed (`headless ??= false`), for its
   // host GPU probe launch too: an omitted value must never reach NewBrowser.
   it('passes headless: true when launchOptions carries headless undefined', async () => {

@@ -688,8 +688,9 @@ camoufox fetch              # or: ibr browser pull camoufox
 - `ibr browser pull camoufox` runs the package's own `camoufox fetch` (its
   output goes to stderr). From the standalone `dist/ibr` binary it only prints
   the two commands above.
-- Package not found from ibr (e.g. `npm link`ed checkout, different Node
-  prefix): set `CAMOUFOX_MODULE_PATH` to the `camoufox` package dir.
+- ibr looks for the package beside itself, then in the global npm
+  `node_modules` dirs (Node binary prefix, npm prefix env, platform defaults).
+  Installed elsewhere: set `CAMOUFOX_MODULE_PATH` to the `camoufox` package dir.
 
 **Channels**
 
@@ -721,7 +722,7 @@ ibr browser which                               # what the default resolves to +
 |------|------|
 | Download | 1.3 GB browser + 53 MB GeoIP |
 | Disk | 2.7 GB (`~/Library/Caches/camoufox` on macOS), incl. 213 MB fingerprint model |
-| First launch per process | 8-14 s (host GPU probe launch first) |
+| First launch per process | 8-14 s (host GPU probe launch first); ~2 s with `CAMOUFOX_CANVAS_NOISE=true` |
 | Later launches, same process | ~0.6 s |
 
 Daemon mode waits up to 30 s for a Camoufox daemon to start (8 s for Chromium).
@@ -1171,6 +1172,7 @@ Now you can watch exactly what the script is doing and see where it fails.
 | `BROWSER_FALLBACK` | channel name | — | Fallback channel on lightpanda failure (`playwright-chromium` = bundled Chromium) |
 | `CAMOUFOX_MODULE_PATH` | path | — | `camoufox` package dir when not resolvable from ibr |
 | `CAMOUFOX_EXECUTABLE_PATH` | path | — | Camoufox binary to launch instead of the fetched build |
+| `CAMOUFOX_CANVAS_NOISE` | true/false | false | Faster Camoufox start (~2 s instead of 8-14 s first launch) by skipping its host GPU probe; canvas then reads as privacy-hardened and Camoufox warns on stderr |
 | `BROWSER_STRICT` | true/false | false | Refuse launch on known-broken capability entries |
 | `BROWSER_REQUIRE_CHECKSUM` | true/false | false | Refuse install without sha256 checksum |
 | `LIGHTPANDA_TELEMETRY` | true/false | false | Opt-in lightpanda upstream telemetry |

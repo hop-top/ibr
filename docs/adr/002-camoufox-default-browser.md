@@ -142,7 +142,9 @@ otherwise); annotation grid measures `innerWidth` / `innerHeight` when
 ## Consequences
 
 - With Camoufox installed, default runs look like Firefox; first run per process
-  costs 8-14 s.
+  costs 8-14 s. `CAMOUFOX_CANVAS_NOISE=true` (default false) skips the host GPU
+  probe launch (~2 s) and trades it for a privacy-hardened canvas signal;
+  fidelity is the default.
 - `browser.resolved.kind` names the engine (`firefox-launch` / `chromium-launch`);
   `channel` alone does not tell the default path apart.
 - A failing Camoufox launch is an error, not a Chromium run; users who want
