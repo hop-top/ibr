@@ -308,6 +308,9 @@ async function _generateAIResponse(modelInstance, messages, options = {}) {
       const response = await generateText({
         model: modelInstance,
         messages: messages,
+        // prompt builders send the system prompt as a message; ai >=7
+        // rejects that unless opted in.
+        allowSystemInMessages: true,
         temperature: options.temperature ?? 0,
         ...sdkOptions
       });

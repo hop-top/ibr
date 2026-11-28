@@ -38,6 +38,9 @@ export default defineConfig({
     testTimeout: 30000,
     hookTimeout: 15000,
     pool: 'forks',
+    // vitest 5 defaults clearMocks to true; suites assert on calls recorded
+    // in beforeAll, so keep mock history across tests.
+    clearMocks: false,
     // Backstop for the daemon-orphan leak: reaps any src/server.js daemon
     // left with ppid===1 after the whole run. Defense in depth only — the
     // real fix is startDaemon reaping on throw (test/helpers/daemon.js).

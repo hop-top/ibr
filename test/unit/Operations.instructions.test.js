@@ -34,14 +34,14 @@ import { resolveElement } from '../../src/utils/ariaSimplifier.js';
 
 // ── stubs ─────────────────────────────────────────────────────────────────────
 
-CacheManager.mockImplementation(() => ({
+CacheManager.mockImplementation(function () { return ({
   init: vi.fn().mockResolvedValue(undefined),
   generateKey: vi.fn().mockReturnValue('k'),
   get: vi.fn().mockResolvedValue(null),
   set: vi.fn().mockResolvedValue(undefined),
   recordSuccess: vi.fn().mockResolvedValue(undefined),
   recordFailure: vi.fn().mockResolvedValue(undefined),
-}));
+}); });
 
 function makeLocator() {
   const loc = {

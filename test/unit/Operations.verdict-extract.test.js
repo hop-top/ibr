@@ -28,14 +28,14 @@ import { CacheManager } from '../../src/cache/CacheManager.js';
 import { makeExtractInstructionMessage } from '../../src/utils/prompts.js';
 import { Operations } from '../../src/Operations.js';
 
-CacheManager.mockImplementation(() => ({
+CacheManager.mockImplementation(function () { return ({
   init: vi.fn().mockResolvedValue(undefined),
   generateKey: vi.fn().mockReturnValue('k'),
   get: vi.fn().mockResolvedValue(null),
   set: vi.fn().mockResolvedValue(undefined),
   recordSuccess: vi.fn().mockResolvedValue(undefined),
   recordFailure: vi.fn().mockResolvedValue(undefined),
-}));
+}); });
 
 function makePage(html = '<html><head></head><body></body></html>') {
   const locator = {

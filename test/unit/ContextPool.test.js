@@ -41,13 +41,13 @@ function makeBrowser(contextFactory) {
 
 // Minimal Operations stub — real class wires Playwright events; skip that here
 vi.mock('../../src/Operations.js', () => ({
-  Operations: vi.fn().mockImplementation(() => ({
+  Operations: vi.fn().mockImplementation(function () { return ({
     extracts: [],
     tokenUsage: { prompt: 0, completion: 0, total: 0 },
     executionIndex: 0,
     parseTaskDescription: vi.fn(),
     executeTask: vi.fn(),
-  })),
+  }); }),
 }));
 
 vi.mock('../../src/ai/provider.js', () => ({

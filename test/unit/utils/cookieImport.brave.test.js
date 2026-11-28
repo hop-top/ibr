@@ -31,7 +31,7 @@ vi.mock('fs', async (importOriginal) => {
 vi.mock('better-sqlite3', () => {
   const mockStmt = { all: vi.fn(() => []) };
   const mockDb = { prepare: vi.fn(() => mockStmt), close: vi.fn() };
-  return { default: vi.fn(() => mockDb) };
+  return { default: vi.fn(function () { return mockDb; }) };
 });
 
 import { execFileSync } from 'child_process';
@@ -54,7 +54,7 @@ const BRAVE_LINUX_DEFAULT_PATH = path.join(
 );
 
 afterEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks(); // vitest >=4: restoreAllMocks only restores spyOn spies
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
@@ -148,10 +148,10 @@ describe('Brave — keychain service name', () => {
       is_secure: 1, is_httponly: 1, has_expires: 0, samesite: 1,
     };
     const Database = (await import('better-sqlite3')).default;
-    Database.mockReturnValue({
+    Database.mockImplementation(function () { return {
       prepare: vi.fn(() => ({ all: vi.fn(() => [encryptedRow]) })),
       close: vi.fn(),
-    });
+    }; });
 
     const { importCookies } = await loadModule();
     await importCookies('brave', []);
@@ -203,10 +203,10 @@ describe('Brave — importCookies happy path', () => {
     ];
 
     const Database = (await import('better-sqlite3')).default;
-    Database.mockReturnValue({
+    Database.mockImplementation(function () { return {
       prepare: vi.fn(() => ({ all: vi.fn(() => mockRows) })),
       close: vi.fn(),
-    });
+    }; });
 
     const { importCookies } = await loadModule();
     const result = await importCookies('brave', []);
@@ -279,10 +279,10 @@ describe('Brave — listDomains', () => {
       { host_key: 'search.brave.com', count: 1 },
     ];
     const Database = (await import('better-sqlite3')).default;
-    Database.mockReturnValue({
+    Database.mockImplementation(function () { return {
       prepare: vi.fn(() => ({ all: vi.fn(() => mockDomainRows) })),
       close: vi.fn(),
-    });
+    }; });
 
     const { listDomains } = await loadModule();
     const result = listDomains('brave');
@@ -298,10 +298,10 @@ describe('Brave — listDomains', () => {
 
     const mockDomainRows = [{ host_key: '.brave.com', count: 5 }];
     const Database = (await import('better-sqlite3')).default;
-    Database.mockReturnValue({
+    Database.mockImplementation(function () { return {
       prepare: vi.fn(() => ({ all: vi.fn(() => mockDomainRows) })),
       close: vi.fn(),
-    });
+    }; });
 
     const { listDomains } = await loadModule();
     const result = listDomains('brave');
@@ -319,10 +319,10 @@ describe('Brave — domain filter expansion', () => {
 
     let capturedParams;
     const Database = (await import('better-sqlite3')).default;
-    Database.mockReturnValue({
+    Database.mockImplementation(function () { return {
       prepare: vi.fn(() => ({ all: vi.fn((...args) => { capturedParams = args; return []; }) })),
       close: vi.fn(),
-    });
+    }; });
 
     const { importCookies } = await loadModule();
     await importCookies('brave', ['brave.com']);
@@ -336,10 +336,10 @@ describe('Brave — domain filter expansion', () => {
 
     let capturedParams;
     const Database = (await import('better-sqlite3')).default;
-    Database.mockReturnValue({
+    Database.mockImplementation(function () { return {
       prepare: vi.fn(() => ({ all: vi.fn((...args) => { capturedParams = args; return []; }) })),
       close: vi.fn(),
-    });
+    }; });
 
     const { importCookies } = await loadModule();
     await importCookies('brave', []);

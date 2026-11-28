@@ -20,7 +20,7 @@ import { resolveBrowser } from './browser/index.js';
 import { ContextPool, DEFAULT_MAX_CLIENTS, DEFAULT_QUEUE_TIMEOUT_MS } from './server/ContextPool.js';
 import logger from './utils/logger.js';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 // ---------------------------------------------------------------------------
 // Constants

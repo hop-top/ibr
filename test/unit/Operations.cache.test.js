@@ -65,14 +65,14 @@ describe('Operations cache – actionInstruction', () => {
 
   it('cache miss: calls AI and sets cache', async () => {
     const setCacheFn = vi.fn().mockResolvedValue(undefined);
-    CacheManager.mockImplementation(() => ({
+    CacheManager.mockImplementation(function () { return ({
       init: vi.fn().mockResolvedValue(undefined),
       generateKey: vi.fn().mockReturnValue('k1'),
       get: vi.fn().mockResolvedValue(null),          // cache MISS
       set: setCacheFn,
       recordSuccess: vi.fn().mockResolvedValue(undefined),
       recordFailure: vi.fn().mockResolvedValue(undefined),
-    }));
+    }); });
 
     ops = new Operations(makeCtx(page));
     generateAIResponse.mockResolvedValue(aiResp(CLICK_RESP));
@@ -111,14 +111,14 @@ describe('Operations cache – actionInstruction', () => {
     };
 
     const recordSuccessFn = vi.fn().mockResolvedValue(undefined);
-    CacheManager.mockImplementation(() => ({
+    CacheManager.mockImplementation(function () { return ({
       init: vi.fn().mockResolvedValue(undefined),
       generateKey: vi.fn().mockReturnValue('k2'),
       get: vi.fn().mockResolvedValue(cachedEntry),    // cache HIT
       set: vi.fn().mockResolvedValue(undefined),
       recordSuccess: recordSuccessFn,
       recordFailure: vi.fn().mockResolvedValue(undefined),
-    }));
+    }); });
 
     ops = new Operations(makeCtx(page));
 
@@ -151,14 +151,14 @@ describe('Operations cache – actionInstruction', () => {
     // will differ from 'aaaa_old_sig'. The page DOM is non-trivial (it
     // has html/head/body), so the real hash will differ.
 
-    CacheManager.mockImplementation(() => ({
+    CacheManager.mockImplementation(function () { return ({
       init: vi.fn().mockResolvedValue(undefined),
       generateKey: vi.fn().mockReturnValue('k3'),
       get: vi.fn().mockResolvedValue(cachedEntry),
       set: vi.fn().mockResolvedValue(undefined),
       recordSuccess: vi.fn().mockResolvedValue(undefined),
       recordFailure: vi.fn().mockResolvedValue(undefined),
-    }));
+    }); });
 
     ops = new Operations(makeCtx(page));
     generateAIResponse.mockResolvedValue(aiResp(CLICK_RESP));
@@ -184,14 +184,14 @@ describe('Operations cache – findElements (via conditionInstruction)', () => {
   });
 
   it('cache miss: calls AI for find', async () => {
-    CacheManager.mockImplementation(() => ({
+    CacheManager.mockImplementation(function () { return ({
       init: vi.fn().mockResolvedValue(undefined),
       generateKey: vi.fn().mockReturnValue('fk1'),
       get: vi.fn().mockResolvedValue(null),
       set: vi.fn().mockResolvedValue(undefined),
       recordSuccess: vi.fn().mockResolvedValue(undefined),
       recordFailure: vi.fn().mockResolvedValue(undefined),
-    }));
+    }); });
 
     ops = new Operations(makeCtx(page));
     generateAIResponse.mockResolvedValue(aiResp(FOUND_RESP));
@@ -218,14 +218,14 @@ describe('Operations cache – findElements (via conditionInstruction)', () => {
       },
     };
 
-    CacheManager.mockImplementation(() => ({
+    CacheManager.mockImplementation(function () { return ({
       init: vi.fn().mockResolvedValue(undefined),
       generateKey: vi.fn().mockReturnValue('fk2'),
       get: vi.fn().mockResolvedValue(cachedEntry),
       set: vi.fn().mockResolvedValue(undefined),
       recordSuccess: vi.fn().mockResolvedValue(undefined),
       recordFailure: vi.fn().mockResolvedValue(undefined),
-    }));
+    }); });
 
     ops = new Operations(makeCtx(page));
 

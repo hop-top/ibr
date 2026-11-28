@@ -5,14 +5,14 @@ import os from 'os';
 import { createDomSignature } from '../../src/cache/CacheUtils.js';
 
 vi.mock('@hop-top/fit', () => ({
-  Session: vi.fn().mockImplementation((advisor, executionAdapter, scorer) => ({
+  Session: vi.fn().mockImplementation(function (advisor, executionAdapter, scorer) { return ({
     run: vi.fn(async (prompt) => {
       const advice = await advisor.generateAdvice({ prompt });
       const step = await executionAdapter.call(prompt, advice);
       const reward = await scorer.score(step.output, {});
       return { ...step, reward };
     }),
-  })),
+  }); }),
 }));
 
 vi.mock('../../src/ai/provider.js', () => ({

@@ -37,12 +37,12 @@ const mockInjectAttributes = vi.fn().mockResolvedValue(undefined);
 const mockExtractPseudoButtons = vi.fn().mockResolvedValue([]);
 
 vi.mock('../../src/DomSimplifier.js', () => ({
-    DomSimplifier: vi.fn().mockImplementation(() => ({
+    DomSimplifier: vi.fn().mockImplementation(function () { return ({
         xpaths: [],
         simplify: mockSimplify,
         injectAttributes: mockInjectAttributes,
         extractPseudoButtons: mockExtractPseudoButtons,
-    })),
+    }); }),
 }));
 
 // Mock AnnotationService — the Unit-0 shared overlay core.
@@ -50,10 +50,10 @@ const mockCaptureAnnotatedBuffer = vi.fn();
 const mockRenderGrid = vi.fn();
 
 vi.mock('../../src/services/AnnotationService.js', () => ({
-    AnnotationService: vi.fn().mockImplementation(() => ({
+    AnnotationService: vi.fn().mockImplementation(function () { return ({
         captureAnnotatedBuffer: mockCaptureAnnotatedBuffer,
         renderGrid: mockRenderGrid,
-    })),
+    }); }),
 }));
 
 import { VisualRepresenter } from '../../src/VisualRepresenter.js';

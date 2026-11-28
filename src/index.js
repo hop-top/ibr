@@ -28,7 +28,7 @@ const _pkg = _require('../package.json');
 const IBR_VERSION = _pkg.version || 'dev';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ quiet: true });
 
 /**
  * Parse --cookies flag from argv.

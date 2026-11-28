@@ -37,7 +37,7 @@ vi.mock('better-sqlite3', () => {
     prepare: vi.fn(() => mockStmt),
     close: vi.fn(),
   };
-  return { default: vi.fn(() => mockDb) };
+  return { default: vi.fn(function () { return mockDb; }) };
 });
 
 import { execFileSync } from 'child_process';
@@ -67,15 +67,15 @@ const WIN_LOCALAPPDATA = 'C:\\Users\\me\\AppData\\Local';
 
 async function mockDatabaseRows(rows) {
   const Database = (await import('better-sqlite3')).default;
-  Database.mockReturnValue({
+  Database.mockImplementation(function () { return {
     prepare: vi.fn(() => ({ all: vi.fn(() => rows) })),
     close: vi.fn(),
-  });
+  }; });
 }
 
 describe('cookieImport — Copilot review regression tests', () => {
   afterEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks(); // vitest >=4: restoreAllMocks only restores spyOn spies
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
@@ -323,10 +323,10 @@ describe('cookieImport — Copilot review regression tests', () => {
         }]),
       };
       const Database = (await import('better-sqlite3')).default;
-      Database.mockReturnValue({
+      Database.mockImplementation(function () { return {
         prepare: vi.fn(() => mockStmt),
         close: vi.fn(),
-      });
+      }; });
 
       const { importCookies } = await loadModule();
       const result = await importCookies('chrome', []);
@@ -406,7 +406,7 @@ describe('cookieImport — Copilot review regression tests', () => {
       const fs = await import('fs');
       // copyFileSync throws so openDbFromCopy catch fires
       fs.copyFileSync.mockImplementation(() => { throw new Error('copy failed'); });
-      Database.mockImplementation(() => {
+      Database.mockImplementation(function () {
         const e = new Error('SQLITE_BUSY: database is locked');
         e.message = 'SQLITE_BUSY: database is locked';
         throw e;
@@ -434,7 +434,7 @@ describe('cookieImport — Copilot review regression tests', () => {
 
       const Database = (await import('better-sqlite3')).default;
       let callCount = 0;
-      Database.mockImplementation((p) => {
+      Database.mockImplementation(function (p) {
         callCount++;
         if (callCount === 1) {
           const e = new Error('SQLITE_BUSY: database is locked');
@@ -463,10 +463,10 @@ describe('cookieImport — Copilot review regression tests', () => {
       let capturedParams;
       const mockStmt = { all: vi.fn((...args) => { capturedParams = args; return []; }) };
       const Database = (await import('better-sqlite3')).default;
-      Database.mockReturnValue({
+      Database.mockImplementation(function () { return {
         prepare: vi.fn(() => mockStmt),
         close: vi.fn(),
-      });
+      }; });
 
       const { importCookies } = await loadModule();
       await importCookies('chrome', ['github.com']);
@@ -480,10 +480,10 @@ describe('cookieImport — Copilot review regression tests', () => {
       let capturedParams;
       const mockStmt = { all: vi.fn((...args) => { capturedParams = args; return []; }) };
       const Database = (await import('better-sqlite3')).default;
-      Database.mockReturnValue({
+      Database.mockImplementation(function () { return {
         prepare: vi.fn(() => mockStmt),
         close: vi.fn(),
-      });
+      }; });
 
       const { importCookies } = await loadModule();
       await importCookies('chrome', ['.github.com']);
@@ -500,10 +500,10 @@ describe('cookieImport — Copilot review regression tests', () => {
       let capturedParams;
       const mockStmt = { all: vi.fn((...args) => { capturedParams = args; return []; }) };
       const Database = (await import('better-sqlite3')).default;
-      Database.mockReturnValue({
+      Database.mockImplementation(function () { return {
         prepare: vi.fn(() => mockStmt),
         close: vi.fn(),
-      });
+      }; });
 
       const { importCookies } = await loadModule();
       await importCookies('chrome', ['a.com', 'b.com']);
@@ -519,10 +519,10 @@ describe('cookieImport — Copilot review regression tests', () => {
       let capturedParams;
       const mockStmt = { all: vi.fn((...args) => { capturedParams = args; return []; }) };
       const Database = (await import('better-sqlite3')).default;
-      Database.mockReturnValue({
+      Database.mockImplementation(function () { return {
         prepare: vi.fn(() => mockStmt),
         close: vi.fn(),
-      });
+      }; });
 
       const { importCookies } = await loadModule();
       await importCookies('chrome', []);
