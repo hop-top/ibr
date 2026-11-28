@@ -1,8 +1,10 @@
 /**
  * `ibr browser which` — print resolver decision for current env. Dry-run only.
  *
- * Calls resolver.resolveRecord(process.env) and prints the resolution record
- * along with the relevant env vars. NEVER launches a browser or downloads.
+ * Calls resolver.resolveRecord(process.env), applies the implicit-default
+ * policy (Camoufox installed or bundled Chromium), and prints the resolution
+ * record along with the relevant env vars. NEVER launches a browser or
+ * downloads.
  *
  * Flags:
  *   --json   emit the record as JSON
@@ -52,7 +54,10 @@ export async function run(args = []) {
   }
   const json = args.includes('--json');
 
-  const { record, channelId } = resolver.resolveRecord(process.env);
+  const { record, channelId } = await resolver.applyDefaultPolicy(
+    resolver.resolveRecord(process.env),
+    process.env,
+  );
   const envSummary = summarizeEnv(process.env);
 
   const isAcquireSentinel = record && record.kind === '__needs_acquire__';

@@ -7,6 +7,13 @@ vi.mock('../../../src/browser/launchers/playwright-launch.js', () => ({
   launch: (...args) => launchMock(...args),
 }));
 
+// Host-independent: the implicit default never sees a real Camoufox install.
+const probeInstalledMock = vi.fn(async () => false);
+vi.mock('../../../src/browser/launchers/camoufox-launch.js', () => ({
+  probeInstalled: (...args) => probeInstalledMock(...args),
+  launch: vi.fn(),
+}));
+
 import {
   resolve,
   resolveRecord,
@@ -167,15 +174,16 @@ describe('resolveRecord — local probe', () => {
 });
 
 // ── Default fallback ─────────────────────────────────────────────────────────
-describe('resolveRecord — default fallback', () => {
-  it('returns chromium-launch with source=default when no env vars set', () => {
+describe('resolveRecord — implicit default', () => {
+  it('returns the Camoufox default (firefox-launch, channel camoufox) when no env vars set', () => {
+    // The install check runs later (default policy); resolveRecord stays sync.
     const { record, channelId } = resolveRecord({});
-    expect(record.kind).toBe('chromium-launch');
+    expect(record.kind).toBe('firefox-launch');
     expect(record.source).toBe('default');
     expect(record.executablePath).toBeNull();
-    expect(record.channel).toBeNull();
-    expect(record.bundled).toBe(true);
-    expect(channelId).toBeNull();
+    expect(record.channel).toBe('camoufox');
+    expect(record.bundled).toBeUndefined();
+    expect(channelId).toBe('camoufox');
   });
 });
 
@@ -207,6 +215,10 @@ describe('resolveProbeOnly', () => {
   // Regression for post-impl review finding C-1: resolveProbeOnly used to
   // crash with "Cannot read properties of null" when stepLocalProbe returned
   // null for a downloadable entry (lightpanda) with no local install.
+  it('returns {} for a firefox-launch channel (camoufox)', () => {
+    expect(resolveProbeOnly('camoufox')).toEqual({});
+  });
+
   it('returns {} for downloadable channel with no local probe hit', () => {
     const existsSpy = vi.spyOn(fs, 'existsSync').mockReturnValue(false);
     try {
@@ -279,7 +291,8 @@ describe('resolve() — chromium-launch dispatch', () => {
     expect(handle).toBeTruthy();
   });
 
-  it('default fallback dispatches with no exec/channel', async () => {
+  it('default without Camoufox dispatches bundled Chromium with no exec/channel', async () => {
+    probeInstalledMock.mockResolvedValueOnce(false);
     await resolve({}, { slowMo: 10 });
     expect(launchMock).toHaveBeenCalledWith({
       executablePath: undefined,
@@ -288,5 +301,7 @@ describe('resolve() — chromium-launch dispatch', () => {
     });
     const evt = JSON.parse(stderrSpy.mock.calls[0][0]);
     expect(evt.source).toBe('default');
+    expect(evt.channel).toBeNull();
+    expect(evt.kind).toBe('chromium-launch');
   });
 });

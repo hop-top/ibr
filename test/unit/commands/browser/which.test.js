@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const resolverMock = vi.hoisted(() => ({
   resolveRecord: vi.fn(),
+  applyDefaultPolicy: vi.fn(async (resolution) => resolution),
 }));
 
 vi.mock('../../../../src/browser/resolver.js', () => resolverMock);
@@ -16,6 +17,7 @@ let origEnv;
 beforeEach(async () => {
   vi.resetModules();
   resolverMock.resolveRecord.mockReset();
+  resolverMock.applyDefaultPolicy.mockReset().mockImplementation(async (resolution) => resolution);
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   whichCmd = await import('../../../../src/commands/browser/which.js');
   origEnv = { ...process.env };
@@ -131,5 +133,36 @@ describe('browser which', () => {
     const out = stdoutSpy.mock.calls.map((c) => c[0]).join('');
     expect(out).toContain('channel: (none)');
     expect(out).toContain('none of BROWSER_CHANNEL');
+  });
+
+  it('reports what the default policy resolves to (Camoufox missing -> bundled Chromium)', async () => {
+    const camoufoxDefault = {
+      record: { kind: 'firefox-launch', source: 'default', version: null, executablePath: null, channel: 'camoufox' },
+      channelId: 'camoufox',
+    };
+    resolverMock.resolveRecord.mockReturnValue(camoufoxDefault);
+    resolverMock.applyDefaultPolicy.mockResolvedValue({
+      record: { kind: 'chromium-launch', source: 'default', version: null, executablePath: null, channel: null, bundled: true },
+      channelId: null,
+    });
+
+    await whichCmd.run(['--json']);
+
+    expect(resolverMock.applyDefaultPolicy).toHaveBeenCalledWith(camoufoxDefault, process.env);
+    const parsed = JSON.parse(stdoutSpy.mock.calls.map((c) => c[0]).join(''));
+    expect(parsed.channel).toBeNull();
+    expect(parsed.record.kind).toBe('chromium-launch');
+  });
+
+  it('reports the Camoufox default when the policy keeps it', async () => {
+    resolverMock.resolveRecord.mockReturnValue({
+      record: { kind: 'firefox-launch', source: 'default', version: null, executablePath: null, channel: 'camoufox' },
+      channelId: 'camoufox',
+    });
+    await whichCmd.run([]);
+    const out = stdoutSpy.mock.calls.map((c) => c[0]).join('');
+    expect(out).toContain('channel: camoufox');
+    expect(out).toContain('kind: firefox-launch');
+    expect(out).toContain('source: default');
   });
 });
