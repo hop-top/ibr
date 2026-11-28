@@ -2,7 +2,7 @@
  * Browser registry — single source of truth for all browsers ibr knows about.
  *
  * Each entry describes:
- *   - id, aliases, kind (chromium-launch | cdp-server | native-channel)
+ *   - id, aliases, kind (chromium-launch | firefox-launch | cdp-server | native-channel)
  *   - localProbe paths (existing EXEC_CANDIDATES behavior)
  *   - downloadable + release provider config (for managed browsers)
  *   - launcher module name + spawner module name (if any)
@@ -47,10 +47,16 @@ export const ALIASES = {
 //
 // Entry shape:
 //   id            canonical id (matches key)
-//   kind          chromium-launch | cdp-server | native-channel | cloud-server
+//   kind          chromium-launch | firefox-launch | cdp-server | native-channel | cloud-server
 //   nativeChannel optional Playwright `channel:` string passthrough
 //   localProbe    { [os.platform()]: string[] } — ordered candidate exec paths
+//                 (omitted when `bundled` is true)
+//   bundled       bool — the build Playwright itself pins and installs
+//                 (`npx playwright install chromium`); no probe, no download
 //   downloadable  bool (T-0026)
+//   installer     optional id of an external installer that owns fetching the
+//                 browser (e.g. 'camoufox' = the camoufox package's own fetch);
+//                 used instead of ibr's downloader
 //   launcher      module name under ./launchers/
 //   urlTemplate   (for cloud-server) template for WebSocket URL
 
@@ -79,6 +85,24 @@ export const ENTRIES = {
     localProbe: { darwin: [], linux: [], win32: [] },
     downloadable: false,
     launcher: 'playwright-launch',
+  },
+
+  // ── Playwright's bundled Chromium (pinned build) ──────────────────────────
+  'playwright-chromium': {
+    id: 'playwright-chromium',
+    kind: 'chromium-launch',
+    bundled: true,
+    downloadable: false,
+    launcher: 'playwright-launch',
+  },
+
+  // ── Firefox-family browsers (user-installed) ──────────────────────────────
+  camoufox: {
+    id: 'camoufox',
+    kind: 'firefox-launch',
+    downloadable: false,
+    installer: 'camoufox',
+    launcher: 'camoufox-launch',
   },
 
   // ── Probed (non-native) chromium-family browsers ──────────────────────────

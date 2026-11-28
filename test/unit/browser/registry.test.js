@@ -15,11 +15,13 @@ describe('registry — ENTRIES', () => {
       'brave',
       'browser-use',
       'browserless',
+      'camoufox',
       'chrome',
       'chromium',
       'comet',
       'lightpanda',
       'msedge',
+      'playwright-chromium',
       'pod',
     ]);
   });
@@ -29,13 +31,19 @@ describe('registry — ENTRIES', () => {
       const e = getEntry(id);
       expect(e).toBeTruthy();
       expect(e.id).toBe(id);
-      expect(['chromium-launch', 'cdp-server', 'cloud-server']).toContain(e.kind);
-      if (e.kind === 'chromium-launch') {
+      expect(['chromium-launch', 'firefox-launch', 'cdp-server', 'cloud-server']).toContain(e.kind);
+      if (e.kind === 'chromium-launch' && !e.bundled) {
         expect(e.launcher).toBe('playwright-launch');
         expect(e.localProbe).toBeTypeOf('object');
         expect(Array.isArray(e.localProbe.darwin)).toBe(true);
         expect(Array.isArray(e.localProbe.linux)).toBe(true);
         expect(Array.isArray(e.localProbe.win32)).toBe(true);
+      }
+      if (e.kind === 'chromium-launch' && e.bundled) {
+        expect(e.launcher).toBe('playwright-launch');
+      }
+      if (e.kind === 'firefox-launch') {
+        expect(e.launcher).toBe('camoufox-launch');
       }
       if (e.kind === 'cdp-server') {
         expect(e.launcher).toBe('playwright-connect');
@@ -64,6 +72,39 @@ describe('registry — ENTRIES', () => {
     expect(lp.releases.channels.nightly.resolver).toBe('tag');
     expect(lp.releases.channels.latest.resolver).toBe('alias');
     expect(lp.localProbe.win32).toEqual([]);
+  });
+
+  it('playwright-chromium is bundled chromium-launch without a localProbe', () => {
+    const e = getEntry('playwright-chromium');
+    expect(e).toMatchObject({
+      id: 'playwright-chromium',
+      kind: 'chromium-launch',
+      bundled: true,
+      downloadable: false,
+      launcher: 'playwright-launch',
+    });
+    expect(e.localProbe).toBeUndefined();
+    expect(e.installer).toBeUndefined();
+  });
+
+  it('camoufox is a non-downloadable firefox-launch entry with its own installer', () => {
+    const e = getEntry('camoufox');
+    expect(e).toMatchObject({
+      id: 'camoufox',
+      kind: 'firefox-launch',
+      installer: 'camoufox',
+      launcher: 'camoufox-launch',
+      downloadable: false,
+    });
+    expect(e.bundled).toBeFalsy();
+    expect(NATIVE_CHANNELS.has('camoufox')).toBe(false);
+  });
+
+  it('system chromium entry is unchanged: probed, not bundled', () => {
+    const e = getEntry('chromium');
+    expect(e.kind).toBe('chromium-launch');
+    expect(e.bundled).toBeFalsy();
+    expect(e.localProbe.darwin).toContain('/Applications/Chromium.app/Contents/MacOS/Chromium');
   });
 
   it('chrome and msedge are flagged as native channels', () => {
