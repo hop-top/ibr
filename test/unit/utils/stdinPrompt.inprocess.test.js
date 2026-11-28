@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { readPromptFromStdin, STDIN_IDLE_MS } from '../../../src/utils/stdinPrompt.js';
+import { readPromptFromStdin } from '../../../src/utils/stdinPrompt.js';
 
 const S_IFIFO = 0o010000;
 const S_IFCHR = 0o020000;
@@ -89,19 +89,11 @@ describe('readPromptFromStdin (in-process)', () => {
     expect(await readPromptFromStdin()).toBe('');
   });
 
-  it('gives up on a silent pipe after the idle window', async () => {
-    useStdin(fakeStat({ fifo: true }));
-    const started = Date.now();
-    expect(await readPromptFromStdin()).toBe('');
-    expect(Date.now() - started).toBeGreaterThanOrEqual(STDIN_IDLE_MS - 5);
-  });
-
-  it('restarts the idle window once when the loop stalled past it', async () => {
+  it('keeps waiting on a silent pipe and reads a late prompt', async () => {
     const stdin = useStdin(fakeStat({ fifo: true }));
     const pending = readPromptFromStdin();
-    busyWait(STDIN_IDLE_MS * 3);
-    // Arrives after the first window has expired, inside the restarted one.
-    setTimeout(() => stdin.end('late prompt'), STDIN_IDLE_MS / 2);
+    busyWait(150);
+    setTimeout(() => stdin.end('late prompt'), 150);
     expect(await pending).toBe('late prompt');
   });
 });
