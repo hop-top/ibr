@@ -269,3 +269,14 @@ describe('ContextPool — checkin with null slot', () => {
     await expect(pool.checkin(undefined)).resolves.toBeUndefined();
   });
 });
+
+describe('ContextPool — engine kind', () => {
+  it('passes browserKind into each Operations ctx', async () => {
+    const { Operations } = await import('../../src/Operations.js');
+    Operations.mockClear();
+    const pool = makePool({ maxClients: 1, browserKind: 'firefox-launch' });
+    const slot = await pool.checkout();
+    expect(Operations.mock.calls[0][0]).toMatchObject({ browserKind: 'firefox-launch' });
+    await pool.checkin(slot);
+  });
+});

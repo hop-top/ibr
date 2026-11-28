@@ -32,6 +32,7 @@ import { wsmAdapter } from './services/WsmAdapter.js';
 import { augmentationEngine } from './services/AugmentationEngine.js';
 import { HealingService } from './services/HealingService.js';
 import { infraManager } from './browser/resolvers/InfraManager.js';
+import { noteIsolatedRuleScripts } from './browser/rule-script-notice.js';
 import { CliError, ensureCliError } from './utils/cliErrors.js';
 
 /**
@@ -1747,6 +1748,7 @@ export class Operations {
         if (!this.ignoreAugmentations && activeRules.length > 0) {
             const ruleIds = activeRules.map(r => r.id);
             logger.info('Applying augmentations to page', { url, count: activeRules.length, rules: ruleIds });
+            noteIsolatedRuleScripts(this.ctx.browserHandle?.kind ?? this.ctx.browserKind, activeRules);
             await this.ctx.page.evaluate((rules) => {
                 rules.forEach(rule => {
                     // 1. DOM Mutations: Remove
