@@ -13,8 +13,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, dirname, join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
-// Well past STDIN_IDLE_MS.
+// Well past any short idle window.
 const STALL_MS = 250;
+const STDIN_HINT_MS = 1000; // mirrors src/utils/stdinPrompt.js
 
 const MODULE_URL = pathToFileURL(
   resolve(dirname(fileURLToPath(import.meta.url)), '../../../src/utils/stdinPrompt.js'),
@@ -49,6 +50,7 @@ const EMULATE_DEFERRED_READ_START = `
 
 function runReader({
   input, endStdin = true, blockMs = 0, stdinFile, win32Stats = false, deferredReadStart = false,
+  writeAfterMs = 0, closeAfterMs = null, withStderr = false,
 }) {
   const script = `
     ${win32Stats ? EMULATE_WIN32_STATS : ''}
@@ -71,11 +73,16 @@ function runReader({
     proc.on('error', reject);
     proc.on('close', (code) => {
       if (code !== 0) reject(new Error(`reader exited ${code}: ${stderr}`));
-      else resolveRun(JSON.parse(stdout));
+      else resolveRun(withStderr ? { prompt: JSON.parse(stdout), stderr } : JSON.parse(stdout));
     });
     if (stdinFile) return;
-    if (input !== undefined) proc.stdin.write(input);
-    if (endStdin) proc.stdin.end();
+    const feed = () => {
+      if (input !== undefined) proc.stdin.write(input);
+      if (endStdin) proc.stdin.end();
+    };
+    if (writeAfterMs > 0) setTimeout(feed, writeAfterMs);
+    else feed();
+    if (closeAfterMs !== null) setTimeout(() => proc.stdin.end(), closeAfterMs);
   });
 }
 
@@ -92,8 +99,8 @@ describe('readPromptFromStdin', () => {
     expect(await runReader({ input: 'url: http://x\n', win32Stats: true })).toBe('url: http://x');
   });
 
-  it('returns empty for a silent pipe when Stats#isFIFO() reports false (Windows)', async () => {
-    expect(await runReader({ endStdin: false, win32Stats: true })).toBe('');
+  it('waits for a silent pipe closed without data (Windows stats) and returns empty', async () => {
+    expect(await runReader({ closeAfterMs: 150, win32Stats: true })).toBe('');
   });
 
   it('reads a buffered prompt after a stall when the read starts asynchronously (Windows)', async () => {
@@ -113,9 +120,24 @@ describe('readPromptFromStdin', () => {
     }
   });
 
-  it('returns empty for a silent pipe that is never written or closed', async () => {
-    const started = Date.now();
-    expect(await runReader({ endStdin: false })).toBe('');
-    expect(Date.now() - started).toBeLessThan(5000);
+  it.each([300, 1000])('reads a prompt written %i ms after the reader started', async (delay) => {
+    expect(await runReader({ input: 'url: http://x\n', writeAfterMs: delay })).toBe('url: http://x');
+  });
+
+  it('returns empty when a silent pipe is closed without data', async () => {
+    expect(await runReader({ closeAfterMs: 300 })).toBe('');
+  });
+
+  it('hints on stderr while a silent pipe stays open, then still reads the prompt', async () => {
+    const out = await runReader({
+      input: 'url: http://x\n', writeAfterMs: STDIN_HINT_MS + 700, withStderr: true,
+    });
+    expect(out.prompt).toBe('url: http://x');
+    expect(out.stderr).toMatch(/reading prompt from stdin/);
+  });
+
+  it('prints no hint when data arrives promptly', async () => {
+    const out = await runReader({ input: 'url: http://x\n', withStderr: true });
+    expect(out.stderr).toBe('');
   });
 });
