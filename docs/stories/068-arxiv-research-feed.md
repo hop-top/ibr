@@ -11,8 +11,12 @@ to extract the latest papers on "browser agents" every morning.
 ## Instructions
 
 ```bash
-ibr tool arxiv --param query="cat:cs.AI AND browser agents" --param max_results=5
+ibr tool arxiv --param query="browser agents" --param category=cs.AI --param max_results=5
 ```
+
+`category` goes into the search URL (arXiv advanced search, cross-list
+category term), so results are limited to that category; leave it unset to
+search all categories. arXiv's simple search rejects `cat:` syntax in the query.
 
 ## Augmentations
 
