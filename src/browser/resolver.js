@@ -41,6 +41,9 @@ import {
 } from './capability-manifest.js';
 import { signature as buildSignature } from './capability-signature.js';
 import * as chromiumFallback from './chromium-fallback.js';
+import { applyDefaultPolicy, implicitDefaultResolution } from './default-policy.js';
+
+export { applyDefaultPolicy } from './default-policy.js';
 
 // ── [SECTION: CHAIN] ─────────────────────────────────────────────────────────
 // T-0025: implement step 1 (exec-path) and step 3 (local probe).
@@ -512,18 +515,9 @@ export function resolveRecord(env, overrides = {}) {
     }
   }
 
-  // Default: Playwright's bundled Chromium, no exec path / no channel.
-  return {
-    record: {
-      kind: 'chromium-launch',
-      source: 'default',
-      version: null,
-      executablePath: null,
-      channel: null,
-      bundled: true,
-    },
-    channelId: null,
-  };
+  // Default: Camoufox; applyDefaultPolicy() swaps in bundled Chromium when
+  // it is not installed (see default-policy.js).
+  return implicitDefaultResolution();
 }
 
 /**
@@ -544,6 +538,8 @@ export function resolveProbeOnly(channelRaw) {
   // returns the legacy empty shape so callers fall through to bundled
   // chromium, matching pre-subsystem behavior.
   if (!record) return {};
+  // Legacy callers hand this shape to chromium.launch(); Camoufox is not one.
+  if (record.kind === 'firefox-launch') return {};
   const out = {};
   if (record.channel) out.channel = record.channel;
   if (record.executablePath) out.executablePath = record.executablePath;
@@ -597,6 +593,8 @@ async function resolveInner(env, overrides = {}) {
       };
     }
   }
+
+  ({ record, channelId } = await applyDefaultPolicy({ record, channelId }, env));
 
   emitResolved(record, channelId);
   try {

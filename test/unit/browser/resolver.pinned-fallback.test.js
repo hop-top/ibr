@@ -26,6 +26,13 @@ vi.mock('../../../src/browser/launchers/playwright-launch.js', () => ({
   launch: (...args) => launchMock(...args),
 }));
 
+// The resolve({}) cases exercise the implicit default with Camoufox absent,
+// whatever the host has installed.
+vi.mock('../../../src/browser/launchers/camoufox-launch.js', () => ({
+  probeInstalled: vi.fn(async () => false),
+  launch: vi.fn(),
+}));
+
 // Deterministic fallback surface: one cached ms-playwright build present.
 const CACHED_PATH = '/cache/ms-playwright/chromium_headless_shell-1234/x/chrome-headless-shell';
 const fallbackCandidatesMock = vi.fn();
