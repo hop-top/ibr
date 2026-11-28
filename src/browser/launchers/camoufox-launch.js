@@ -327,6 +327,9 @@ export async function launch({ executablePath, launchOptions = {}, env = process
   }
   opts.executable_path = info.executablePath;
   opts.os = hostFingerprintOs(platform);
+  // Opt-in: skips camoufox's host GPU probe launch (first launch per process
+  // ~2 s instead of 8-14 s) at the cost of a randomised canvas signal.
+  if (env.CAMOUFOX_CANVAS_NOISE?.toLowerCase() === 'true') opts.canvas_noise = true;
 
   const browser = await withStdoutToStderr(() => info.module.NewBrowser(firefox, opts));
 

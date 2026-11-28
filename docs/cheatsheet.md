@@ -493,5 +493,5 @@ OBEY_ROBOTS=true ibr "url: https://example.com ..." || exit 1
 | "No usable Chromium browser found" | Run `npx playwright install chromium`, or set `BROWSER_CHANNEL=chrome` (ibr auto-tries cached + system builds first) |
 | "Camoufox is not available" | Only with `BROWSER_CHANNEL=camoufox`: `npm i -g camoufox && camoufox fetch`; package elsewhere → `CAMOUFOX_MODULE_PATH` |
 | `camoufox fetch` fails with 403 | GitHub API rate limit on a shared IP; set `GITHUB_TOKEN` |
-| First Camoufox run slow (8-14 s) | One-time host GPU probe per process; later launches ~0.6 s; daemon mode amortises it |
+| First Camoufox run slow (8-14 s) | One-time host GPU probe per process; later launches ~0.6 s; daemon mode amortises it; `CAMOUFOX_CANVAS_NOISE=true` skips the probe (~2 s, canvas reads as privacy-hardened) |
 | "wait for me to log in" hangs / errors when piped | Human-waits need a TTY; run interactively, or set `IBR_WAIT_FOR_HUMAN_ALLOW_PIPED=true` to wait on stdin. Page/element waits ("wait for the page to load") are timed waits — no TTY needed |

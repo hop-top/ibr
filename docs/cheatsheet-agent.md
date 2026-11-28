@@ -612,6 +612,7 @@ dependency.
 - Dry run: `ibr browser which --json` → `.channel`, `.record.kind`,
   `.camoufox.installed`, `.camoufox.version`
 - First launch per process 8-14 s, later ~0.6 s; daemon start waits up to 30 s
+- `CAMOUFOX_CANVAS_NOISE=true`: first launch ~2 s (no host GPU probe); canvas reads as privacy-hardened, Camoufox warns on stderr. Default false
 - `BROWSER_ARGS` ignored; random window size per launch; fingerprint OS = host OS
 - Rule scripts (`scripting.evaluateBeforeSnapshot`) run in an isolated world:
   DOM yes, page globals no. One line per rule per process on stderr:

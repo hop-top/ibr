@@ -22,8 +22,9 @@ camoufox fetch              # or: ibr browser pull camoufox
 - `camoufox fetch` downloads 1.3 GB (2.7 GB on disk with the fingerprint model)
   through the anonymous GitHub API; on a shared IP it can fail with `403`. Set
   `GITHUB_TOKEN` and retry.
-- Package not resolvable from the repo (global install under another Node
-  prefix, `npm link`ed checkout): set `CAMOUFOX_MODULE_PATH` to the package dir.
+- A global install is found from a checkout (Node binary prefix, npm prefix
+  env, platform defaults). Installed elsewhere: set `CAMOUFOX_MODULE_PATH` to
+  the package dir.
 - Check: `node src/index.js browser which` → `camoufox: <version> (<binary>)`
 
 The suite never downloads Camoufox. Missing install with the gate set → the
@@ -47,6 +48,7 @@ Or the whole e2e directory with the gate: `BROWSER_E2E=camoufox npm run test:e2e
 | `BROWSER_E2E=camoufox` | **Required.** Opt-in gate. Anything else → suite skipped |
 | `CAMOUFOX_MODULE_PATH` | Optional. `camoufox` package dir when a bare import cannot find it |
 | `CAMOUFOX_EXECUTABLE_PATH` | Optional. Camoufox binary to launch instead of the fetched build |
+| `CAMOUFOX_CANVAS_NOISE` | Optional. `true` skips the host GPU probe launch (faster start, canvas reads as privacy-hardened) |
 
 Skipped on `win32`.
 
