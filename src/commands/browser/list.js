@@ -3,6 +3,9 @@
  *
  * Columns: ID | Kind | Downloadable | Local probe | Cached versions
  *
+ * Entries with their own installer (camoufox) show "installer" as the probe
+ * and the installed version, or "not installed", in place of cached versions.
+ *
  * Flags:
  *   --json   emit JSON array instead of text table
  *
@@ -12,6 +15,7 @@
 
 import * as registry from '../../browser/registry.js';
 import * as cache from '../../browser/cache.js';
+import { describeInstall } from '../../browser/launchers/camoufox-launch.js';
 
 const HELP = [
   'Usage: ibr browser list [--json]',
@@ -50,13 +54,23 @@ export async function collectRows() {
     if (!entry) continue;
     // eslint-disable-next-line no-await-in-loop
     const versions = await cache.listVersions(id).catch(() => []);
-    rows.push({
+    const row = {
       id: entry.id,
       kind: entry.kind || '',
       downloadable: !!entry.downloadable,
       localProbe: isNativeChannel(entry) ? 'native' : String(probeCount(entry)),
       cachedVersions: versions.map((v) => v.version),
-    });
+    };
+    if (entry.installer === 'camoufox') {
+      // eslint-disable-next-line no-await-in-loop
+      const info = await describeInstall(process.env);
+      row.localProbe = 'installer';
+      row.installer = entry.installer;
+      row.installed = info.installed
+        ? { version: info.version, executablePath: info.executablePath }
+        : null;
+    }
+    rows.push(row);
   }
   return rows;
 }
@@ -69,12 +83,16 @@ function pad(s, w) {
 
 function renderTable(rows) {
   const header = ['ID', 'Kind', 'Downloadable', 'Local probe', 'Cached versions'];
+  const versionsCell = (r) => {
+    if (r.installer) return r.installed ? r.installed.version ?? 'installed' : 'not installed';
+    return r.cachedVersions.length ? r.cachedVersions.join(',') : '-';
+  };
   const data = rows.map((r) => [
     r.id,
     r.kind,
     r.downloadable ? 'yes' : 'no',
     r.localProbe,
-    r.cachedVersions.length ? r.cachedVersions.join(',') : '-',
+    versionsCell(r),
   ]);
   const all = [header, ...data];
   const widths = header.map((_, ci) =>

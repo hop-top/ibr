@@ -3,8 +3,8 @@
  *
  * Calls resolver.resolveRecord(process.env), applies the implicit-default
  * policy (Camoufox installed or bundled Chromium), and prints the resolution
- * record along with the relevant env vars. NEVER launches a browser or
- * downloads.
+ * record along with the relevant env vars and the Camoufox install state.
+ * NEVER launches a browser or downloads.
  *
  * Flags:
  *   --json   emit the record as JSON
@@ -14,6 +14,7 @@
  */
 
 import * as resolver from '../../browser/resolver.js';
+import { describeInstall } from '../../browser/launchers/camoufox-launch.js';
 
 const HELP = [
   'Usage: ibr browser which [--json]',
@@ -59,6 +60,10 @@ export async function run(args = []) {
     process.env,
   );
   const envSummary = summarizeEnv(process.env);
+  const camoufox = await describeInstall(process.env);
+  const camoufoxJson = camoufox.installed
+    ? { installed: true, version: camoufox.version, executablePath: camoufox.executablePath }
+    : { installed: false, version: null, executablePath: null, reason: camoufox.reason };
 
   const isAcquireSentinel = record && record.kind === '__needs_acquire__';
 
@@ -79,6 +84,7 @@ export async function run(args = []) {
           }
         : record,
       env: envSummary,
+      camoufox: camoufoxJson,
     };
     process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
     return 0;
@@ -102,6 +108,12 @@ export async function run(args = []) {
     if (record.executablePath) lines.push(`executablePath: ${record.executablePath}`);
     if (record.wsEndpoint) lines.push(`wsEndpoint: ${record.wsEndpoint}`);
   }
+
+  lines.push(
+    camoufox.installed
+      ? `camoufox: ${camoufox.version ?? 'installed'} (${camoufox.executablePath})`
+      : `camoufox: not installed (${camoufox.reason})`,
+  );
 
   lines.push('');
   lines.push('env:');

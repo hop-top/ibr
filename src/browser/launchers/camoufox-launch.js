@@ -73,13 +73,30 @@ function anchorsFromArgv(argv1) {
   return anchors;
 }
 
-async function importResolved(anchorFile, request, importer) {
-  const resolved = createRequire(anchorFile).resolve(request);
-  return importer(pathToFileURL(resolved).href);
+const defaultResolveBare = (spec) => createRequire(import.meta.url).resolve(spec);
+
+function resolveFrom(anchorDir, request) {
+  return createRequire(path.join(anchorDir, 'noop.js')).resolve(request);
+}
+
+/** Nearest ancestor dir of `file` whose package.json is named camoufox. */
+function packageDirOf(file) {
+  let dir = path.dirname(file);
+  for (;;) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      if (pkg && pkg.name === 'camoufox') return { packageDir: dir, packageJson: pkg };
+    } catch {
+      // keep walking
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
 }
 
 /**
- * Load the user-installed camoufox module, or null.
+ * Load the user-installed camoufox module and locate its package dir.
  *
  * Order: CAMOUFOX_MODULE_PATH (package dir), bare `import('camoufox')`,
  * then the node_modules dir containing ibr's unresolved bin path
@@ -88,37 +105,59 @@ async function importResolved(anchorFile, request, importer) {
  * @param {object}   [opts]
  * @param {object}   [opts.env]
  * @param {Function} [opts.importer]     (specifier) => Promise<module>
+ * @param {Function} [opts.resolveBare]  (specifier) => file path of a bare import
  * @param {string}   [opts.nodeVersion]
  * @param {string}   [opts.argv1]
- * @returns {Promise<object|null>}
+ * @returns {Promise<{module: object, packageDir: string|null, packageJson: object|null}|null>}
  */
-export async function loadCamoufox({
+export async function locateCamoufox({
   env = process.env,
   importer = defaultImporter,
+  resolveBare = defaultResolveBare,
   nodeVersion = process.versions.node,
   argv1 = process.argv[1],
 } = {}) {
   if (!nodeSupported(nodeVersion)) return null;
 
+  const byFile = (resolveFile) => async () => {
+    const file = resolveFile();
+    return { mod: await importer(pathToFileURL(file).href), file };
+  };
   const attempts = [];
   if (env.CAMOUFOX_MODULE_PATH) {
     const dir = path.resolve(env.CAMOUFOX_MODULE_PATH);
-    attempts.push(() => importResolved(path.join(dir, 'noop.js'), dir, importer));
+    attempts.push(byFile(() => resolveFrom(dir, dir)));
   }
-  attempts.push(() => importer('camoufox'));
+  attempts.push(async () => {
+    const mod = await importer('camoufox');
+    let file = null;
+    try { file = resolveBare('camoufox'); } catch { /* package dir unknown */ }
+    return { mod, file };
+  });
   for (const anchor of anchorsFromArgv(argv1)) {
-    attempts.push(() => importResolved(path.join(anchor, 'noop.js'), 'camoufox', importer));
+    attempts.push(byFile(() => resolveFrom(anchor, 'camoufox')));
   }
 
   for (const attempt of attempts) {
     try {
-      const mod = await attempt();
-      if (mod && typeof mod.NewBrowser === 'function') return mod;
+      const { mod, file } = await attempt();
+      if (mod && typeof mod.NewBrowser === 'function') {
+        const pkg = file ? packageDirOf(file) : null;
+        return { module: mod, packageDir: pkg?.packageDir ?? null, packageJson: pkg?.packageJson ?? null };
+      }
     } catch {
       // try next layout
     }
   }
   return null;
+}
+
+/**
+ * Load the user-installed camoufox module, or null. See locateCamoufox().
+ * @returns {Promise<object|null>}
+ */
+export async function loadCamoufox(opts = {}) {
+  return (await locateCamoufox(opts))?.module ?? null;
 }
 
 function listedBuildBinary(mod, platform) {
@@ -176,6 +215,35 @@ export async function probeInstalled(env = process.env, opts = {}) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Install state for reporting (`ibr browser which` / `list`). Never downloads;
+ * reads the version with installedVerStr() only once a build is known to be
+ * present.
+ *
+ * @param {object} [env]
+ * @param {object} [opts]  as inspectInstall()
+ * @returns {Promise<{installed: boolean, version: string|null, executablePath: string|null, installDir: string|null, reason?: string}>}
+ */
+export async function describeInstall(env = process.env, opts = {}) {
+  let info;
+  try {
+    info = await inspectInstall(env, opts);
+  } catch (err) {
+    info = { installed: false, reason: err.message };
+  }
+  const installDir = info.module?.INSTALL_DIR ?? null;
+  if (!info.installed) {
+    return { installed: false, version: null, executablePath: null, installDir, reason: info.reason };
+  }
+  let version = null;
+  try {
+    version = info.module.installedVerStr() ?? null;
+  } catch {
+    version = null;
+  }
+  return { installed: true, version, executablePath: info.executablePath, installDir };
 }
 
 function notInstalledError(reason) {
