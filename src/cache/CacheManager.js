@@ -14,7 +14,7 @@ const CACHE_ENABLED = process.env.CACHE_ENABLED !== 'false';
 const MAX_FAILURES = parseInt(process.env.CACHE_MAX_FAILURES || '3');
 const DEFAULT_EXTRACT_TTL_DAYS = 7;
 
-/** Extract-map TTL in ms (CACHE_EXTRACT_TTL_DAYS, default 7; <=0 disables). */
+/** Extract-map TTL in ms (CACHE_EXTRACT_TTL_DAYS, default 7; <=0 never expires). */
 function getExtractTtlMs() {
   const days = parseFloat(process.env.CACHE_EXTRACT_TTL_DAYS ?? DEFAULT_EXTRACT_TTL_DAYS);
   return Number.isFinite(days) ? days * 86400000 : DEFAULT_EXTRACT_TTL_DAYS * 86400000;
@@ -106,8 +106,8 @@ export class CacheManager {
 
       // Extract maps expire (page layouts drift); find/action entries do not.
       const ttl = type === 'extract' ? getExtractTtlMs() : null;
-      if (ttl !== null && ttl <= 0) return null; // CACHE_EXTRACT_TTL_DAYS<=0 disables extract maps
-      if (ttl !== null) {
+      // CACHE_EXTRACT_TTL_DAYS<=0: never expire (kept until failure-count delete)
+      if (ttl !== null && ttl > 0) {
         const created = Date.parse(entry.metadata.createdAt);
         if (Number.isFinite(created) && Date.now() - created > ttl) {
           logger.debug('Cache entry expired', { cacheKey: cacheKey.substring(0, 8) });

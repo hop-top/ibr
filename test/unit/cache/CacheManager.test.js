@@ -258,14 +258,22 @@ describe('CacheManager extract TTL', () => {
     expect(await cm.get('extract', 'k')).toBeNull();
   });
 
-  it.each(['0', '-1'])('CACHE_EXTRACT_TTL_DAYS=%s disables extract maps', async (days) => {
+  it.each(['0', '-1'])('CACHE_EXTRACT_TTL_DAYS=%s never expires extract maps', async (days) => {
     vi.stubEnv('CACHE_EXTRACT_TTL_DAYS', days);
     const cm = new CacheManager();
     await cm.init();
-    await seed(cm, 'extract', 'k', 1000);
-    expect(await cm.get('extract', 'k')).toBeNull();
-    await seed(cm, 'find', 'f', 1000);
+    await seed(cm, 'extract', 'old', 400 * 86400000);
+    expect(await cm.get('extract', 'old')).not.toBeNull();
+    await seed(cm, 'find', 'f', 400 * 86400000);
     expect(await cm.get('find', 'f')).not.toBeNull();
+  });
+
+  it.each(['abc', ''])('non-numeric CACHE_EXTRACT_TTL_DAYS=%j falls back to default 7d', async (days) => {
+    vi.stubEnv('CACHE_EXTRACT_TTL_DAYS', days);
+    const cm = new CacheManager();
+    await cm.init();
+    await seed(cm, 'extract', 'old', 8 * 86400000);
+    expect(await cm.get('extract', 'old')).toBeNull();
   });
 
   it('find/action entries have no TTL', async () => {

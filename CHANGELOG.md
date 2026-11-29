@@ -35,7 +35,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   collapses runs of identical sibling rows. Replay is strict: at least one row
   and every field non-empty in every row, else LLM fallback and re-create.
   Map schema is now v2; v1 entries are re-created on first use.
-- New env var: `CACHE_EXTRACT_TTL_DAYS` (default 7; `<=0` disables extract maps).
+- New env var: `CACHE_EXTRACT_TTL_DAYS` (default 7; `<=0` never expires extract maps).
 
 - **Browser-manager subsystem** (track: adopt-lightpanda). New `src/browser/`
   module replaces the narrow `src/utils/browserChannel.js` with a resolution

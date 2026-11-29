@@ -1348,7 +1348,7 @@ first use.
 |----------|--------|---------|---------|
 | `CACHE_ENABLED` | true/false | true | Master cache switch |
 | `CACHE_DIR` | path | XDG/OS cache dir | Cache location |
-| `CACHE_EXTRACT_TTL_DAYS` | number | 7 | Extract-map lifetime; `<=0` disables extract maps (find/action entries do not expire) |
+| `CACHE_EXTRACT_TTL_DAYS` | number | 7 | Extract-map lifetime; `<=0` never expires extract maps (find/action entries never expire) |
 
 ## Common Patterns
 
