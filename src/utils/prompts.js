@@ -344,7 +344,9 @@ You will be given:
 2. A simplified DOM tree showing text content and element structure
 
 Extract the exact text with all symbols and line breaks preserved.
-Return valid JSON array ONLY. Nothing else.${verdictBlock}`;
+Return valid JSON array ONLY. Nothing else.
+
+SOURCE REFS: the DOM tree labels every element with an index "x". For each extracted record that copies text from an element, also add a reserved key "_x" mapping each field name to the x index of the element whose own text holds that value. Example: [{"title":"Foo","price":"$5","_x":{"title":12,"price":15}}]. Use only integer x values from the tree; omit "_x" for records with no source element (computed or status values).${verdictBlock}`;
 
   return [
     { role: 'system', content: systemPrompt },

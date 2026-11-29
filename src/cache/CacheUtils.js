@@ -159,6 +159,75 @@ export function extractSchema(type, result) {
   }
 }
 
+/** Bump when the stored extract-map payload shape changes. */
+export const EXTRACT_MAP_VERSION = 1;
+
+/**
+ * Text-free structural signature of a simplified DOM tree (tag nesting only).
+ * Same layout family with different content => same signature.
+ * @param {Object} domTree - DomSimplifier tree ({n, c})
+ * @returns {string|null}
+ */
+export function createStructuralSignature(domTree) {
+  try {
+    if (!domTree || typeof domTree !== 'object') return null;
+    const walk = (node) => {
+      const kids = Array.isArray(node.c) ? node.c.filter(k => k && typeof k === 'object' && k.n) : [];
+      return `${node.n}(${kids.map(walk).join(',')})`;
+    };
+    return crypto.createHash('sha256').update(walk(domTree)).digest('hex');
+  } catch (error) {
+    logger.debug('Failed to create structural signature', { error: error.message });
+    return null;
+  }
+}
+
+/**
+ * Split LLM extract items into plain data + per-item field->x refs (`_x`).
+ * @param {Array} items
+ * @returns {{items: Array, refs: Array<Object|null>}}
+ */
+export function stripExtractRefs(items) {
+  const refs = [];
+  const clean = items.map((item) => {
+    if (item && typeof item === 'object' && !Array.isArray(item) && '_x' in item) {
+      const { _x, ...rest } = item;
+      refs.push(_x && typeof _x === 'object' ? _x : null);
+      return rest;
+    }
+    refs.push(null);
+    return item;
+  });
+  return { items: clean, refs };
+}
+
+/**
+ * Build a replayable extract map: per item, field -> absolute xpath.
+ * Returns null unless every field of every item has a valid ref.
+ * @param {Array} items - clean extract items
+ * @param {Array} refs - per-item {field: xIndex}
+ * @param {string[]} xpaths - DomSimplifier xpaths
+ */
+export function buildExtractMap(items, refs, xpaths) {
+  if (!Array.isArray(items) || items.length === 0 || !Array.isArray(xpaths)) return null;
+  const mapped = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const ref = refs?.[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !ref) return null;
+    const fields = Object.keys(item);
+    if (fields.length === 0) return null;
+    const out = {};
+    for (const f of fields) {
+      const x = ref[f];
+      if (!Number.isInteger(x) || x < 0 || x >= xpaths.length) return null;
+      out[f] = xpaths[x];
+    }
+    mapped.push(out);
+  }
+  return { schemaVersion: EXTRACT_MAP_VERSION, items: mapped };
+}
+
 export default {
   createDomSignature,
   isDomCompatible,
@@ -166,5 +235,8 @@ export default {
   validateActionResult,
   validateExtractResult,
   getValidator,
-  extractSchema
+  extractSchema,
+  createStructuralSignature,
+  stripExtractRefs,
+  buildExtractMap
 };

@@ -23,7 +23,7 @@ import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
 import { CacheManager } from './cache/CacheManager.js';
-import { createDomSignature, isDomCompatible, getValidator, extractSchema } from './cache/CacheUtils.js';
+import { createDomSignature, isDomCompatible, getValidator, extractSchema, createStructuralSignature, stripExtractRefs, buildExtractMap, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
@@ -727,36 +727,57 @@ export class Operations {
                 extract = visualResult.extract;
                 response = { usage: visualResult.usage };
             } else {
-                const { context: pageContext, isAria } = await this.#getPageContext();
+                const { context: pageContext, domTree, isAria } = await this.#getPageContext();
 
-                // Note: For extraction, we always call AI for fresh data
-                // Caching would require re-extracting from current DOM
-                const makeExtract = isAria ? makeExtractInstructionMessage : makeExtractInstructionMessageDom;
-                const messages = makeExtract(instruction.prompt, pageContext);
-
-                logger.debug('Sending extract instruction to AI', {
-                    promptLength: instruction.prompt.length,
-                    contextLength: pageContext.length
-                });
-
-                response = await generateAIResponse(
-                    this.ctx.aiProvider.modelInstance,
-                    messages,
-                    { temperature: this.temperature }
-                );
-
-                const output = response.content?.trim();
-
-                try {
-                    if (output) {
-                      const parsed = parseExtractionResponse(output);
-                      extract = Array.isArray(parsed) ? parsed : [parsed];
-                    } else {
-                      extract = [];
+                // DOM mode only: try replaying a cached page map (xpaths) from
+                // the live DOM before paying for an LLM call.
+                const mapCache = !isAria && domTree
+                    ? {
+                        key: this.cacheManager.generateKey(this.url, instruction.prompt, 'extract'),
+                        sig: createStructuralSignature(domTree)
                     }
-                } catch (parseErr) {
-                    logger.warn(createParseErrorMessage('extraction', output, parseErr));
-                    extract = [];
+                    : null;
+
+                const replayed = mapCache ? await this.#replayExtractMap(mapCache) : null;
+                if (replayed) {
+                    extract = replayed;
+                    response = { usage: { promptTokens: 0, completionTokens: 0 } };
+                    logger.info(`${context} completed (EXTRACT MAP HIT)`);
+                } else {
+                    if (mapCache) this.cacheStats.misses += 1;
+                    const makeExtract = isAria ? makeExtractInstructionMessage : makeExtractInstructionMessageDom;
+                    const messages = makeExtract(instruction.prompt, pageContext);
+
+                    logger.debug('Sending extract instruction to AI', {
+                        promptLength: instruction.prompt.length,
+                        contextLength: pageContext.length
+                    });
+
+                    response = await generateAIResponse(
+                        this.ctx.aiProvider.modelInstance,
+                        messages,
+                        { temperature: this.temperature }
+                    );
+
+                    const output = response.content?.trim();
+
+                    try {
+                        if (output) {
+                            const parsed = parseExtractionResponse(output);
+                            extract = Array.isArray(parsed) ? parsed : [parsed];
+                        } else {
+                            extract = [];
+                        }
+                    } catch (parseErr) {
+                        logger.warn(createParseErrorMessage('extraction', output, parseErr));
+                        extract = [];
+                    }
+
+                    if (!isAria) {
+                        const { items, refs } = stripExtractRefs(extract);
+                        extract = items;
+                        if (mapCache) await this.#storeExtractMap(mapCache, items, refs);
+                    }
                 }
             }
 
@@ -819,6 +840,56 @@ export class Operations {
                 ? error
                 : ensureCliError(error, 'RUNTIME_ERROR', { message: errMsg });
         }
+    }
+
+    /**
+     * Replay a cached extract map against the live DOM. Returns the extracted
+     * items on success, or null (miss / drift / selector miss / empty value).
+     */
+    async #replayExtractMap({ key, sig }) {
+        const cached = await this.cacheManager.get('extract', key);
+        if (!cached?.schema || cached.schema.schemaVersion !== EXTRACT_MAP_VERSION
+            || !Array.isArray(cached.schema.items) || !sig
+            || cached.metadata?.lastDomSignature !== sig) {
+            return null;
+        }
+        try {
+            const values = await this.ctx.page.evaluate(({ extractMapItems }) => {
+                const textOf = (xp) => {
+                    const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                    if (!node) return null;
+                    const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+                    return own || (node.textContent || '').trim();
+                };
+                return extractMapItems.map(item => Object.fromEntries(
+                    Object.entries(item).map(([f, xp]) => [f, textOf(xp)])
+                ));
+            }, { extractMapItems: cached.schema.items });
+
+            const valid = Array.isArray(values) && values.length === cached.schema.items.length
+                && values.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
+            if (!valid) throw new Error('extract map replay produced empty/missing values');
+
+            await this.cacheManager.recordSuccess('extract', key);
+            this.cacheStats.hits += 1;
+            this.recordMapReused();
+            return values;
+        } catch (error) {
+            logger.debug('Extract map replay failed', { error: error.message });
+            await this.cacheManager.recordFailure('extract', key);
+            return null;
+        }
+    }
+
+    async #storeExtractMap({ key, sig }, items, refs) {
+        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths);
+        if (!schema || !sig) return;
+        await this.cacheManager.set('extract', key, {
+            schema,
+            metadata: { lastDomSignature: sig }
+        });
+        this.cacheStats.created += 1;
+        this.recordMapCreated();
     }
 
     async #actionInstruction(instruction) {
