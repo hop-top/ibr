@@ -105,8 +105,9 @@ export class CacheManager {
       }
 
       // Extract maps expire (page layouts drift); find/action entries do not.
-      const ttl = type === 'extract' ? getExtractTtlMs() : 0;
-      if (ttl > 0) {
+      const ttl = type === 'extract' ? getExtractTtlMs() : null;
+      if (ttl !== null && ttl <= 0) return null; // CACHE_EXTRACT_TTL_DAYS<=0 disables extract maps
+      if (ttl !== null) {
         const created = Date.parse(entry.metadata.createdAt);
         if (Number.isFinite(created) && Date.now() - created > ttl) {
           logger.debug('Cache entry expired', { cacheKey: cacheKey.substring(0, 8) });
