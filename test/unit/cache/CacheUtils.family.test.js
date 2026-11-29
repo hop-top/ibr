@@ -60,7 +60,22 @@ describe('extractsMatch (probation comparison)', () => {
   });
   it('case sensitive', () => expect(extractsMatch([{ t: 'A' }], [{ t: 'a' }])).toBe(false));
   it('different item count', () => expect(extractsMatch(A, [...A, ...A])).toBe(false));
-  it('different field set', () => expect(extractsMatch(A, [{ title: 'T' }])).toBe(false));
+  it('different field count', () => expect(extractsMatch(A, [{ title: 'T' }])).toBe(false));
+  it('renamed fields with equal values match', () => {
+    expect(extractsMatch(
+      [{ 'comic title': 'Standards', 'permanent link': 'https://x/927/' }],
+      [{ 'comic title': 'Standards', 'permanent link text': 'https://x/927/' }]
+    )).toBe(true);
+  });
+  it('renamed and reordered fields match', () => {
+    expect(extractsMatch([{ a: '1', b: '2' }], [{ y: '2', x: '1' }])).toBe(true);
+  });
+  it('renamed fields with a different value do not match', () => {
+    expect(extractsMatch([{ a: '1', b: '2' }], [{ x: '1', y: '3' }])).toBe(false);
+  });
+  it('duplicate values are a multiset, not a set', () => {
+    expect(extractsMatch([{ a: '1', b: '1' }], [{ x: '1', y: '2' }])).toBe(false);
+  });
   it('different value', () => expect(extractsMatch(A, [{ title: 'T', price: '$2' }])).toBe(false));
   it('order of items matters', () => {
     expect(extractsMatch([{ a: '1' }, { a: '2' }], [{ a: '2' }, { a: '1' }])).toBe(false);
