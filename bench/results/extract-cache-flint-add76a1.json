@@ -1,0 +1,383 @@
+{
+  "meta": {
+    "date": "2026-11-29T16:52:59.104Z",
+    "node": "v26.12.1",
+    "provider": "openai",
+    "model": "flint:latest",
+    "maxRuns": 10,
+    "ibrDir": "ibr-chore-bench-frontier-host"
+  },
+  "scenarios": {
+    "same-url": [
+      {
+        "step": "cold",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 48313,
+        "tokenUsage": {
+          "prompt": 3891,
+          "completion": 2028,
+          "total": 5919
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 1,
+          "created": 1
+        },
+        "map_created": 1,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "comic title": "Standards",
+              "permanent link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 3891,
+          "completion": 2028
+        }
+      },
+      {
+        "step": "warm1",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 5572,
+        "tokenUsage": {
+          "prompt": 596,
+          "completion": 246,
+          "total": 842
+        },
+        "cache": {
+          "hits": 1,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 1,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "comic title": "Standards",
+              "permanent link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 596,
+          "completion": 246
+        }
+      },
+      {
+        "step": "warm2",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 6976,
+        "tokenUsage": {
+          "prompt": 596,
+          "completion": 246,
+          "total": 842
+        },
+        "cache": {
+          "hits": 1,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 1,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "comic title": "Standards",
+              "permanent link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 596,
+          "completion": 246
+        }
+      },
+      {
+        "step": "warm3",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 5997,
+        "tokenUsage": {
+          "prompt": 596,
+          "completion": 246,
+          "total": 842
+        },
+        "cache": {
+          "hits": 1,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 1,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "comic title": "Standards",
+              "permanent link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 596,
+          "completion": 246
+        }
+      }
+    ],
+    "list": [
+      {
+        "step": "cold",
+        "url": "https://quotes.toscrape.com/page/1/",
+        "exit": 1,
+        "ms": 128830,
+        "tokenUsage": null,
+        "cache": null,
+        "map_created": null,
+        "map_reused": null,
+        "map_family_reused": null,
+        "output": null,
+        "llm": {
+          "calls": 1,
+          "prompt": 598,
+          "completion": 366
+        },
+        "stderr": "{\"event\":\"browser.resolved\",\"channel\":\"playwright-chromium\",\"source\":\"probe\",\"version\":null,\"kind\":\"chromium-launch\"}\n{\"phase\":\"run\",\"step\":\"extract\",\"current\":1,\"total\":1,\"percent\":100,\"message\":\"the text and author of each quote (4.1s)\"}\n{\"done\":true,\"message\":\"task failed (2m4s)\"}\n\n{\"error\":{\"code\":\"AI_TIMEOUT\",\"message\":\"AI call exceeded the per-call timeout of 120000 ms. Increase AI_CALL_TIMEOUT_MS (0 disables), use a faster model, or cap output with AI_MAX_OUTPUT_TOKENS.\"}}\n"
+      },
+      {
+        "step": "warm1",
+        "url": "https://quotes.toscrape.com/page/1/",
+        "exit": 0,
+        "ms": 40801,
+        "tokenUsage": {
+          "prompt": 4679,
+          "completion": 4237,
+          "total": 8916
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 1,
+          "created": 1
+        },
+        "map_created": 1,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "text": "“The world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“It is our choices, Harry, that show what we truly are, far more than our abilities.”",
+              "author": "J.K. Rowling"
+            },
+            {
+              "text": "“There are only two ways to live your life. One is as though nothing is a miracle. The other is as though everything is a miracle.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“The person, be it gentleman or lady, who has not pleasure in a good novel, must be intolerably stupid.”",
+              "author": "Jane Austen"
+            },
+            {
+              "text": "“Imperfection is beauty, madness is genius and it's better to be absolutely ridiculous than absolutely boring.”",
+              "author": "Marilyn Monroe"
+            },
+            {
+              "text": "“Try not to become a man of success. Rather become a man of value.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“It is better to be hated for what you are than to be loved for what you are not.”",
+              "author": "André Gide"
+            },
+            {
+              "text": "“I have not failed. I've just found 10,000 ways that won't work.”",
+              "author": "Thomas A. Edison"
+            },
+            {
+              "text": "“A woman is like a tea bag; you never know how strong it is until it's in hot water.”",
+              "author": "Eleanor Roosevelt"
+            },
+            {
+              "text": "“A day without sunshine is like, you know, night.”",
+              "author": "Steve Martin"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 4679,
+          "completion": 4237
+        }
+      },
+      {
+        "step": "warm2",
+        "url": "https://quotes.toscrape.com/page/1/",
+        "exit": 0,
+        "ms": 10176,
+        "tokenUsage": {
+          "prompt": 598,
+          "completion": 574,
+          "total": 1172
+        },
+        "cache": {
+          "hits": 1,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 1,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "author": "Albert Einstein",
+              "text": "“The world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.”"
+            },
+            {
+              "author": "J.K. Rowling",
+              "text": "“It is our choices, Harry, that show what we truly are, far more than our abilities.”"
+            },
+            {
+              "author": "Albert Einstein",
+              "text": "“There are only two ways to live your life. One is as though nothing is a miracle. The other is as though everything is a miracle.”"
+            },
+            {
+              "author": "Jane Austen",
+              "text": "“The person, be it gentleman or lady, who has not pleasure in a good novel, must be intolerably stupid.”"
+            },
+            {
+              "author": "Marilyn Monroe",
+              "text": "“Imperfection is beauty, madness is genius and it's better to be absolutely ridiculous than absolutely boring.”"
+            },
+            {
+              "author": "Albert Einstein",
+              "text": "“Try not to become a man of success. Rather become a man of value.”"
+            },
+            {
+              "author": "André Gide",
+              "text": "“It is better to be hated for what you are than to be loved for what you are not.”"
+            },
+            {
+              "author": "Thomas A. Edison",
+              "text": "“I have not failed. I've just found 10,000 ways that won't work.”"
+            },
+            {
+              "author": "Eleanor Roosevelt",
+              "text": "“A woman is like a tea bag; you never know how strong it is until it's in hot water.”"
+            },
+            {
+              "author": "Steve Martin",
+              "text": "“A day without sunshine is like, you know, night.”"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 598,
+          "completion": 574
+        }
+      }
+    ],
+    "family-detail": [
+      {
+        "step": "create",
+        "url": "https://xkcd.com/927/",
+        "exit": 1,
+        "ms": 126733,
+        "tokenUsage": null,
+        "cache": null,
+        "map_created": null,
+        "map_reused": null,
+        "map_family_reused": null,
+        "output": null,
+        "llm": {
+          "calls": 1,
+          "prompt": 596,
+          "completion": 278
+        },
+        "stderr": "{\"event\":\"browser.resolved\",\"channel\":\"playwright-chromium\",\"source\":\"probe\",\"version\":null,\"kind\":\"chromium-launch\"}\n{\"phase\":\"run\",\"step\":\"extract\",\"current\":1,\"total\":1,\"percent\":100,\"message\":\"the comic title and the permanent link text (3.2s)\"}\n{\"done\":true,\"message\":\"task failed (2m3s)\"}\n\n{\"error\":{\"code\":\"AI_TIMEOUT\",\"message\":\"AI call exceeded the per-call timeout of 120000 ms. Increase AI_CALL_TIMEOUT_MS (0 disables), use a faster model, or cap output with AI_MAX_OUTPUT_TOKENS.\"}}\n"
+      },
+      {
+        "step": "probation",
+        "url": "https://xkcd.com/1205/",
+        "exit": 0,
+        "ms": 24498,
+        "tokenUsage": {
+          "prompt": 4326,
+          "completion": 2176,
+          "total": 6502
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 1,
+          "created": 1
+        },
+        "map_created": 1,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "comic title": "Is It Worth the Time?",
+              "permanent link text": "https://xkcd.com/1205/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 4326,
+          "completion": 2176
+        },
+        "probation": "no-family-entry"
+      },
+      {
+        "step": "reuse1",
+        "url": "https://xkcd.com/353/",
+        "exit": 0,
+        "ms": 37609,
+        "tokenUsage": {
+          "prompt": 3948,
+          "completion": 3958,
+          "total": 7906
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 1,
+          "created": 1
+        },
+        "map_created": 1,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "comic title": "Python",
+              "permanent link text": "https://xkcd.com/353/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 3948,
+          "completion": 3958
+        }
+      }
+    ]
+  }
+}
