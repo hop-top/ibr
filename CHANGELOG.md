@@ -22,6 +22,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   `test/e2e/engine-parity/run.js`. See `docs/testing-camoufox.md`.
 - New env vars: `CAMOUFOX_MODULE_PATH`, `CAMOUFOX_EXECUTABLE_PATH`.
 
+- **`--stats-json <path>`**: machine-readable run stats (`schemaVersion` 1:
+  `tokenUsage`, `cache {hits,misses,created}`, `map_created`, `map_reused`).
+  `-` writes to stdout. Daemon `/run` response adds `stats`.
+- **Extract page-map cache** (DOM mode): extract maps field to xpath, keyed by
+  URL + prompt + text-free structural DOM signature. Warm runs replay xpaths
+  from the live page, skip the LLM; fall back to the LLM and re-create the map
+  on drift, miss, or empty values.
+- New env var: `CACHE_EXTRACT_TTL_DAYS` (default 7; `<=0` disables extract maps).
+
 - **Browser-manager subsystem** (track: adopt-lightpanda). New `src/browser/`
   module replaces the narrow `src/utils/browserChannel.js` with a resolution
   chain, managed cache, and lifecycle dispatch.
@@ -48,6 +57,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 - `BROWSER_ARGS` applies to Chromium-family launches only.
 - Daemon startup wait: 30 s when the env resolves to Camoufox, 8 s otherwise.
 - Playwright pinned to 1.62.1.
+- DOM-mode extract prompt now asks the model for per-field source refs (`_x`);
+  refs are stripped from output.
+- `--stats-json -`: all logger output routed to stderr so stdout is the stats
+  JSON alone.
 
 - `src/utils/browserChannel.js` is now a thin shim delegating to the new
   resolver. Public API unchanged.
