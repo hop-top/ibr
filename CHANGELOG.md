@@ -35,6 +35,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   collapses runs of identical sibling rows. Replay is strict: at least one row
   and every field non-empty in every row, else LLM fallback and re-create.
   Map schema is now v2; v1 entries are re-created on first use.
+- **Extract layout families** (opt-in, `--extract-family` / `CACHE_EXTRACT_FAMILY=1`;
+  `--no-extract-family` overrides): URLs sharing a pattern (numeric / uuid / date
+  / long-id segments become wildcards) and a structural signature share an
+  extract map. First reuse on another URL is a probation run (LLM + compare);
+  verified families skip the LLM. New stat `map_family_reused` (subset of
+  `map_reused`).
 - New env var: `CACHE_EXTRACT_TTL_DAYS` (default 7; `<=0` never expires extract maps).
 
 - **Browser-manager subsystem** (track: adopt-lightpanda). New `src/browser/`

@@ -18,6 +18,10 @@ call each time.
   when the number of rows changed, still with no LLM call.
 - As an integrator, I set `CACHE_EXTRACT_TTL_DAYS` (`<=0` = never expire) to
   bound how stale a map may get.
+- As an automated workflow, I opt in to layout families so `/item/456` reuses
+  the map built for `/item/123` after one verifying LLM run.
+- As an integrator, I see `map_family_reused` in `--stats-json` to tell family
+  reuse from same-URL reuse.
 
 ## Acceptance Criteria
 
@@ -42,6 +46,21 @@ call each time.
 - Extract maps expire after `CACHE_EXTRACT_TTL_DAYS` (default 7); `<=0`
   never expires them (kept until the failure-count delete).
   `CACHE_ENABLED=false` disables all caching.
+- Layout families are off unless `--extract-family` or `CACHE_EXTRACT_FAMILY=1`
+  (`--no-extract-family` wins over the env var). Off: no family reads or writes.
+- Family key = origin + URL pattern + prompt + structural signature. Only
+  digit, UUID, ISO-date and long-id segments wildcard; slugs, locales and
+  versions stay literal; no wildcard => no family.
+- Lookup: exact map first; family only when the exact map is absent or its
+  signature differs. Family replay is strict (signature equality, non-empty
+  values).
+- Probation: first reuse on a URL other than the creator replays AND runs the
+  LLM. Equal (count, fields, order, values after trim/whitespace collapse) =>
+  verified; else family deleted and the LLM result used. Probation counts as a
+  miss, bumps neither `map_reused` nor `map_family_reused`.
+- Verified reuse: 0 extract tokens, `map_reused` +1, `map_family_reused` +1,
+  no exact entry written. Family replay failure strikes only the family entry
+  (3 strikes delete).
 
 ## E2E Coverage
 
@@ -50,7 +69,10 @@ call each time.
 - [cli-extract-map-cache.test.js](../../test/e2e/cli-extract-map-cache.test.js)
   — partial: cold-then-warm happy path on a local fixture; list page cold
   with 3 rows then warm with 5 rows (no LLM); list warm run with an empty
-  field falls back to the LLM and re-creates the map.
+  field falls back to the LLM and re-creates the map; layout family: create on
+  `/item/1`, probation on `/item/2`, verified reuse on `/item/3` with no LLM;
+  `--no-extract-family`, default-off, and a different layout fall back to the
+  LLM; env var enables.
 
 **Expected E2E coverage for full criteria**
 
