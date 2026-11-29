@@ -145,6 +145,10 @@ export class Operations {
             total: 0
         };
 
+        // Run stats (surfaced via getRunStats / --stats-json / daemon result)
+        this.cacheStats = { hits: 0, misses: 0, created: 0 };
+        this.mapStats = { created: 0, reused: 0 };
+
         // Configuration
         this.temperature = Math.min(2, Math.max(0, options.temperature ?? 0));
         this.mode = options.mode ?? 'auto';
@@ -201,6 +205,30 @@ export class Operations {
         this.tokenUsage.prompt += usage.promptTokens || 0;
         this.tokenUsage.completion += usage.completionTokens || 0;
         this.tokenUsage.total += (usage.promptTokens || 0) + (usage.completionTokens || 0);
+    }
+
+    /**
+     * Machine-readable run stats. Stable shape (schemaVersion 1 in CLI output):
+     * { tokenUsage:{prompt,completion,total}, cache:{hits,misses,created},
+     *   map_created, map_reused }. Returns a copy.
+     */
+    getRunStats() {
+        return {
+            tokenUsage: { ...this.tokenUsage },
+            cache: { ...this.cacheStats },
+            map_created: this.mapStats.created,
+            map_reused: this.mapStats.reused
+        };
+    }
+
+    /** Hook: call when a page-map / extraction-map is built fresh this run. */
+    recordMapCreated() {
+        this.mapStats.created += 1;
+    }
+
+    /** Hook: call when a cached page-map / extraction-map is reused this run. */
+    recordMapReused() {
+        this.mapStats.reused += 1;
     }
 
     async #executeInstruction(instruction) {
@@ -1387,6 +1415,7 @@ export class Operations {
                         value: actionValue
                     };
                     await this.cacheManager.recordSuccess('action', cacheKey);
+                    this.cacheStats.hits += 1;
                     logger.info(`${context} completed (CACHE HIT)`, { actionType });
                 }
             } catch (error) {
@@ -1398,6 +1427,7 @@ export class Operations {
 
         // Cache miss or invalid - call AI
         if (!action) {
+            this.cacheStats.misses += 1;
             const makeAction = isAria ? makeActionInstructionMessage : makeActionInstructionMessageDom;
             const prompt = note ? `${instruction.prompt}\n\n${note}` : instruction.prompt;
             const messages = makeAction(prompt, pageContext);
@@ -1439,6 +1469,7 @@ export class Operations {
                     schema,
                     metadata: { lastDomSignature: domSignature }
                 });
+                this.cacheStats.created += 1;
             }
         }
 
@@ -2107,6 +2138,7 @@ export class Operations {
 
                     if (descriptors.length > 0) {
                         await this.cacheManager.recordSuccess('find', cacheKey);
+                        this.cacheStats.hits += 1;
                         logger.info(`${context} completed (CACHE HIT)`, {
                             elementCount: descriptors.length
                         });
@@ -2119,6 +2151,7 @@ export class Operations {
             }
 
             // Cache miss or invalid - call AI; prefer diff when available (dom mode only)
+            this.cacheStats.misses += 1;
             let messages;
             let usedDiff = false;
             let diff = null;
@@ -2182,6 +2215,7 @@ export class Operations {
                     schema,
                     metadata: { lastDomSignature: domSignature }
                 });
+                this.cacheStats.created += 1;
             }
 
             const elementCount = Array.isArray(elements) ? elements.length : 0;

@@ -165,7 +165,7 @@ const VALID_MODES = new Set(['aria', 'dom', 'auto', 'visual']);
  * Strips recognised flags and returns remaining positional args + parsed options.
  * @returns {{ args: string[], mode: 'aria'|'dom'|'auto'|'visual', annotate: boolean, obeyRobots: boolean, ignoreAugmentations: boolean, interactive: boolean, quiet: boolean, output: ({ path: string, format: 'json'|'markdown' } | null) }}
  */
-function parseCliFlags() {
+export function parseCliFlags() {
   const argv = process.argv.slice(2);
   const remaining = [];
   let mode = 'auto';
@@ -178,6 +178,7 @@ function parseCliFlags() {
   // Validate + parse the output-file surface once, up front, so an invalid
   // --output-format fails fast with a CONFIG_ERROR before browser launch.
   const output = parseOutputFlags(argv);
+  const stats = parseStatsFlag(argv);
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--quiet' || argv[i] === '-q') {
@@ -198,6 +199,11 @@ function parseCliFlags() {
     } else if (argv[i] === '--output-format' && argv[i + 1]) {
       // Consume the flag + its format value (already validated above).
       i++;
+    } else if (argv[i] === '--stats-json' && argv[i + 1]) {
+      // Consume the flag + its path value (already validated above).
+      i++;
+    } else if (argv[i].startsWith('--stats-json=')) {
+      // --stats-json=<path> form: single token, already parsed above.
     } else if (argv[i] === '--annotate' || argv[i] === '-a') {
       annotate = true;
     } else if (argv[i] === '--interactive' || argv[i] === '-i') {
@@ -211,7 +217,7 @@ function parseCliFlags() {
     }
   }
 
-  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output };
+  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats };
 }
 
 /**
@@ -298,6 +304,59 @@ export function parseOutputFlags(argv) {
   }
 
   return { path: outPath, format };
+}
+
+/**
+ * Parse --stats-json from an argv slice.
+ *
+ * Forms: `--stats-json <path>`, `--stats-json=<path>`. Path `-` = stdout
+ * (one JSON line; pair with -o/--quiet so stdout stays machine-readable).
+ * Returns null when absent; throws CONFIG_ERROR on a missing value.
+ *
+ * @param {string[]} argv
+ * @returns {{ path: string } | null}
+ */
+export function parseStatsFlag(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--stats-json=')) {
+      const val = a.slice('--stats-json='.length);
+      if (!val) throw statsFlagError();
+      return { path: val };
+    }
+    if (a === '--stats-json') {
+      const val = argv[i + 1];
+      if (!val || (val !== '-' && val.startsWith('-'))) throw statsFlagError();
+      return { path: val };
+    }
+  }
+  return null;
+}
+
+function statsFlagError() {
+  return new CliError(
+    'CONFIG_ERROR',
+    '--stats-json flag requires a path value. ' +
+    'Usage: --stats-json <path> (or "-" for stdout). Example: --stats-json /tmp/run-stats.json.'
+  );
+}
+
+/**
+ * Write the machine-readable run stats (schemaVersion 1) to cfg.path, or to
+ * stdout when cfg.path is "-". Shape is documented in README "Run stats".
+ *
+ * @param {{ path: string }} cfg
+ * @param {object} stats  Operations#getRunStats() result
+ */
+export function writeRunStats(cfg, stats) {
+  const body = JSON.stringify({ schemaVersion: 1, ...stats }, null, 2) + '\n';
+  if (cfg.path === '-') {
+    process.stdout.write(body);
+    return { path: '-' };
+  }
+  fs.mkdirSync(path.dirname(cfg.path), { recursive: true });
+  fs.writeFileSync(cfg.path, body, 'utf8');
+  return { path: cfg.path };
 }
 
 /**
@@ -402,6 +461,7 @@ function printUsage(stream = process.stdout) {
     '  --raw, --ignore-augmentations   Skip domain-specific augmentations',
     '  --output <path>, -o <path>   Write the extraction to <path> (parent dirs auto-created)',
     '  --output-format json|markdown   Output file format [default: json]',
+    '  --stats-json <path>          Write run stats JSON (tokenUsage, cache, map_created/map_reused) to <path>; "-" = stdout',
     '  --quiet, -q                  Suppress per-instruction progress feedback on stderr',
     '  ANNOTATED_SCREENSHOTS_ON_FAILURE=true  Auto-capture on action failure',
     '',
@@ -554,9 +614,9 @@ async function run() {
     // it. An invalid --output-format surfaces here as a CONFIG_ERROR.
     const savedArgv = process.argv;
     process.argv = ['node', 'src/index.js', ...effectiveArgv.slice(2)];
-    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output;
+    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats;
     try {
-      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output } = parseCliFlags());
+      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats } = parseCliFlags());
     } catch (err) {
       process.argv = savedArgv;
       const cliError = ensureCliError(err, 'CONFIG_ERROR');
@@ -937,6 +997,21 @@ async function run() {
             throw new CliError(
               'RUNTIME_ERROR',
               `Failed to write extraction to ${output.path}: ${writeErr.message} ` +
+              'Check the path is writable and its parent is a directory, not a file.',
+              { cause: writeErr }
+            );
+          }
+        }
+
+        // Machine-readable run stats (additive; independent of --output).
+        if (stats) {
+          try {
+            writeRunStats(stats, ops.getRunStats());
+            if (stats.path !== '-') logger.info(`Wrote run stats to ${stats.path}`);
+          } catch (writeErr) {
+            throw new CliError(
+              'RUNTIME_ERROR',
+              `Failed to write run stats to ${stats.path}: ${writeErr.message} ` +
               'Check the path is writable and its parent is a directory, not a file.',
               { cause: writeErr }
             );
