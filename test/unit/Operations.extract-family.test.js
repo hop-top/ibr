@@ -6,7 +6,6 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import fs from 'fs/promises';
-import os from 'os';
 import path from 'path';
 
 // Static imports hoist: set the cache env before CacheManager is evaluated.
