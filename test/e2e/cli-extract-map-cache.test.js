@@ -116,3 +116,111 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache (story
     }
   }, 90000);
 });
+
+// List pages (row-template map). Fixtures rows-list-*.html share one served
+// path (/items/list); `routes` is mutated between runs to change the row count.
+// x indexes: HTML0 HEAD1 META2 TITLE3 BODY4 UL5, then per row k (0-based):
+// LI=6+3k, name=7+3k, price=8+3k.
+const rowRefs = (n) => Array.from({ length: n }, (_, k) => ({ name: 7 + 3 * k, price: 8 + 3 * k }));
+const rowsExtract = (rows) => JSON.stringify(
+  rows.map(([name, price], k) => ({ name, price, _x: rowRefs(rows.length)[k] })),
+);
+
+describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list pages (story 075)', () => {
+  const routes = { '/items/list': 'rows-list-3.html' };
+  let web;
+  let tmp;
+
+  beforeAll(async () => {
+    web = await startStaticServer({ routes });
+  }, 15000);
+
+  afterAll(async () => {
+    await web.close();
+  });
+
+  async function run(label, responses) {
+    const ai = await startFakeAIServerE2E(responses);
+    const statsPath = resolve(tmp, `${label}-stats.json`);
+    const outPath = resolve(tmp, `${label}-out.json`);
+    try {
+      const prompt =
+        `url: ${web.baseUrl}/items/list\ninstructions:\n  - extract name and price of every row\n`;
+      const r = await runIbr(
+        ['--mode', 'dom', '--stats-json', statsPath, '-o', outPath],
+        {
+          ...BASE_ENV,
+          OPENAI_API_KEY: 'test-key',
+          OPENAI_BASE_URL: ai.baseUrl,
+          CACHE_ENABLED: 'true',
+          CACHE_DIR: resolve(tmp, 'cache'),
+        },
+        prompt,
+      );
+      expectExitOk(r);
+      return {
+        stats: JSON.parse(await readFile(statsPath, 'utf8')),
+        output: await readFile(outPath, 'utf8'),
+      };
+    } finally {
+      await ai.close();
+    }
+  }
+
+  const plan = () => JSON.stringify({
+    url: `${web.baseUrl}/items/list`,
+    instructions: [{ name: 'extract', prompt: 'get name and price of every row' }],
+  });
+
+  const COLD_ROWS = [['Alpha', '$1.00'], ['Beta', '$2.00'], ['Gamma', '$3.00']];
+
+  it('row-count change: map built on N rows replays on M rows with no LLM call', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-rows-'));
+    try {
+      routes['/items/list'] = 'rows-list-3.html';
+      const cold = await run('cold', [plan(), rowsExtract(COLD_ROWS)]);
+      expect(cold.stats.map_created).toBeGreaterThanOrEqual(1);
+      expect(cold.output).toContain('Gamma');
+      expect(cold.output).not.toContain('_x');
+
+      // Same path, 5 rows now. Only the plan is queued: any extract LLM call 500s.
+      routes['/items/list'] = 'rows-list-5.html';
+      const warm = await run('warm', [plan()]);
+      expect(warm.stats.map_reused).toBeGreaterThanOrEqual(1);
+      expect(warm.stats.map_created).toBe(0);
+      expect(warm.output).not.toContain('_x');
+      for (const [name, price] of [
+        ['Delta', '$4.00'], ['Epsilon', '$5.00'], ['Zeta', '$6.00'],
+        ['Eta', '$7.00'], ['Theta', '$8.00'],
+      ]) {
+        expect(warm.output).toContain(name);
+        expect(warm.output).toContain(price);
+      }
+      expect(warm.output).not.toContain('Alpha');
+      expect((warm.output.match(/"name"/g) || []).length).toBe(5);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
+
+  it('strict replay: a row with an empty field falls back to the LLM and re-creates the map', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-rows-'));
+    try {
+      routes['/items/list'] = 'rows-list-3.html';
+      await run('cold', [plan(), rowsExtract(COLD_ROWS)]);
+
+      routes['/items/list'] = 'rows-list-empty-field.html';
+      const fallback = await run('fallback', [
+        plan(),
+        rowsExtract([['Iota', '$9.00'], ['Kappa', 'n/a'], ['Lambda', '$11.00']]),
+      ]);
+      expect(fallback.stats.map_reused).toBe(0);
+      expect(fallback.stats.map_created).toBe(1);
+      expect(fallback.output).toContain('Kappa');
+      expect(fallback.output).toContain('n/a');
+      expect(fallback.output).not.toContain('_x');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
+});
