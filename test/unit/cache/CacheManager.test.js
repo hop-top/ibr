@@ -258,6 +258,16 @@ describe('CacheManager extract TTL', () => {
     expect(await cm.get('extract', 'k')).toBeNull();
   });
 
+  it.each(['0', '-1'])('CACHE_EXTRACT_TTL_DAYS=%s disables extract maps', async (days) => {
+    vi.stubEnv('CACHE_EXTRACT_TTL_DAYS', days);
+    const cm = new CacheManager();
+    await cm.init();
+    await seed(cm, 'extract', 'k', 1000);
+    expect(await cm.get('extract', 'k')).toBeNull();
+    await seed(cm, 'find', 'f', 1000);
+    expect(await cm.get('find', 'f')).not.toBeNull();
+  });
+
   it('find/action entries have no TTL', async () => {
     const cm = new CacheManager();
     await cm.init();
