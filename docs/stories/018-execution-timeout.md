@@ -21,6 +21,11 @@ scheduled pipelines indefinitely.
   with `code: TIMEOUT`.
 - `BROWSER_TIMEOUT` controls per-page-load/element-wait timeout independently.
 - Default global timeout: none (unbounded) unless env var set.
+- `AI_CALL_TIMEOUT_MS` (default 120000, `0` disables) caps each LLM call. On
+  expiry the call is aborted (`AbortSignal`), exit code 1, JSON error on stderr
+  with `code: AI_TIMEOUT`; timed-out calls are not retried. Independent of
+  `EXECUTION_TIMEOUT_MS`, which still bounds the whole run.
+- `AI_MAX_OUTPUT_TOKENS` (optional) caps completion tokens per LLM call.
 
 ## E2E Coverage
 
@@ -31,5 +36,7 @@ scheduled pipelines indefinitely.
 
 **Expected E2E coverage for full criteria**
 
+- [cli-ai-call-timeout.test.js](../../test/e2e/cli-ai-call-timeout.test.js) —
+  hung model endpoint yields `AI_TIMEOUT`.
 - Extend [cli-timeout.test.js](../../test/e2e/cli-timeout.test.js) to verify
   default unbounded behavior and browser cleanup on timeout.

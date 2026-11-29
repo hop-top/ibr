@@ -172,6 +172,33 @@ const RETRY_CONFIG = {
 };
 
 /**
+ * Default per-LLM-call timeout. Conservative: slow local models legitimately
+ * take tens of seconds; a call past 2 minutes is hung or runaway.
+ */
+const DEFAULT_AI_CALL_TIMEOUT_MS = 120_000;
+
+function parsePositiveIntEnv(name, { allowZero = false } = {}) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || (n === 0 && !allowZero)) {
+    throw new CliError(
+      'CONFIG_ERROR',
+      `${name} must be a ${allowZero ? 'non-negative' : 'positive'} integer (got: ${raw}). ` +
+      (allowZero ? `Set ${name}=0 to disable, or unset it for the default.` : `Unset ${name} to use the default.`)
+    );
+  }
+  return n;
+}
+
+/** Per-call timeout in ms; null when disabled (AI_CALL_TIMEOUT_MS=0). */
+function resolveCallTimeoutMs() {
+  const n = parsePositiveIntEnv('AI_CALL_TIMEOUT_MS', { allowZero: true });
+  if (n === undefined) return DEFAULT_AI_CALL_TIMEOUT_MS;
+  return n === 0 ? null : n;
+}
+
+/**
  * Determine if an error is retryable
  * @param {Error} error - The error to check
  * @returns {boolean} True if the error is likely transient
@@ -302,8 +329,15 @@ async function _generateAIResponse(modelInstance, messages, options = {}) {
   // ibr-specific option keys consumed above (image path / model resolution) —
   // never forwarded to the SDK's generateText() call.
   const { image, mime, provider, model, ...sdkOptions } = options;
+  const callTimeoutMs = resolveCallTimeoutMs();
+  const maxOutputTokens = sdkOptions.maxOutputTokens ?? parsePositiveIntEnv('AI_MAX_OUTPUT_TOKENS');
 
   while (attempt < RETRY_CONFIG.maxAttempts) {
+    // Fresh timeout signal per attempt; a caller-supplied abortSignal is combined.
+    const timeoutSignal = callTimeoutMs ? AbortSignal.timeout(callTimeoutMs) : undefined;
+    const abortSignal = timeoutSignal && sdkOptions.abortSignal
+      ? AbortSignal.any([timeoutSignal, sdkOptions.abortSignal])
+      : (timeoutSignal ?? sdkOptions.abortSignal);
     try {
       const response = await generateText({
         model: modelInstance,
@@ -312,7 +346,9 @@ async function _generateAIResponse(modelInstance, messages, options = {}) {
         // rejects that unless opted in.
         allowSystemInMessages: true,
         temperature: options.temperature ?? 0,
-        ...sdkOptions
+        ...sdkOptions,
+        ...(abortSignal && { abortSignal }),
+        ...(maxOutputTokens !== undefined && { maxOutputTokens })
       });
 
       // Validate response has required fields
@@ -356,6 +392,16 @@ async function _generateAIResponse(modelInstance, messages, options = {}) {
 
       return normalizedResponse;
     } catch (error) {
+      // Timed out (and the caller did not abort): fail fast, never retry —
+      // retrying a hung call multiplies the wait.
+      if (timeoutSignal?.aborted && !sdkOptions.abortSignal?.aborted) {
+        throw new CliError(
+          'AI_TIMEOUT',
+          `AI call exceeded the per-call timeout of ${callTimeoutMs} ms. ` +
+          'Increase AI_CALL_TIMEOUT_MS (0 disables), use a faster model, or cap output with AI_MAX_OUTPUT_TOKENS.',
+          { cause: error }
+        );
+      }
       lastError = error;
       const isRetryable = isRetryableError(error);
       const isLastAttempt = attempt === RETRY_CONFIG.maxAttempts - 1;

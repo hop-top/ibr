@@ -9,6 +9,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Added
 
+- **Per-LLM-call timeout** (`AI_CALL_TIMEOUT_MS`, default 120000, `0` disables):
+  a hung model call aborts and fails with machine-readable `AI_TIMEOUT`; not
+  retried. Optional `AI_MAX_OUTPUT_TOKENS` caps completion tokens per call.
 - **Camoufox backend** (`BROWSER_CHANNEL=camoufox`, kind `firefox-launch`):
   patched Firefox with fingerprint spoofing, driven in-process through a
   user-installed `camoufox` package. Not an ibr dependency.

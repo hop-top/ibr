@@ -1204,6 +1204,8 @@ Now you can watch exactly what the script is doing and see where it fails.
 | `AI_PROVIDER` | openai, anthropic, google | openai | Which AI service to use |
 | `AI_TEMPERATURE` | 0-2 | 0 | Response randomness (0=deterministic) |
 | `AI_MODEL` | Model name | Provider default | Override default model |
+| `AI_CALL_TIMEOUT_MS` | milliseconds (`0` = off) | 120000 | Per-LLM-call timeout; a hung call fails with `AI_TIMEOUT` and is not retried. Distinct from `EXECUTION_TIMEOUT_MS` (whole run) |
+| `AI_MAX_OUTPUT_TOKENS` | positive integer | _(provider default)_ | Cap completion tokens per LLM call |
 
 ### Browser Configuration
 | Variable | Values | Default | Purpose |
