@@ -1,6 +1,6 @@
 import { parse, HTMLElement, NodeType } from 'node-html-parser';
 import { generateElementXPath } from './utils/xpathUtils.js';
-import { PSEUDO_BUTTON_LIMIT, PSEUDO_BUTTON_TEXT_MAX_LENGTH, STANDARD_INTERACTIVE_TAGS } from './utils/constants.js';
+import { PSEUDO_BUTTON_LIMIT, PSEUDO_BUTTON_TEXT_MAX_LENGTH, STANDARD_INTERACTIVE_TAGS, VALUE_ATTRS, VALUE_ATTR_DATA_MAX, VALUE_ATTR_MAX_LENGTH } from './utils/constants.js';
 
 export class DomSimplifier {
   /**
@@ -8,11 +8,15 @@ export class DomSimplifier {
    * @param {Object} [opts]
    * @param {string|null} [opts.selector] - CSS selector to scope DOM to
    * @param {number|null} [opts.maxDepth] - Max depth of DOM tree (null = unlimited)
+   * @param {boolean} [opts.valueAttrs] - Also keep value-bearing attributes:
+   *   datetime, value, aria-valuenow, aria-valuetext and up to 10 data-*
+   *   per element. Values over 200 chars are skipped. Default off.
    */
   constructor(page, opts = {}) {
     this.page = page;
     this.xpaths = [];
     this.selector = opts.selector || null;
+    this.valueAttrs = !!opts.valueAttrs;
     this.maxDepth = opts.maxDepth != null ? opts.maxDepth : null;
   }
 
@@ -69,6 +73,17 @@ export class DomSimplifier {
       }
       return acc;
     }, {});
+
+    if (this.valueAttrs) {
+      const attrs = element.attributes;
+      const keep = (k) => typeof attrs[k] === 'string' && attrs[k].length <= VALUE_ATTR_MAX_LENGTH;
+      for (const k of VALUE_ATTRS) if (k in attrs && keep(k)) filteredAttributes[k] = attrs[k];
+      Object.keys(attrs)
+        .filter(k => k.startsWith('data-') && k !== 'data-ibr-ref' && keep(k))
+        .sort()
+        .slice(0, VALUE_ATTR_DATA_MAX)
+        .forEach(k => { filteredAttributes[k] = attrs[k]; });
+    }
 
     const text = element.childNodes.reduce((acc, child) => {
       if (child.nodeType === NodeType.TEXT_NODE) {

@@ -72,6 +72,12 @@ call each time.
   no exact entry written. Family replay failure strikes only the family entry
   (3 strikes delete).
 
+- Source resolution reads node text and attributes (base attrs, `datetime`,
+  `value`, `aria-valuenow/text`, `data-*` sorted) from the live DOM, falling
+  back to the simplified tree only when no live read is possible; a value found
+  only in an attribute is stored as `{xpath, attr}`. Independent of
+  `--value-attrs`, which only widens what the LLM sees.
+
 ## E2E Coverage
 
 **Existing E2E coverage**
@@ -82,7 +88,8 @@ call each time.
   field falls back to the LLM (no map stored); layout family: create on
   `/item/1`, probation on `/item/2`, verified reuse on `/item/3` with no LLM;
   `--no-extract-family`, default-off, and a different layout fall back to the
-  LLM; env var enables.
+  LLM; env var enables; `<time datetime>` fixture: cold map + warm replay
+  with and without `--value-attrs`.
 
 **Expected E2E coverage for full criteria**
 

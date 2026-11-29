@@ -16,14 +16,14 @@ import { promises as fsPromises } from 'fs';
 import readline from 'readline';
 import { SnapshotDiffer } from './utils/SnapshotDiffer.js';
 import { getSnapshot, resolveElement, selectMode } from './utils/ariaSimplifier.js';
-import { INSTRUCTION_EXECUTION_DELAY_MS, INSTRUCTION_EXECUTION_JITTER_MS, PAGE_LOADING_DELAY_MS, DIALOG_AUTO_ACCEPT, DIALOG_BUFFER_CAPACITY, DIALOG_DEFAULT_PROMPT_TEXT } from "./utils/constants.js";
+import { INSTRUCTION_EXECUTION_DELAY_MS, INSTRUCTION_EXECUTION_JITTER_MS, PAGE_LOADING_DELAY_MS, DIALOG_AUTO_ACCEPT, DIALOG_BUFFER_CAPACITY, DIALOG_DEFAULT_PROMPT_TEXT, VALUE_ATTRS } from "./utils/constants.js";
 import { DialogManager } from './DialogManager.js';
 import { navigateAndSettle } from './utils/navigation.js';
 import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
 import { CacheManager } from './cache/CacheManager.js';
-import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
+import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, ATTR_ORDER, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
@@ -84,7 +84,11 @@ export class Operations {
      */
     constructor(ctx, options = {}) {
         this.ctx = ctx;
-        this.domSimplifier = new DomSimplifier(ctx.page);
+        // Keep value-bearing attrs (datetime, value, data-*) in the DOM
+        // representation (opt-in): option wins, else env.
+        this.valueAttrs = options.valueAttrs
+            ?? /^(1|true|yes|on)$/i.test(process.env.DOM_VALUE_ATTRS || '');
+        this.domSimplifier = new DomSimplifier(ctx.page, { valueAttrs: this.valueAttrs });
         this.extracts = [];
         this.cacheManager = new CacheManager();
         this.pseudoButtonRefs = {};
@@ -334,7 +338,7 @@ export class Operations {
 
     #switchToPage(page) {
         this.ctx.page = page;
-        this.domSimplifier = new DomSimplifier(page);
+        this.domSimplifier = new DomSimplifier(page, { valueAttrs: this.valueAttrs });
         this.annotationService = new AnnotationService(page);
         // Same staleness the constructor guards against (see index.js's
         // post-launch page patch): visualRepresenter owns its OWN
@@ -747,7 +751,10 @@ export class Operations {
 
             this.#resetVisualRepresentation();
 
-            const keyText = this.#extractKeyText(instruction.prompt);
+            // Maps built with value attrs on must not serve runs with it off
+            // (and vice versa): the LLM saw different attributes.
+            const keyText = this.#extractKeyText(instruction.prompt)
+                + (this.valueAttrs ? '\n#value-attrs' : '');
 
             let extract;
             let response;
@@ -1072,9 +1079,39 @@ export class Operations {
         });
     }
 
+    /**
+     * Read text + source-eligible attributes (base attrs, VALUE_ATTRS, data-*)
+     * of every referenced node from the LIVE DOM, so map source resolution
+     * sees attributes the simplified tree dropped. Returns null when no live
+     * page is usable; callers then fall back to the simplified tree.
+     */
+    async #readLiveNodes(refs, xpaths) {
+        try {
+            const xs = [...new Set((refs || []).flatMap(r => r ? Object.values(r) : [])
+                .filter(x => Number.isInteger(x) && x >= 0 && x < xpaths.length))];
+            if (!xs.length || typeof this.ctx.page?.evaluate !== 'function') return null;
+            const rows = await this.ctx.page.evaluate(({ list, names }) => list.map(([x, xp]) => {
+                const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                if (!node || node.nodeType !== 1) return null;
+                const attrs = {};
+                for (const a of node.attributes) {
+                    if (names.includes(a.name) || (a.name.startsWith('data-') && a.name !== 'data-ibr-ref')) attrs[a.name] = a.value;
+                }
+                const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('');
+                return [x, { own: own.trim(), text: node.textContent || '', attrs }];
+            }), { list: xs.map(x => [x, xpaths[x]]), names: [...ATTR_ORDER, ...VALUE_ATTRS] });
+            if (!Array.isArray(rows)) return null;
+            return new Map(rows.filter(Boolean));
+        } catch (error) {
+            logger.debug('Live DOM read for map source resolution failed; using simplified tree', { error: error.message });
+            return null;
+        }
+    }
+
     /** Store the exact-URL map; returns the schema stored, or null. */
     async #storeExtractMap({ key, sig, sigRows }, items, refs, domTree) {
-        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths, domTree);
+        const live = await this.#readLiveNodes(refs, this.domSimplifier.xpaths);
+        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths, domTree, live);
         const useSig = schema?.kind === 'list' ? sigRows : sig;
         if (!schema || !useSig) return null;
         await this.cacheManager.set('extract', key, {

@@ -5,6 +5,7 @@
 
 import crypto from 'crypto';
 import logger from '../utils/logger.js';
+import { VALUE_ATTRS } from '../utils/constants.js';
 
 /**
  * Create a structural signature from a page context string.
@@ -278,8 +279,8 @@ function detectRowTemplate(mapped, xpaths, attrs) {
   return { container, rowTag, fields };
 }
 
-/** Attributes the simplified tree carries, in match-priority order. */
-const ATTR_ORDER = ['title', 'alt', 'aria-label', 'href', 'src', 'content', 'name', 'id', 'role'];
+/** Attributes considered for source resolution, in match-priority order (then VALUE_ATTRS, then data-* sorted). */
+export const ATTR_ORDER = ['title', 'alt', 'aria-label', 'href', 'src', 'content', 'name', 'id', 'role'];
 const norm = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 
 /** Index simplified-tree nodes by x; textContent = own text + descendants'. */
@@ -308,6 +309,12 @@ function resolveSource(node, value) {
   for (const attr of ATTR_ORDER) {
     if (typeof node.attrs[attr] === 'string' && norm(node.attrs[attr]) === want) return { attr };
   }
+  // Value-bearing attrs (present only when the simplifier kept them), after
+  // text and the base attrs: fixed names, then data-* sorted.
+  const data = Object.keys(node.attrs).filter(k => k.startsWith('data-') && k !== 'data-ibr-ref').sort();
+  for (const attr of [...VALUE_ATTRS, ...data]) {
+    if (typeof node.attrs[attr] === 'string' && norm(node.attrs[attr]) === want) return { attr };
+  }
   return null;
 }
 
@@ -323,10 +330,15 @@ function resolveSource(node, value) {
  * @param {Array} refs - per-item {field: xIndex}
  * @param {string[]} xpaths - DomSimplifier xpaths
  * @param {Object} [domTree] - DomSimplifier tree, for source resolution
+ * @param {Map<number,{own:string,text:string,attrs:Object}>} [liveNodes] - per-x
+ *   node text + attributes read from the live DOM; preferred over domTree for
+ *   source resolution (the simplified tree drops most attributes). domTree is
+ *   the fallback for any x not present (no live page).
  */
-export function buildExtractMap(items, refs, xpaths, domTree) {
+export function buildExtractMap(items, refs, xpaths, domTree, liveNodes) {
   if (!Array.isArray(items) || items.length === 0 || !Array.isArray(xpaths)) return null;
-  const nodes = domTree ? indexTree(domTree) : null;
+  const treeNodes = domTree ? indexTree(domTree) : null;
+  const nodes = treeNodes && { get: (x) => liveNodes?.get(x) ?? treeNodes.get(x) };
   const mapped = [];
   const attrs = [];
   for (let i = 0; i < items.length; i++) {

@@ -67,6 +67,7 @@ export function parseDomArgs(args) {
     annotated: false,
     depth: null,
     selector: null,
+    valueAttrs: /^(1|true|yes|on)$/i.test(process.env.DOM_VALUE_ATTRS || ''),
   };
 
   let i = 0;
@@ -86,6 +87,10 @@ export function parseDomArgs(args) {
       );
       opts.depth = n;
       i++;
+    } else if (arg === '--value-attrs') {
+      opts.valueAttrs = true;
+    } else if (arg === '--no-value-attrs') {
+      opts.valueAttrs = false;
     } else if (arg === '-s') {
       if (!args[i + 1]) throw new Error(
         '-s requires a CSS selector argument (e.g. -s "#main-content"). ' +
@@ -180,6 +185,7 @@ export async function runDomCommand(args, browserConfig = {}) {
       const simplifier = new DomSimplifier(page, {
         selector: opts.selector,
         maxDepth: opts.depth,
+        valueAttrs: opts.valueAttrs,
       });
 
       const domTree = await simplifier.simplify();

@@ -1356,6 +1356,19 @@ attribute source is stored with the field (`{xpath, attr}`; in row templates
 attribute. If a value matches neither text nor any attribute, no map is stored
 for that extract, so every run calls the LLM instead of replaying and failing.
 
+#### Value attributes (opt-in)
+
+The DOM view the LLM sees keeps only `id href src alt title aria-label role name
+content`. `--value-attrs` (or `DOM_VALUE_ATTRS=1`; `--no-value-attrs` overrides
+the env var; `ibr snap --value-attrs` too) also keeps `datetime`, `value`,
+`aria-valuenow`, `aria-valuetext` and up to 10 `data-*` per element (sorted by
+name; values over 200 chars skipped), so
+`<time datetime="2026-05-01T10:00Z">2 days ago</time>`, `<input value>`,
+`<data value>`, `<meter value>` or `data-price` can be read and extracted. Off by
+default: it adds prompt tokens on attribute-heavy pages. Maps built with it on
+are keyed separately from maps built with it off. The daemon reads the env var
+only. Replay reads the live DOM, so it is independent of the flag.
+
 #### Layout families (opt-in)
 
 Off by default. `--extract-family` (or `CACHE_EXTRACT_FAMILY=1`) lets URLs of
@@ -1396,6 +1409,7 @@ one layout family share a map: `/item/123` builds it, `/item/456` replays it.
 | `CACHE_ENABLED` | true/false | true | Master cache switch |
 | `CACHE_DIR` | path | XDG/OS cache dir | Cache location |
 | `CACHE_EXTRACT_TTL_DAYS` | number | 7 | Extract-map lifetime; `<=0` never expires extract maps (find/action entries never expire) |
+| `DOM_VALUE_ATTRS` | bool | off | `1`/`true`: keep `datetime`, `value`, `aria-valuenow/text` and capped `data-*` in the DOM view (`--value-attrs` / `--no-value-attrs` override) |
 | `CACHE_EXTRACT_FAMILY` | bool | off | `1`/`true`: share extract maps across URLs of one layout family (`--extract-family` / `--no-extract-family` override) |
 
 ## Common Patterns

@@ -365,3 +365,34 @@ describe('DomSimplifier', () => {
     });
   });
 });
+
+describe('valueAttrs option', () => {
+  const html = '<html><head></head><body><time datetime="2026-05-01T10:00:00Z" class="c">2 days ago</time>'
+    + '<input value="42" type="text"><div data-price="9.99" data-ts="1714557600" data-blob="' + 'x'.repeat(300) + '"></div>'
+    + '<meter aria-valuenow="7"></meter></body></html>';
+  const find = (n, tag) => n.n === tag ? n : (n.c || []).map(c => c.n && find(c, tag)).find(Boolean);
+
+  it('default: drops datetime/value/data-*', async () => {
+    const tree = await new DomSimplifier(makePage(html)).simplify();
+    expect(find(tree, 'TIME').a).toEqual({});
+    expect(find(tree, 'INPUT').a.value).toBeUndefined();
+    expect(find(tree, 'DIV').a).toEqual({});
+  });
+
+  it('on: keeps datetime, value, aria-valuenow, short data-*; skips long values and class', async () => {
+    const tree = await new DomSimplifier(makePage(html), { valueAttrs: true }).simplify();
+    expect(find(tree, 'TIME').a).toEqual({ datetime: '2026-05-01T10:00:00Z' });
+    expect(find(tree, 'INPUT').a.value).toBe('42');
+    expect(find(tree, 'INPUT').a.type).toBeUndefined();
+    expect(find(tree, 'DIV').a).toEqual({ 'data-price': '9.99', 'data-ts': '1714557600' });
+    expect(find(tree, 'METER').a['aria-valuenow']).toBe('7');
+  });
+
+  it('on: caps data-* at 10 per element, sorted', async () => {
+    const many = Array.from({ length: 15 }, (_, i) => `data-k${String(i).padStart(2, '0')}="v"`).join(' ');
+    const tree = await new DomSimplifier(makePage(`<html><body><div ${many}></div></body></html>`), { valueAttrs: true }).simplify();
+    const keys = Object.keys(find(tree, 'DIV').a);
+    expect(keys).toHaveLength(10);
+    expect(keys[9]).toBe('data-k09');
+  });
+});

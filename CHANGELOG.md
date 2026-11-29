@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Added
 
+- **`--value-attrs` / `DOM_VALUE_ATTRS=1`** (`--no-value-attrs` overrides; also
+  `ibr snap --value-attrs`): DOM view keeps `datetime`, `value`,
+  `aria-valuenow`, `aria-valuetext` and up to 10 `data-*` (values <=200 chars)
+  per element so attribute-only values (timestamps, prices) are readable. Off by
+  default; extra prompt tokens. Extract-map source resolution now reads node
+  text and attributes from the live DOM (simplified-tree fallback), so
+  `datetime`/`value`/`data-*` fields map and replay with or without the flag.
 - **Per-LLM-call timeout** (`AI_CALL_TIMEOUT_MS`, default 120000, `0` disables):
   a hung model call aborts and fails with machine-readable `AI_TIMEOUT`; not
   retried. Optional `AI_MAX_OUTPUT_TOKENS` caps completion tokens per call.
