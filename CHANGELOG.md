@@ -49,7 +49,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   verified families skip the LLM. New stat `map_family_reused` (subset of
   `map_reused`).
 - Family probation compares values only (per-item multiset); LLM key-name
-  variance no longer deletes a family. Verified reuse outputs stored map names.
+  variance no longer deletes a family. Probation match and verified
+  reuse output the stored map's field names; probation mismatch keeps the LLM's.
 - New env var: `CACHE_EXTRACT_TTL_DAYS` (default 7; `<=0` never expires extract maps).
 
 - **Browser-manager subsystem** (track: adopt-lightpanda). New `src/browser/`
