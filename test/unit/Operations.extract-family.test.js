@@ -27,8 +27,8 @@ const page = (html) => `<html><head></head><body><h1>${html.t}</h1><p>${html.p}<
 // xpath idx: HTML0 HEAD1 BODY2 H1=3 P=4
 const llmItems = (t, p) => JSON.stringify([{ title: t, price: p, _x: { title: 3, price: 4 } }]);
 
-function makePage(html, replay = () => []) {
-  const loc = { ariaSnapshot: vi.fn().mockResolvedValue(null) };
+function makePage(html, replay = () => [], aria = null) {
+  const loc = { ariaSnapshot: vi.fn().mockResolvedValue(aria) };
   return {
     content: vi.fn().mockResolvedValue(html),
     goto: vi.fn().mockResolvedValue(undefined),
@@ -50,11 +50,11 @@ const ctx = (p) => ({ aiProvider: { modelInstance: {}, provider: 'openai', model
 const PROMPT = 'get title and price';
 
 /** Run one extract. llm: raw LLM reply (omit => LLM call fails the test). */
-async function run(url, { t = 'T', p = 'P', llm, replay, opts = { extractFamily: true }, prompt = PROMPT, html } = {}) {
+async function run(url, { t = 'T', p = 'P', llm, replay, opts = { extractFamily: true }, prompt = PROMPT, html, aria = null } = {}) {
   generateAIResponse.mockReset();
   if (llm === undefined) generateAIResponse.mockRejectedValue(new Error('unexpected LLM call'));
   else generateAIResponse.mockResolvedValue(aiResp(llm));
-  const ops = new Operations(ctx(makePage(html ?? page({ t, p }), replay)), opts);
+  const ops = new Operations(ctx(makePage(html ?? page({ t, p }), replay, aria)), opts);
   await ops.executeTask({ url, instructions: [{ name: 'extract', prompt }] });
   return ops;
 }
@@ -81,6 +81,15 @@ async function verifiedFamily() {
 }
 
 describe('extract layout family', () => {
+  it('auto mode on an ARIA-quality page: family verifies + replays without LLM', async () => {
+    const aria = '- heading "T"';
+    await run('https://ex.com/item/1', { t: 'A', p: '1', llm: llmItems('A', '1'), aria });
+    await run('https://ex.com/item/2', { t: 'B', p: '2', llm: llmItems('B', '2'), replay: same('B', '2'), aria });
+    const ops = await run('https://ex.com/item/3', { t: 'C', p: '3', replay: same('C', '3'), aria });
+    expect(generateAIResponse).not.toHaveBeenCalled();
+    expect(ops.getRunStats()).toMatchObject({ map_family_reused: 1 });
+  });
+
   it('flag off (default): no family entries, other id calls LLM', async () => {
     await run('https://ex.com/item/1', { t: 'A', p: '1', llm: llmItems('A', '1'), opts: {} });
     const ops = await run('https://ex.com/item/2', { t: 'B', p: '2', llm: llmItems('B', '2'), opts: {}, replay: same('B', '2') });

@@ -844,11 +844,13 @@ export class Operations {
                 response = { usage: visualResult.usage };
                 this.#skipMap('mode_not_dom', 'visual mode has no DOM to map');
             } else {
-                const { context: pageContext, domTree, isAria } = await this.#getPageContext();
+                const { context: pageContext, domTree, isAria } = await this.#getPageContext({ forExtract: true });
 
-                // DOM mode only: try replaying a cached page map (xpaths) from
-                // the live DOM before paying for an LLM call.
-                const mapCache = !isAria && domTree
+                // Every non-visual mode: try replaying a cached page map (xpaths)
+                // from the live DOM before paying for an LLM call. Replay reads
+                // the live DOM, so the prompt representation is irrelevant.
+                // Maps are only built from DOM-representation runs (_x refs).
+                const mapCache = domTree
                     ? {
                         key: this.cacheManager.generateKey(this.url, keyText, 'extract'),
                         sig: createStructuralSignature(domTree),
@@ -2404,8 +2406,16 @@ export class Operations {
      * Get page context string for AI.
      * Uses quality-based mode selection (aria/dom) with optional forced mode.
      * Returns {context: string, domTree: Object|null, isAria: boolean}
+     *
+     * forExtract: (cache on) the extract step needs the simplified DOM tree for the map
+     * key/signature in every mode. `auto` uses the DOM representation (so the
+     * LLM call can emit `_x` refs and a map gets built); forced `aria` keeps
+     * the ARIA prompt but also returns the DOM tree for replay lookup.
      */
-    async #getPageContext() {
+    async #getPageContext({ forExtract: wantsMap = false } = {}) {
+        // Page maps only exist with the cache on; without it keep the plain
+        // mode selection (no extra DOM tree, no DOM prompt switch).
+        const forExtract = wantsMap && !!this.cacheManager.enabled;
         const url = this.#getCurrentPageUrl();
         const activeRules = url ? this.augmentationEngine.getRulesForUrl(url) : [];
 
@@ -2462,8 +2472,11 @@ export class Operations {
             }, activeRules);
         }
 
-        const snapshot = await getSnapshot(this.ctx.page);
-        const { mode, reason } = selectMode(snapshot, this.mode);
+        const extractDom = forExtract && this.mode === 'auto';
+        const snapshot = extractDom ? null : await getSnapshot(this.ctx.page);
+        const { mode, reason } = extractDom
+            ? { mode: 'dom', reason: 'extract-map' }
+            : selectMode(snapshot, this.mode);
 
         if (mode === 'aria') {
             if (typeof snapshot !== 'string') {
@@ -2472,7 +2485,8 @@ export class Operations {
                 logger.warn('aria mode selected but snapshot is null, falling back to dom', { reason });
             } else {
                 logger.info('using aria mode', { reason });
-                return { context: snapshot, domTree: null, isAria: true };
+                const ariaDomTree = forExtract ? await this.domSimplifier.simplify() : null;
+                return { context: snapshot, domTree: ariaDomTree, isAria: true };
             }
         }
 

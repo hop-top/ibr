@@ -43,6 +43,7 @@ function makePage(html, replay) {
 function setupCache(initial = null) {
   const store = { entry: initial };
   const cm = {
+    enabled: true,
     init: vi.fn().mockResolvedValue(undefined),
     generateKey: vi.fn().mockReturnValue('k'),
     get: vi.fn().mockImplementation(async () => store.entry),
@@ -168,16 +169,80 @@ describe('Operations extract page-map cache (dom mode)', () => {
     expect(ops.getRunStats().map_created).toBe(0);
   });
 
-  it('aria mode: untouched (no cache read/write, no refs prompt)', async () => {
-    const { cm } = setupCache();
-    generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ title: 'A' }])));
-    const page = makePage(HTML, () => []);
-    page.locator().ariaSnapshot.mockResolvedValue('- heading "Title A"');
-    const ops = new Operations(makeCtx(page), { mode: 'aria' });
-    await ops.executeTask(TASK);
-    expect(cm.get).not.toHaveBeenCalledWith('extract', expect.anything());
-    expect(cm.set).not.toHaveBeenCalled();
-    expect(ops.getRunStats().cache).toEqual({ hits: 0, misses: 0, created: 0 });
+  describe('mode selection (ARIA-quality page)', () => {
+    const ariaPage = (html, replay) => {
+      const page = makePage(html, replay);
+      page.locator().ariaSnapshot.mockResolvedValue('- heading "Title A"');
+      return page;
+    };
+    const sysOf = (call) => call[1].find(m => m.role === 'system').content;
+
+    it('auto: cold run uses DOM prompt (_x refs) and stores a map', async () => {
+      const { cm } = setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+      const ops = new Operations(makeCtx(ariaPage(HTML, () => [])));
+      await ops.executeTask(TASK);
+      expect(generateAIResponse).toHaveBeenCalledTimes(1);
+      expect(sysOf(generateAIResponse.mock.calls[0])).toContain('_x');
+      expect(cm.set).toHaveBeenCalledTimes(1);
+      expect(ops.extracts[0]).toEqual([{ title: 'Title A', price: 'Price 10' }]);
+      expect(ops.getRunStats()).toMatchObject({ map_created: 1, map_reused: 0 });
+    });
+
+    it('auto: second run replays the map, no LLM call', async () => {
+      setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+      await new Operations(makeCtx(ariaPage(HTML, () => []))).executeTask(TASK);
+      generateAIResponse.mockClear();
+      const replay = vi.fn(items => items.map(() => ({ title: 'Title A', price: 'Price 10' })));
+      const ops = new Operations(makeCtx(ariaPage(HTML, replay)));
+      await ops.executeTask(TASK);
+      expect(generateAIResponse).not.toHaveBeenCalled();
+      expect(replay).toHaveBeenCalled();
+      expect(ops.getRunStats()).toMatchObject({ map_reused: 1, map_created: 0 });
+    });
+
+    it('forced aria: replays an existing map, no LLM call', async () => {
+      setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+      await new Operations(makeCtx(makePage(HTML, () => []))).executeTask(TASK); // dom-built map
+      generateAIResponse.mockClear();
+      const replay = vi.fn(items => items.map(() => ({ title: 'Title A', price: 'Price 10' })));
+      const ops = new Operations(makeCtx(ariaPage(HTML, replay)), { mode: 'aria' });
+      await ops.executeTask(TASK);
+      expect(generateAIResponse).not.toHaveBeenCalled();
+      expect(ops.getRunStats()).toMatchObject({ map_reused: 1, map_created: 0 });
+    });
+
+    it('forced aria: no map -> ARIA prompt, nothing stored', async () => {
+      const { cm } = setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ title: 'A' }])));
+      const ops = new Operations(makeCtx(ariaPage(HTML, () => [])), { mode: 'aria' });
+      await ops.executeTask(TASK);
+      expect(sysOf(generateAIResponse.mock.calls[0])).not.toContain('_x');
+      expect(cm.set).not.toHaveBeenCalled();
+      expect(ops.extracts[0]).toEqual([{ title: 'A' }]);
+      expect(ops.getRunStats().map_created).toBe(0);
+    });
+
+    it('cache disabled: auto keeps the ARIA prompt, no map lookup', async () => {
+      const { cm } = setupCache();
+      cm.enabled = false;
+      generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ title: 'A' }])));
+      const ops = new Operations(makeCtx(ariaPage(HTML, () => [])));
+      await ops.executeTask(TASK);
+      expect(sysOf(generateAIResponse.mock.calls[0])).not.toContain('_x');
+      expect(cm.set).not.toHaveBeenCalled();
+    });
+
+    it('forced dom: unchanged (builds map with refs prompt)', async () => {
+      const { cm } = setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+      const ops = new Operations(makeCtx(ariaPage(HTML, () => [])), { mode: 'dom' });
+      await ops.executeTask(TASK);
+      expect(sysOf(generateAIResponse.mock.calls[0])).toContain('_x');
+      expect(cm.set).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('attribute-valued fields', () => {

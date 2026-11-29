@@ -62,7 +62,7 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache (story
     await web.close();
   });
 
-  async function run(label, responses, extraEnv = {}) {
+  async function run(label, responses, extraEnv = {}, mode = 'dom') {
     const ai = await startFakeAIServerE2E(responses);
     const statsPath = resolve(tmp, `${label}-stats.json`);
     const outPath = resolve(tmp, `${label}-out.json`);
@@ -70,7 +70,7 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache (story
       const prompt =
         `url: ${web.baseUrl}/product-page.html\ninstructions:\n  - extract the title and price\n`;
       const r = await runIbr(
-        ['--mode', 'dom', '--stats-json', statsPath, '-o', outPath],
+        [...(mode ? ['--mode', mode] : []), '--stats-json', statsPath, '-o', outPath],
         {
           ...BASE_ENV,
           OPENAI_API_KEY: 'test-key',
@@ -95,6 +95,21 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache (story
     url: `${web.baseUrl}/product-page.html`,
     instructions: [{ name: 'extract', prompt: 'get the title and price' }],
   });
+
+  it('default auto mode (ARIA-quality page): cold builds a map, warm replays with no extract call', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-map-auto-'));
+    try {
+      const cold = await run('cold', [plan(), COLD_EXTRACT], {}, null);
+      expect(cold.stats.map_created).toBeGreaterThanOrEqual(1);
+      expect(cold.output).toContain('Widget Pro');
+      const warm = await run('warm', [plan()], {}, null);
+      expect(warm.stats.map_reused).toBeGreaterThanOrEqual(1);
+      expect(warm.stats.map_created).toBe(0);
+      expect(warm.output).toBe(cold.output);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
 
   it('cold run creates a map; warm run replays it with 0 extract tokens', async () => {
     tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-map-'));
