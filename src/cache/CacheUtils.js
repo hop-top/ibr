@@ -161,7 +161,7 @@ export function extractSchema(type, result) {
 }
 
 /** Bump when the stored extract-map payload shape changes. */
-export const EXTRACT_MAP_VERSION = 3;
+export const EXTRACT_MAP_VERSION = 4;
 
 /**
  * Text-free structural signature of a simplified DOM tree (tag nesting only).
@@ -232,11 +232,41 @@ export function stripExtractRefs(items) {
 }
 
 const splitXPath = (xp) => String(xp).split('/').filter(Boolean);
+const tagOf = (seg) => seg.replace(/\[\d+\]$/, '');
+const idxOf = (seg) => { const m = seg.match(/\[(\d+)\]$/); return m ? Number(m[1]) : 1; };
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Repeated sub-selector for one row's list field: all elements are same-tag
+ * siblings (>= 2) under one parent, in document order, and they are EVERY
+ * sibling of that tag the page has (same completeness guard as row templates).
+ * Returns {parent: segs[], tag, attr} or null.
+ */
+function eachShape(elems, elemAttrs, xpaths) {
+  if (elems.length < 2) return null;
+  const parent = elems[0].slice(0, -1);
+  const tag = tagOf(elems[0][elems[0].length - 1]);
+  const attr = elemAttrs[0] || null;
+  let prev = 0;
+  for (let k = 0; k < elems.length; k++) {
+    const e = elems[k];
+    if (e.length !== elems[0].length || e.slice(0, -1).some((sg, i) => sg !== parent[i])) return null;
+    if (tagOf(e[e.length - 1]) !== tag || (elemAttrs[k] || null) !== attr) return null;
+    const idx = idxOf(e[e.length - 1]);
+    if (idx <= prev) return null;
+    prev = idx;
+  }
+  const re = new RegExp(`^/${parent.map(escRe).join('/')}/${escRe(tag)}(\\[\\d+\\])?$`);
+  if (xpaths.filter(x => re.test(x)).length !== elems.length) return null;
+  return { parent, tag, attr };
+}
 
 /**
  * Detect a repeated row container from absolute per-item field xpaths.
- * Returns {container,rowTag,fields:{f:[relSegments]}} or null. Generalizes only
- * when the extracted rows are ALL same-tag children of the container.
+ * Returns {container,rowTag,fields:{f:spec}} or null. Generalizes only when
+ * the extracted rows are ALL same-tag children of the container.
+ * Field specs (row-relative): segs[] | {segs,attr} | {list:[segs|{segs,attr}]}
+ * (fixed-index list) | {each:{segs,tag,attr?}} (all same-tag siblings).
  */
 function detectRowTemplate(mapped, xpaths, attrs) {
   if (mapped.length < 2) return null;
@@ -245,35 +275,67 @@ function detectRowTemplate(mapped, xpaths, attrs) {
     const k = Object.keys(m).sort();
     if (k.length !== names.length || k.some((f, i) => f !== names[i])) return null;
   }
-  const segs = mapped.map(m => names.map(f => splitXPath(m[f])));
-  const all = segs.flat();
+  const isList = names.map(f => Array.isArray(mapped[0][f]));
+  if (mapped.some(m => names.some((f, j) => Array.isArray(m[f]) !== isList[j]))) return null;
+  // elems[i][j] = element seg arrays of field j in item i (scalar: one)
+  const elems = mapped.map(m => names.map(f => (Array.isArray(m[f]) ? m[f] : [m[f]]).map(splitXPath)));
+  const attrsOf = (i, f) => (Array.isArray(attrs[i][f]) ? attrs[i][f] : [attrs[i][f] || null]);
+  const all = elems.flat(2);
+  if (all.length === 0) return null;
   const minLen = Math.min(...all.map(x => x.length));
   let r = 0;
   while (r < minLen && all.every(x => x[r] === all[0][r])) r++;
   if (r >= minLen) return null;
 
-  const tagOf = (seg) => seg.replace(/\[\d+\]$/, '');
   const rowTag = tagOf(all[0][r]);
   const rowSegs = [];
-  for (const itemSegs of segs) {
-    const row = itemSegs[0][r];
-    if (itemSegs.some(x => x[r] !== row) || tagOf(row) !== rowTag) return null;
+  for (const itemElems of elems) {
+    const row = itemElems[0][0][r];
+    if (itemElems.flat().some(x => x[r] !== row) || tagOf(row) !== rowTag) return null;
     rowSegs.push(row);
   }
   if (new Set(rowSegs).size !== mapped.length) return null;
 
+  const rel = (x) => x.slice(r + 1);
+  const elemSpec = (segs, attr) => (attr ? { segs, attr } : segs);
   const fields = {};
-  names.forEach((f, j) => {
-    const rel = segs[0][j].slice(r + 1);
-    const attr = attrs[0][f] || null;
-    if (!segs.every(itemSegs => itemSegs[j].slice(r + 1).join('/') === rel.join('/'))
-        || !attrs.every(a => (a[f] || null) === attr)) fields[f] = null;
-    else fields[f] = attr ? { segs: rel, attr } : rel;
-  });
-  if (Object.values(fields).some(v => v === null)) return null;
+  for (let j = 0; j < names.length; j++) {
+    const f = names[j];
+    if (!isList[j]) {
+      const first = rel(elems[0][j][0]);
+      const attr = attrsOf(0, f)[0];
+      const same = elems.every((e, i) => rel(e[j][0]).join('/') === first.join('/') && attrsOf(i, f)[0] === attr);
+      if (!same) return null;
+      fields[f] = elemSpec(first, attr);
+      continue;
+    }
+    // list field: sub-selector when every row qualifies identically, else fixed index
+    const shapes = elems.map((e, i) => eachShape(e[j], attrsOf(i, f), xpaths));
+    const eachOk = shapes.every(Boolean)
+      && shapes.every(sh => sh.tag === shapes[0].tag && sh.attr === shapes[0].attr
+        && sh.parent.length === shapes[0].parent.length
+        && rel(sh.parent.concat('x')).join('/') === rel(shapes[0].parent.concat('x')).join('/'));
+    if (eachOk) {
+      const sh = shapes[0];
+      const segs = sh.parent.slice(r + 1);
+      fields[f] = { each: { segs, tag: sh.tag, ...(sh.attr ? { attr: sh.attr } : {}) } };
+      continue;
+    }
+    const k = elems[0][j].length;
+    if (elems.some(e => e[j].length !== k)) return null;
+    const list = [];
+    for (let n = 0; n < k; n++) {
+      const first = rel(elems[0][j][n]);
+      const attr = attrsOf(0, f)[n];
+      const same = elems.every((e, i) => rel(e[j][n]).join('/') === first.join('/') && attrsOf(i, f)[n] === attr);
+      if (!same) return null;
+      list.push(elemSpec(first, attr));
+    }
+    fields[f] = { list };
+  }
 
   const container = `/${all[0].slice(0, r).join('/')}`;
-  const rowRe = new RegExp(`^${container.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/${rowTag}(\\[\\d+\\])?$`);
+  const rowRe = new RegExp(`^${escRe(container)}/${rowTag}(\\[\\d+\\])?$`);
   const total = xpaths.filter(x => rowRe.test(x)).length;
   if (total !== mapped.length) return null;
   return { container, rowTag, fields };
@@ -319,6 +381,33 @@ function resolveSource(node, value) {
 }
 
 /**
+ * Human-readable text for a skip record (info/debug log lines).
+ * @param {{code:string, field?:string, record?:number, index?:number, xpath?:string, detail?:string}} skip
+ * @returns {string}
+ */
+export function describeSkip(skip) {
+  const where = skip.field !== undefined
+    ? `field "${skip.field}"${skip.index !== undefined ? ` element ${skip.index}` : ''}`
+    : (skip.record !== undefined ? `record ${skip.record}` : '');
+  const xp = skip.xpath ? ` (xpath ${skip.xpath})` : '';
+  const msgs = {
+    no_items: 'no extracted items to map',
+    no_xpaths: 'page has no xpath index',
+    item_not_object: `${where} item is not an object`,
+    ref_missing: `${where} has no _x ref`,
+    ref_not_integer: `${where} ref is not an integer`,
+    ref_out_of_range: `${where} ref is out of range`,
+    ref_not_array: `${where} value is a list but its ref is not an array`,
+    ref_array_for_scalar: `${where} value is scalar but its ref is an array`,
+    ref_count_mismatch: `${where} ref count differs from value count`,
+    empty_list: `${where} list value is empty`,
+    value_not_found: `${where} value not found in node text/attributes${xp}`,
+  };
+  const msg = msgs[skip.code] || skip.detail || skip.code;
+  return skip.code === 'value_not_found' ? msg : `${msg}${xp}`;
+}
+
+/**
  * Build a replayable extract map. Returns null unless every field of every
  * item has a valid ref and (when domTree is given) its value is reproducible
  * from the node's text or one of its attributes.
@@ -326,47 +415,86 @@ function resolveSource(node, value) {
  *  - kind 'items': per item, field -> absolute xpath
  * Attribute-sourced fields are stored as {xpath, attr} (items) or
  * {segs, attr} (list); text-sourced fields stay plain strings.
+ * List-valued fields (value is an array, ref is an array of x indexes, one per
+ * element in value order) store an ordered array of sources (items) or
+ * {list:[...]} / {each:{...}} (row templates).
  * @param {Array} items - clean extract items
- * @param {Array} refs - per-item {field: xIndex}
+ * @param {Array} refs - per-item {field: xIndex | xIndex[]}
  * @param {string[]} xpaths - DomSimplifier xpaths
  * @param {Object} [domTree] - DomSimplifier tree, for source resolution
  * @param {Map<number,{own:string,text:string,attrs:Object}>} [liveNodes] - per-x
  *   node text + attributes read from the live DOM; preferred over domTree for
  *   source resolution (the simplified tree drops most attributes). domTree is
  *   the fallback for any x not present (no live page).
+ * @param {Array<Object>} [skips] - receives one {code, field?, record?, index?,
+ *   xpath?} per reason the map cannot be built (all failing fields, not only
+ *   the first). Empty when a map is returned.
  */
-export function buildExtractMap(items, refs, xpaths, domTree, liveNodes) {
-  if (!Array.isArray(items) || items.length === 0 || !Array.isArray(xpaths)) return null;
+export function buildExtractMap(items, refs, xpaths, domTree, liveNodes, skips) {
+  const found = [];
+  const done = (map) => {
+    if (Array.isArray(skips)) skips.push(...found);
+    return found.length ? null : map;
+  };
+  if (!Array.isArray(items) || items.length === 0) { found.push({ code: 'no_items' }); return done(null); }
+  if (!Array.isArray(xpaths)) { found.push({ code: 'no_xpaths' }); return done(null); }
   const treeNodes = domTree ? indexTree(domTree) : null;
   const nodes = treeNodes && { get: (x) => liveNodes?.get(x) ?? treeNodes.get(x) };
   const mapped = [];
   const attrs = [];
+  const badRef = (x) => (!Number.isInteger(x) ? 'ref_not_integer' : (x < 0 || x >= xpaths.length ? 'ref_out_of_range' : null));
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const ref = refs?.[i];
-    if (!item || typeof item !== 'object' || Array.isArray(item) || !ref) return null;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { found.push({ code: 'item_not_object', record: i }); continue; }
+    if (!ref || typeof ref !== 'object') { found.push({ code: 'ref_missing', record: i }); continue; }
     const fields = Object.keys(item);
-    if (fields.length === 0) return null;
+    if (fields.length === 0) { found.push({ code: 'no_items', record: i }); continue; }
     const out = {};
     const outAttrs = {};
-    for (const f of fields) {
-      const x = ref[f];
-      if (!Number.isInteger(x) || x < 0 || x >= xpaths.length) return null;
-      out[f] = xpaths[x];
+    // One element's source: xpath + attr, or null after recording a skip.
+    const source = (f, x, value, extra) => {
+      const code = badRef(x);
+      if (code) { found.push({ code, field: f, record: i, ...extra }); return null; }
+      let attr = null;
       if (nodes) {
-        const src = resolveSource(nodes.get(x), item[f]);
-        if (!src) return null;
-        if (src.attr) outAttrs[f] = src.attr;
+        const src = resolveSource(nodes.get(x), value);
+        if (!src) { found.push({ code: 'value_not_found', field: f, record: i, xpath: xpaths[x], ...extra }); return null; }
+        attr = src.attr || null;
+      }
+      return { xpath: xpaths[x], attr };
+    };
+    for (const f of fields) {
+      const value = item[f];
+      const x = ref[f];
+      if (Array.isArray(value)) {
+        if (x === undefined) { found.push({ code: 'ref_missing', field: f, record: i }); continue; }
+        if (!Array.isArray(x)) { found.push({ code: 'ref_not_array', field: f, record: i }); continue; }
+        if (value.length === 0) { found.push({ code: 'empty_list', field: f, record: i }); continue; }
+        if (x.length !== value.length) { found.push({ code: 'ref_count_mismatch', field: f, record: i }); continue; }
+        const srcs = value.map((v, n) => source(f, x[n], v, { index: n }));
+        if (srcs.some(sc => !sc)) continue;
+        out[f] = srcs.map(sc => sc.xpath);
+        outAttrs[f] = srcs.map(sc => sc.attr);
+      } else {
+        if (x === undefined || x === null) { found.push({ code: 'ref_missing', field: f, record: i }); continue; }
+        if (Array.isArray(x)) { found.push({ code: 'ref_array_for_scalar', field: f, record: i }); continue; }
+        const sc = source(f, x, value, {});
+        if (!sc) continue;
+        out[f] = sc.xpath;
+        if (sc.attr) outAttrs[f] = sc.attr;
       }
     }
     mapped.push(out);
     attrs.push(outAttrs);
   }
+  if (found.length) return done(null);
   const tpl = detectRowTemplate(mapped, xpaths, attrs);
-  if (tpl) return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'list', ...tpl };
+  if (tpl) return done({ schemaVersion: EXTRACT_MAP_VERSION, kind: 'list', ...tpl });
+  const spec = (xp, attr) => (attr ? { xpath: xp, attr } : xp);
   const out = mapped.map((m, i) => Object.fromEntries(Object.entries(m).map(([f, xp]) =>
-    [f, attrs[i][f] ? { xpath: xp, attr: attrs[i][f] } : xp])));
-  return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: out };
+    [f, Array.isArray(xp) ? xp.map((p, n) => spec(p, attrs[i][f][n])) : spec(xp, attrs[i][f])])));
+  return done({ schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: out });
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -414,6 +542,7 @@ export function inferUrlPattern(url) {
 }
 
 const normText = (v) => {
+  if (Array.isArray(v)) return JSON.stringify(v.map(normText)); // ordered, element-wise normalised
   const s = v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v ?? '');
   return s.replace(/\s+/g, ' ').trim();
 };
@@ -502,5 +631,6 @@ export default {
   createStructuralSignature,
   createRowTolerantSignature,
   stripExtractRefs,
-  buildExtractMap
+  buildExtractMap,
+  describeSkip
 };

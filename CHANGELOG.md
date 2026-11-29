@@ -49,6 +49,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   attribute at build time and replayed from it, instead of replaying empty and
   rebuilding every run. A value matching neither node text nor an attribute
   stores no map. Map schema is now v3; older entries are re-created on first use.
+- **Extract maps: list-valued fields**: `_x` accepts an array of refs for
+  array-valued fields (tags, authors, bullet points); the map stores ordered
+  per-element sources and replay returns arrays. Row templates store a repeated
+  sub-selector only when every row extracted ALL same-tag siblings, so element
+  counts may differ per row on a warm page; otherwise fixed per-index sources.
+  Probation compares arrays as ordered lists.
+- **Extract maps: skip reasons**: every map not stored or not replayed logs one
+  `extract map skipped (step N): <code>: ...` info line (per-field detail at
+  debug) and adds `{step, reason}` to the new additive `map_skipped` field of
+  `--stats-json` and daemon `stats` (`schemaVersion` stays 1).
 - **Extract layout families** (opt-in, `--extract-family` / `CACHE_EXTRACT_FAMILY=1`;
   `--no-extract-family` overrides): URLs sharing a pattern (numeric / uuid / date
   / long-id segments become wildcards) and a structural signature share an

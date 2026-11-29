@@ -23,7 +23,7 @@ import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
 import { CacheManager } from './cache/CacheManager.js';
-import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, ATTR_ORDER, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
+import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, describeSkip, ATTR_ORDER, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
@@ -60,6 +60,47 @@ const ZERO_MATCH_SETTLE_MS = 1000;
  * dispatch so a loop can tell an extract-only iteration from one that acted.
  */
 const PAGE_STEP_INSTRUCTIONS = new Set(['click', 'fill', 'type', 'press', 'scroll', 'wait', 'wait_for_human']);
+
+/** Skip reasons that are expected, not actionable: logged at debug (still in map_skipped). */
+const QUIET_SKIPS = new Set(['mode_not_dom', 'family_no_wildcard']);
+
+/** Extract-map replay rejection; `code` is a stable map_skipped reason. */
+class MapReplayError extends Error {
+    constructor(code, detail) {
+        super(detail ? `${code}: ${detail}` : code);
+        this.code = code;
+        this.detail = detail || '';
+    }
+}
+
+/**
+ * Strict replay validation. rows: replayed records. isListSpec(i, field)
+ * says whether record i's field is list-valued in the stored map.
+ * Throws MapReplayError: replay_count_mismatch (no rows / wrong count / empty
+ * list) or replay_empty_field (missing, empty or wrong-shaped value).
+ */
+function validateReplay(rows, expectedLen, isListSpec) {
+    if (!Array.isArray(rows) || rows.length === 0 || (expectedLen != null && rows.length !== expectedLen)) {
+        throw new MapReplayError('replay_count_mismatch', `got ${Array.isArray(rows) ? rows.length : 0} records${expectedLen != null ? `, expected ${expectedLen}` : ', expected at least 1'}`);
+    }
+    const empty = new Set();
+    const emptyLists = new Set();
+    const good = (v) => typeof v === 'string' && v.length > 0;
+    rows.forEach((item, i) => {
+        if (!item || typeof item !== 'object') { empty.add('(record)'); return; }
+        for (const [f, v] of Object.entries(item)) {
+            if (isListSpec(i, f)) {
+                if (!Array.isArray(v)) empty.add(f);
+                else if (v.length === 0) emptyLists.add(f);
+                else if (!v.every(good)) empty.add(f);
+            } else if (!good(v)) {
+                empty.add(f);
+            }
+        }
+    });
+    if (empty.size) throw new MapReplayError('replay_empty_field', `field ${[...empty].map(f => `"${f}"`).join(', ')} empty or missing`);
+    if (emptyLists.size) throw new MapReplayError('replay_count_mismatch', `list field ${[...emptyLists].map(f => `"${f}"`).join(', ')} has no elements`);
+}
 
 /** Sentinel action type for an instruction the visual path must not perform. */
 
@@ -152,6 +193,8 @@ export class Operations {
         // Run stats (surfaced via getRunStats / --stats-json / daemon result)
         this.cacheStats = { hits: 0, misses: 0, created: 0 };
         this.mapStats = { created: 0, reused: 0, familyReused: 0 };
+        // Why a map was not stored / not replayed: [{step, reason}] (stable codes, see README)
+        this.mapSkips = [];
 
         // Layout-family extract maps (opt-in): option wins, else env.
         this.extractFamily = options.extractFamily
@@ -218,8 +261,8 @@ export class Operations {
     /**
      * Machine-readable run stats. Stable shape (schemaVersion 1 in CLI output):
      * { tokenUsage:{prompt,completion,total}, cache:{hits,misses,created},
-     *   map_created, map_reused, map_family_reused }. Returns a copy.
-     *   map_family_reused is a subset of map_reused.
+     *   map_created, map_reused, map_family_reused, map_skipped:[{step,reason}] }.
+     *   Returns a copy. map_family_reused is a subset of map_reused.
      */
     getRunStats() {
         return {
@@ -227,8 +270,37 @@ export class Operations {
             cache: { ...this.cacheStats },
             map_created: this.mapStats.created,
             map_reused: this.mapStats.reused,
-            map_family_reused: this.mapStats.familyReused
+            map_family_reused: this.mapStats.familyReused,
+            map_skipped: this.mapSkips.map(s => ({ ...s }))
         };
+    }
+
+    /** Hook: an extract map was not stored / not replayed (deduped per step+reason). */
+    recordMapSkipped(reason, step = 0) {
+        if (!this.mapSkips.some(s => s.step === step && s.reason === reason)) {
+            this.mapSkips.push({ step, reason });
+        }
+    }
+
+    /**
+     * Record + log one map-skip. Info by default (actionable), debug for
+     * expected-and-quiet reasons. `text` is the human detail.
+     */
+    #skipMap(code, text, quiet = QUIET_SKIPS.has(code)) {
+        const step = this._extractStep ?? 0;
+        this.recordMapSkipped(code, step);
+        const line = `extract map skipped (step ${step}): ${code}${text ? `: ${text}` : ''}`;
+        if (quiet) logger.debug(line); else logger.info(line);
+    }
+
+    /** Log a buildExtractMap failure: one info line per code, debug per field. */
+    #skipStore(skips) {
+        const step = this._extractStep ?? 0;
+        for (const sk of skips) logger.debug(`extract map skipped (step ${step}): ${describeSkip(sk)}`);
+        for (const code of new Set(skips.map(sk => sk.code))) {
+            const of = skips.filter(sk => sk.code === code);
+            this.#skipMap(code, `${describeSkip(of[0])}${of.length > 1 ? ` (+${of.length - 1} more)` : ''}`);
+        }
     }
 
     /** Hook: call when a page-map / extraction-map is built fresh this run. */
@@ -755,6 +827,7 @@ export class Operations {
             // (and vice versa): the LLM saw different attributes.
             const keyText = this.#extractKeyText(instruction.prompt)
                 + (this.valueAttrs ? '\n#value-attrs' : '');
+            this._extractStep = (this.extractOrdinal ?? 1) - 1;
 
             let extract;
             let response;
@@ -769,6 +842,7 @@ export class Operations {
                 const visualResult = await this.#resolveVisualExtract(instruction.prompt);
                 extract = visualResult.extract;
                 response = { usage: visualResult.usage };
+                this.#skipMap('mode_not_dom', 'visual mode has no DOM to map');
             } else {
                 const { context: pageContext, domTree, isAria } = await this.#getPageContext();
 
@@ -781,7 +855,11 @@ export class Operations {
                         sigRows: createRowTolerantSignature(domTree)
                     }
                     : null;
+                if (isAria) this.#skipMap('mode_not_dom', 'aria mode has no xpath refs');
                 if (mapCache && this.extractFamily) {
+                    if (typeof this.cacheManager.familyPattern === 'function' && !this.cacheManager.familyPattern(this.url)) {
+                        this.#skipMap('family_no_wildcard', 'URL has no id-shaped path segment');
+                    }
                     mapCache.familyKeys = {
                         items: this.cacheManager.generateFamilyKey(this.url, keyText, mapCache.sig),
                         list: this.cacheManager.generateFamilyKey(this.url, keyText, mapCache.sigRows)
@@ -843,6 +921,7 @@ export class Operations {
                             if (probation && extractsMatch(probation.values, items)) {
                                 extract = probation.values;
                                 const aligned = alignToStoredNames(probation.values, items, refs);
+                                if (!aligned) this.#skipMap('ambiguous_names', 'repeated values in a record: LLM field names cannot be aligned to the stored map');
                                 storeItems = aligned?.items ?? null;
                                 storeRefs = aligned?.refs ?? null;
                             }
@@ -915,61 +994,79 @@ export class Operations {
     }
 
     /**
-     * Return the map schema when the cached entry is replayable for the live
-     * page (version, shape, structural signature), else null.
+     * Classify the cached entry for the live page: {schema} when replayable,
+     * else {reason} (version_mismatch | shape_invalid | signature_drift).
      */
     #usableMap(cached, sig, sigRows) {
         const schema = cached?.schema;
-        if (!schema || schema.schemaVersion !== EXTRACT_MAP_VERSION) return null;
+        if (!schema || schema.schemaVersion !== EXTRACT_MAP_VERSION) return { reason: 'version_mismatch' };
         if (schema.kind === 'list') {
-            if (!schema.container || !schema.rowTag || !schema.fields || !sigRows
-                || cached.metadata?.lastDomSignature !== sigRows) return null;
-        } else if (schema.kind !== 'items' || !Array.isArray(schema.items) || !sig
-            || cached.metadata?.lastDomSignature !== sig) {
-            return null;
+            if (!schema.container || !schema.rowTag || !schema.fields) return { reason: 'shape_invalid' };
+            if (!sigRows || cached.metadata?.lastDomSignature !== sigRows) return { reason: 'signature_drift' };
+        } else if (schema.kind !== 'items' || !Array.isArray(schema.items)) {
+            return { reason: 'shape_invalid' };
+        } else if (!sig || cached.metadata?.lastDomSignature !== sig) {
+            return { reason: 'signature_drift' };
         }
-        return schema;
+        return { schema };
     }
 
     /**
-     * Read a map's fields from the live DOM. Strict: throws unless every field
-     * of every item/row is a non-empty string (and >= 1 row for lists).
+     * Read a map's fields from the live DOM. Strict: throws MapReplayError
+     * unless every field of every item/row has a non-empty value (list fields:
+     * a non-empty array of non-empty strings) and counts hold: items maps
+     * return exactly the stored record count; row maps >= 1 row.
+     * List-valued fields: items maps read each stored source in order (fixed
+     * count); row maps read {list} per index or {each} = every same-tag child
+     * of the row-relative parent (variable count, >= 1).
      */
     async #runMap(schema) {
         if (schema.kind === 'list') {
             const rows = await this.ctx.page.evaluate(({ extractMapList }) => {
                 const { container, rowTag, fields } = extractMapList;
-                const textOf = (node, attr) => {
+                const readNode = (node, attr) => {
                     if (!node) return null;
                     if (attr) return (node.getAttribute(attr) || '').trim();
                     const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
                     return own || (node.textContent || '').trim();
+                };
+                const rel = (row, segs) => (segs.length
+                    ? document.evaluate(`./${segs.join('/')}`, row, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue
+                    : row);
+                const one = (row, spec) => (Array.isArray(spec)
+                    ? readNode(rel(row, spec), null)
+                    : readNode(rel(row, spec.segs), spec.attr));
+                const read = (row, spec) => {
+                    if (!Array.isArray(spec) && spec.list) return spec.list.map(e => one(row, e));
+                    if (!Array.isArray(spec) && spec.each) {
+                        const parent = rel(row, spec.each.segs);
+                        if (!parent) return null;
+                        const snap = document.evaluate(`./${spec.each.tag}`, parent, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+                        const out = [];
+                        for (let k = 0; k < snap.snapshotLength; k++) out.push(readNode(snap.snapshotItem(k), spec.each.attr));
+                        return out;
+                    }
+                    return one(row, spec);
                 };
                 const snap = document.evaluate(`${container}/${rowTag}`, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
                 const out = [];
                 for (let i = 0; i < snap.snapshotLength; i++) {
                     const row = snap.snapshotItem(i);
                     const item = {};
-                    for (const [f, spec] of Object.entries(fields)) {
-                        const segs = Array.isArray(spec) ? spec : spec.segs;
-                        const attr = Array.isArray(spec) ? null : spec.attr;
-                        const node = segs.length
-                            ? document.evaluate(`./${segs.join('/')}`, row, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue
-                            : row;
-                        item[f] = textOf(node, attr);
-                    }
+                    for (const [f, spec] of Object.entries(fields)) item[f] = read(row, spec);
                     out.push(item);
                 }
                 return out;
             }, { extractMapList: { container: schema.container, rowTag: schema.rowTag, fields: schema.fields } });
 
-            const ok = Array.isArray(rows) && rows.length > 0
-                && rows.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
-            if (!ok) throw new Error('extract row-template replay produced no rows or empty/missing values');
+            validateReplay(rows, null, (_i, f) => {
+                const spec = schema.fields[f];
+                return !!spec && !Array.isArray(spec) && !!(spec.list || spec.each);
+            });
             return rows;
         }
         const values = await this.ctx.page.evaluate(({ extractMapItems }) => {
-            const textOf = (spec) => {
+            const one = (spec) => {
                 const xp = typeof spec === 'string' ? spec : spec.xpath;
                 const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
                 if (!node) return null;
@@ -978,14 +1075,24 @@ export class Operations {
                 return own || (node.textContent || '').trim();
             };
             return extractMapItems.map(item => Object.fromEntries(
-                Object.entries(item).map(([f, spec]) => [f, textOf(spec)])
+                Object.entries(item).map(([f, spec]) => [f, Array.isArray(spec) ? spec.map(one) : one(spec)])
             ));
         }, { extractMapItems: schema.items });
 
-        const valid = Array.isArray(values) && values.length === schema.items.length
-            && values.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
-        if (!valid) throw new Error('extract map replay produced empty/missing values');
+        validateReplay(values, schema.items.length, (i, f) => Array.isArray(schema.items[i]?.[f]));
         return values;
+    }
+
+    /** Log + record a replay rejection (info summary, `prefix` marks family maps). */
+    #skipReplay(error, prefix = '') {
+        const known = error instanceof MapReplayError;
+        this.#skipMap(`${prefix}${known ? error.code : 'replay_error'}`, known ? error.detail : error.message);
+    }
+
+    /** Why get() returned nothing, when the cache says (ttl_expired / failure_limit). */
+    #cacheMissReason() {
+        const r = this.cacheManager.lastMissReason;
+        return typeof r === 'string' ? r : null;
     }
 
     /**
@@ -996,8 +1103,16 @@ export class Operations {
     async #replayExtractMap(mapCache) {
         const { key, sig, sigRows } = mapCache;
         const cached = await this.cacheManager.get('extract', key);
-        const schema = this.#usableMap(cached, sig, sigRows);
-        if (!schema) return null;
+        if (!cached) {
+            const why = this.#cacheMissReason();
+            if (why) this.#skipMap(why, 'cached extract map no longer usable');
+            return null;
+        }
+        const { schema, reason } = this.#usableMap(cached, sig, sigRows);
+        if (!schema) {
+            this.#skipMap(reason, reason === 'signature_drift' ? 'page structure differs from the stored map' : `stored map schemaVersion ${cached.schema?.schemaVersion}, expected ${EXTRACT_MAP_VERSION}`);
+            return null;
+        }
         try {
             const values = await this.#runMap(schema);
             await this.cacheManager.recordSuccess('extract', key);
@@ -1006,6 +1121,7 @@ export class Operations {
             return values;
         } catch (error) {
             logger.debug('Extract map replay failed', { error: error.message });
+            this.#skipReplay(error);
             mapCache.exactFailed = true;
             await this.cacheManager.recordFailure('extract', key);
             return null;
@@ -1027,11 +1143,19 @@ export class Operations {
             const key = familyKeys[kind];
             if (!key) continue;
             const cached = await this.cacheManager.get('extract', key);
+            if (!cached) {
+                const why = this.#cacheMissReason();
+                if (why) this.#skipMap(`family_${why}`, 'cached family map no longer usable');
+                continue;
+            }
             const fam = cached?.metadata?.family;
             if (!fam || cached.schema?.kind !== kind) continue;
-            const schema = this.#usableMap(cached, sig, sigRows);
-            if (!schema) continue;
-            if (!fam.verified && fam.createdFor === this.cacheManager.urlIdentity(this.url)) continue;
+            const { schema, reason } = this.#usableMap(cached, sig, sigRows);
+            if (!schema) { this.#skipMap(`family_${reason}`, 'stored family map not replayable'); continue; }
+            if (!fam.verified && fam.createdFor === this.cacheManager.urlIdentity(this.url)) {
+                this.#skipMap('family_unverified_creator', 'unverified family was created by this URL: replay is no evidence it generalizes');
+                continue;
+            }
             try {
                 const values = await this.#runMap(schema);
                 if (!fam.verified) return { verified: false, key, values };
@@ -1041,6 +1165,7 @@ export class Operations {
                 return { verified: true, values };
             } catch (error) {
                 logger.debug('Extract family map replay failed', { error: error.message });
+                this.#skipReplay(error, 'family_');
                 await this.cacheManager.recordFailure('extract', key);
             }
         }
@@ -1059,6 +1184,7 @@ export class Operations {
                 await this.cacheManager.recordSuccess('extract', probation.key);
             } else {
                 logger.debug('Extract family probation mismatch; family invalidated');
+                this.#skipMap('family_probation_mismatch', 'LLM extraction differs from the family map replay; family invalidated');
                 await this.cacheManager.invalidate('extract', probation.key);
             }
         }
@@ -1087,9 +1213,10 @@ export class Operations {
      */
     async #readLiveNodes(refs, xpaths) {
         try {
-            const xs = [...new Set((refs || []).flatMap(r => r ? Object.values(r) : [])
+            const xs = [...new Set((refs || []).flatMap(r => r ? Object.values(r).flat() : [])
                 .filter(x => Number.isInteger(x) && x >= 0 && x < xpaths.length))];
-            if (!xs.length || typeof this.ctx.page?.evaluate !== 'function') return null;
+            if (!xs.length) return null;
+            if (typeof this.ctx.page?.evaluate !== 'function') throw new Error('page.evaluate unavailable');
             const rows = await this.ctx.page.evaluate(({ list, names }) => list.map(([x, xp]) => {
                 const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
                 if (!node || node.nodeType !== 1) return null;
@@ -1100,10 +1227,10 @@ export class Operations {
                 const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('');
                 return [x, { own: own.trim(), text: node.textContent || '', attrs }];
             }), { list: xs.map(x => [x, xpaths[x]]), names: [...ATTR_ORDER, ...VALUE_ATTRS] });
-            if (!Array.isArray(rows)) return null;
+            if (!Array.isArray(rows)) throw new Error('live DOM read returned no rows');
             return new Map(rows.filter(Boolean));
         } catch (error) {
-            logger.debug('Live DOM read for map source resolution failed; using simplified tree', { error: error.message });
+            logger.debug(`extract map skipped (step ${this._extractStep ?? 0}): live_dom_unavailable: source resolution falls back to the simplified tree`, { error: error.message });
             return null;
         }
     }
@@ -1111,9 +1238,11 @@ export class Operations {
     /** Store the exact-URL map; returns the schema stored, or null. */
     async #storeExtractMap({ key, sig, sigRows }, items, refs, domTree) {
         const live = await this.#readLiveNodes(refs, this.domSimplifier.xpaths);
-        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths, domTree, live);
-        const useSig = schema?.kind === 'list' ? sigRows : sig;
-        if (!schema || !useSig) return null;
+        const skips = [];
+        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths, domTree, live, skips);
+        if (!schema) { this.#skipStore(skips); return null; }
+        const useSig = schema.kind === 'list' ? sigRows : sig;
+        if (!useSig) { this.#skipMap('signature_unavailable', 'no structural signature for this page'); return null; }
         await this.cacheManager.set('extract', key, {
             schema,
             metadata: { lastDomSignature: useSig }

@@ -79,7 +79,7 @@ describe('Operations extract page-map cache (dom mode)', () => {
     expect(ops.extracts[0]).toEqual([{ title: 'Title A', price: 'Price 10' }]);
     const [type, , entry] = cm.set.mock.calls[0];
     expect(type).toBe('extract');
-    expect(entry.schema.schemaVersion).toBe(3);
+    expect(entry.schema.schemaVersion).toBe(4);
     expect(entry.schema.kind).toBe('items');
     expect(entry.schema.items).toEqual([{ title: '/HTML/BODY/H1', price: '/HTML/BODY/P' }]);
     const s = ops.getRunStats();
