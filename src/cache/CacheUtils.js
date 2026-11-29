@@ -435,9 +435,51 @@ export function extractsMatch(a, b) {
   return true;
 }
 
+/**
+ * Re-key LLM items (and their _x refs) to the stored map's field names, by
+ * value, per record. Precondition: extractsMatch(stored, items). Returns
+ * null when a record repeats a value (name mapping ambiguous) or shapes differ.
+ * @param {Array} stored replayed values (stored field names)
+ * @param {Array} items LLM items
+ * @param {Array} refs per-item _x refs, parallel to items
+ * @returns {{items: Array, refs: Array}|null}
+ */
+export function alignToStoredNames(stored, items, refs) {
+  const plain = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  const outItems = [];
+  const outRefs = [];
+  for (let i = 0; i < items.length; i++) {
+    const x = items[i];
+    const y = stored[i];
+    if (!plain(x) || !plain(y)) {
+      outItems.push(x);
+      outRefs.push(refs?.[i] ?? null);
+      continue;
+    }
+    const byValue = new Map();
+    for (const [name, v] of Object.entries(y)) {
+      const n = normText(v);
+      if (byValue.has(n)) return null;
+      byValue.set(n, name);
+    }
+    const item = {};
+    const ref = refs?.[i] ? {} : null;
+    for (const [k, v] of Object.entries(x)) {
+      const name = byValue.get(normText(v));
+      if (name === undefined || name in item) return null;
+      item[name] = v;
+      if (ref && k in refs[i]) ref[name] = refs[i][k];
+    }
+    outItems.push(item);
+    outRefs.push(ref);
+  }
+  return { items: outItems, refs: outRefs };
+}
+
 export default {
   inferUrlPattern,
   extractsMatch,
+  alignToStoredNames,
   createDomSignature,
   isDomCompatible,
   validateFindResult,

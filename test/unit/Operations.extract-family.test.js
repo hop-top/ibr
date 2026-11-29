@@ -128,6 +128,38 @@ describe('extract layout family', () => {
     expect(s.tokenUsage.total).toBe(8);
   });
 
+  it('probation match with renamed LLM keys: output + exact map use stored names', async () => {
+    await run('https://ex.com/item/1', { t: 'A', p: '1', llm: llmItems('A', '1') });
+    const renamed = JSON.stringify([{ name: 'B', cost: '2', _x: { name: 3, cost: 4 } }]);
+    const ops = await run('https://ex.com/item/2', { t: 'B', p: '2', llm: renamed, replay: same('B', '2') });
+    expect(ops.extracts[0]).toEqual([{ title: 'B', price: '2' }]);
+    expect((await familyEntries())[0].metadata.family.verified).toBe(true);
+    // exact map for this URL keyed by stored names: warm replay returns them
+    const again = await run('https://ex.com/item/2', { t: 'B', p: '2', replay: same('B', '2') });
+    expect(again.getRunStats()).toMatchObject({ map_reused: 1 });
+    expect(again.extracts[0]).toEqual([{ title: 'B', price: '2' }]);
+    const ex = (await exactEntries()).find(e => JSON.stringify(e.schema).includes('title') && !JSON.stringify(e.schema).includes('cost'));
+    expect(ex).toBeTruthy();
+    expect(JSON.stringify((await exactEntries()).map(e => e.schema))).not.toContain('cost');
+  });
+
+  it('probation match with duplicate values (ambiguous names): stored names output, no exact map written', async () => {
+    await run('https://ex.com/item/1', { t: 'A', p: '1', llm: llmItems('A', '1') });
+    const before = (await exactEntries()).length;
+    const renamed = JSON.stringify([{ n: 'B', c: 'B', _x: { n: 3, c: 4 } }]);
+    const ops = await run('https://ex.com/item/2', { t: 'B', p: 'B', llm: renamed, replay: same('B', 'B') });
+    expect(ops.extracts[0]).toEqual([{ title: 'B', price: 'B' }]);
+    expect((await familyEntries())[0].metadata.family.verified).toBe(true);
+    expect((await exactEntries()).length).toBe(before);
+  });
+
+  it('probation mismatch: LLM key names kept', async () => {
+    await run('https://ex.com/item/1', { t: 'A', p: '1', llm: llmItems('A', '1') });
+    const renamed = JSON.stringify([{ name: 'B', cost: '2', _x: { name: 3, cost: 4 } }]);
+    const ops = await run('https://ex.com/item/2', { t: 'B', p: '2', llm: renamed, replay: same('B', 'WRONG') });
+    expect(ops.extracts[0]).toEqual([{ name: 'B', cost: '2' }]);
+  });
+
   it('verified family: third URL replays with no LLM; counts map_reused + map_family_reused + hit', async () => {
     await verifiedFamily();
     const ops = await run('https://ex.com/item/3', { t: 'C', p: '3', replay: same('C', '3') });

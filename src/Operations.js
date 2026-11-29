@@ -23,7 +23,7 @@ import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
 import { CacheManager } from './cache/CacheManager.js';
-import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, extractsMatch, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
+import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
@@ -805,7 +805,17 @@ export class Operations {
                         const { items, refs } = stripExtractRefs(extract);
                         extract = items;
                         if (mapCache) {
-                            const schema = await this.#storeExtractMap(mapCache, items, refs, domTree);
+                            let storeItems = items;
+                            let storeRefs = refs;
+                            // Probation match: output + exact map use the stored
+                            // map's field names. Mismatch keeps the LLM names.
+                            if (probation && extractsMatch(probation.values, items)) {
+                                extract = probation.values;
+                                const aligned = alignToStoredNames(probation.values, items, refs);
+                                storeItems = aligned?.items ?? null;
+                                storeRefs = aligned?.refs ?? null;
+                            }
+                            const schema = storeItems ? await this.#storeExtractMap(mapCache, storeItems, storeRefs, domTree) : null;
                             if (mapCache.familyKeys) await this.#settleFamily(mapCache, items, schema, probation);
                         }
                     }

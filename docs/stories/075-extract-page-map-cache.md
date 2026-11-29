@@ -64,8 +64,10 @@ call each time.
 - Probation: first reuse on a URL other than the creator replays AND runs the
   LLM. Equal (item count and order; per item, field count and value multiset
   after trim/whitespace collapse; field names ignored) => verified; else family deleted and the LLM result used. Probation counts as a
-  miss, bumps neither `map_reused` nor `map_family_reused`. Probation output
-  uses LLM key names; verified reuse uses stored map names.
+  miss, bumps neither `map_reused` nor `map_family_reused`. Probation match
+  returns replayed values under stored field names (exact map re-keyed by
+  value; ambiguous duplicates => no exact map); mismatch returns the LLM result
+  with the LLM's key names.
 - Verified reuse: 0 extract tokens, `map_reused` +1, `map_family_reused` +1,
   no exact entry written. Family replay failure strikes only the family entry
   (3 strikes delete).

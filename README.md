@@ -1381,9 +1381,13 @@ one layout family share a map: `/item/123` builds it, `/item/456` replays it.
   LLMs rename keys between runs), values equal after `String()`, whitespace
   collapse and trim. Case-sensitive, no fuzzy matching, so a paraphrasing model
   keeps a family unverified (it just keeps using the LLM).
-- Field names: the probation run returns the LLM result (its key names);
-  verified reuse returns the stored map's field names. Stored names win once
-  verified.
+- Field names: on a probation match the run returns the replayed values under
+  the stored map's field names, and the URL's exact map is stored under those
+  names too (LLM keys re-keyed by value; if a record repeats a value the
+  mapping is ambiguous, so no exact map is written and the verified family
+  serves the URL). On a mismatch the family is deleted and the LLM result is
+  returned with the LLM's own key names. So a verified family always yields the
+  stored names.
 - Family hits do not write an exact entry. Failures strike the family entry only
   (3 strikes delete it, same as exact maps). `CACHE_EXTRACT_TTL_DAYS` applies.
 
