@@ -1335,6 +1335,15 @@ that step, `map_reused` +1, `cache.hits` +1). If the layout drifted, a selector
 misses, or a value is empty, ibr falls back to the LLM and re-creates the map
 (`map_created` +1). Not used in aria or visual mode.
 
+List pages: when the extracted items are exactly all same-tag children of one
+container, ibr stores a row template (container, row tag, field paths relative
+to a row) rather than per-item xpaths. The structural signature collapses runs
+of identical sibling rows, so the same page with more or fewer rows still hits
+and replay returns every live row. Replay is strict: at least one row, and every
+field non-empty in every row; otherwise it falls back to the LLM and re-creates
+the map. Maps from the older per-item format (schema v1) are re-created on
+first use.
+
 | Variable | Values | Default | Purpose |
 |----------|--------|---------|---------|
 | `CACHE_ENABLED` | true/false | true | Master cache switch |

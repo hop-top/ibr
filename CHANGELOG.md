@@ -29,6 +29,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   URL + prompt + text-free structural DOM signature. Warm runs replay xpaths
   from the live page, skip the LLM; fall back to the LLM and re-create the map
   on drift, miss, or empty values.
+- **Extract page-map row templates**: list pages store a row template
+  (container, row tag, row-relative field paths) instead of per-item xpaths, so
+  a warm run replays on a different row count. Row-count-tolerant signature
+  collapses runs of identical sibling rows. Replay is strict: at least one row
+  and every field non-empty in every row, else LLM fallback and re-create.
+  Map schema is now v2; v1 entries are re-created on first use.
 - New env var: `CACHE_EXTRACT_TTL_DAYS` (default 7; `<=0` disables extract maps).
 
 - **Browser-manager subsystem** (track: adopt-lightpanda). New `src/browser/`
