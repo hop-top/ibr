@@ -25,7 +25,7 @@ call each time.
 
 ## Acceptance Criteria
 
-- DOM-mode extract maps are keyed by URL, prompt, and a text-free structural
+- DOM-mode extract maps are keyed by URL, original task text + extract-step ordinal (not the LLM-rewritten instruction), and a text-free structural
   DOM signature; `_x` refs never appear in output.
 - Warm replay reads xpaths from the live page; output equals the cold run for
   unchanged layout; `map_reused` >= 1 and extract tokens are 0.
@@ -55,7 +55,7 @@ call each time.
   `CACHE_ENABLED=false` disables all caching.
 - Layout families are off unless `--extract-family` or `CACHE_EXTRACT_FAMILY=1`
   (`--no-extract-family` wins over the env var). Off: no family reads or writes.
-- Family key = origin + URL pattern + prompt + structural signature. Only
+- Family key = origin + URL pattern + original task text (URL masked) + extract-step ordinal + structural signature. Only
   digit, UUID, ISO-date and long-id segments wildcard; slugs, locales and
   versions stay literal; no wildcard => no family.
 - Lookup: exact map first; family only when the exact map is absent or its
