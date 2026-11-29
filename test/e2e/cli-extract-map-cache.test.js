@@ -203,6 +203,28 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list 
     }
   }, 90000);
 
+  it('strict replay: an emptied field rejects replay, LLM runs, map is re-created', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-rows-'));
+    try {
+      routes['/items/list'] = 'rows-list-3.html';
+      const cold = await run('cold', [plan(), rowsExtract(COLD_ROWS)]);
+      expect(cold.stats.map_created).toBe(1);
+
+      // Kappa's price node is now empty (value only in its title attribute).
+      routes['/items/list'] = 'rows-list-empty-attr.html';
+      const fallback = await run('fallback', [
+        plan(),
+        rowsExtract([['Iota', '$9.00'], ['Kappa', '$10.00'], ['Lambda', '$11.00']]),
+      ]);
+      expect(fallback.stats.map_reused).toBe(0);
+      expect(fallback.stats.map_created).toBe(1);
+      expect(fallback.output).toContain('$10.00');
+      expect(fallback.output).not.toContain('_x');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
+
   it('strict replay: a row with an empty field falls back to the LLM; the LLM-invented value is not cacheable', async () => {
     tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-rows-'));
     try {
