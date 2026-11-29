@@ -57,3 +57,20 @@ describe('getOperationOptions extractFamily', () => {
     expect(getOperationOptions('auto', false, false, false, false).extractFamily).toBe(false);
   });
 });
+
+describe('--value-attrs flag', () => {
+  it('absent => undefined (env decides)', () => {
+    expect(parse('prompt').valueAttrs).toBeUndefined();
+  });
+  it('--value-attrs / --no-value-attrs, not left in positionals, last wins', () => {
+    const r = parse('--value-attrs', 'prompt');
+    expect(r.valueAttrs).toBe(true);
+    expect(r.args).toEqual(['prompt']);
+    expect(parse('--no-value-attrs', 'p').valueAttrs).toBe(false);
+    expect(parse('--value-attrs', '--no-value-attrs', 'p').valueAttrs).toBe(false);
+  });
+  it('getOperationOptions passes through only when set', () => {
+    expect('valueAttrs' in getOperationOptions('auto')).toBe(false);
+    expect(getOperationOptions('auto', false, false, false, undefined, true).valueAttrs).toBe(true);
+  });
+});

@@ -174,6 +174,7 @@ export function parseCliFlags() {
   let ignoreAugmentations = false;
   let interactive = false;
   let quiet = false;
+  let valueAttrs; // undefined = defer to DOM_VALUE_ATTRS
   let extractFamily; // undefined = defer to CACHE_EXTRACT_FAMILY
 
   // Validate + parse the output-file surface once, up front, so an invalid
@@ -213,6 +214,10 @@ export function parseCliFlags() {
       extractFamily = true;
     } else if (argv[i] === '--no-extract-family') {
       extractFamily = false;
+    } else if (argv[i] === '--value-attrs') {
+      valueAttrs = true;
+    } else if (argv[i] === '--no-value-attrs') {
+      valueAttrs = false;
     } else if (argv[i] === '--obey-robots') {
       obeyRobots = true;
     } else if (argv[i] === '--raw' || argv[i] === '--ignore-augmentations') {
@@ -222,7 +227,7 @@ export function parseCliFlags() {
     }
   }
 
-  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily };
+  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily, valueAttrs };
 }
 
 /**
@@ -232,7 +237,7 @@ export function parseCliFlags() {
  * @param {boolean} ignoreAugmentations - ignore augmentations from CLI flags
  * @returns {Object} Operation options
  */
-export function getOperationOptions(mode, annotate = false, ignoreAugmentations = false, quiet = false, extractFamily = undefined) {
+export function getOperationOptions(mode, annotate = false, ignoreAugmentations = false, quiet = false, extractFamily = undefined, valueAttrs = undefined) {
   const temperature = parseFloat(process.env.AI_TEMPERATURE || '0');
 
   if (isNaN(temperature) || temperature < 0 || temperature > 2) {
@@ -245,6 +250,7 @@ export function getOperationOptions(mode, annotate = false, ignoreAugmentations 
 
   const options = { temperature, mode, annotate, ignoreAugmentations, quiet };
   if (extractFamily !== undefined) options.extractFamily = extractFamily;
+  if (valueAttrs !== undefined) options.valueAttrs = valueAttrs;
   return options;
 }
 
@@ -485,6 +491,9 @@ function printUsage(stream = process.stdout) {
     '  --extract-family             Share extract page-maps across URLs of one layout family (/item/123 ~ /item/456); overrides CACHE_EXTRACT_FAMILY',
     '  --no-extract-family          Disable layout families even if CACHE_EXTRACT_FAMILY=1 [default: off]',
     '  CACHE_EXTRACT_FAMILY=1       Enable layout families via env (daemon: set in the daemon env)',
+    '  --value-attrs                Keep value-bearing attrs in the DOM view (datetime, value, aria-valuenow/text, up to 10 data-* <=200 chars/element) so timestamps/prices in attributes are readable by the LLM; costs extra prompt tokens [default: off]',
+    '  --no-value-attrs             Disable even if DOM_VALUE_ATTRS=1',
+    '  DOM_VALUE_ATTRS=1            Enable value attrs via env (daemon: set in the daemon env)',
     '  --quiet, -q                  Suppress per-instruction progress feedback on stderr',
     '  ANNOTATED_SCREENSHOTS_ON_FAILURE=true  Auto-capture on action failure',
     '',
@@ -494,6 +503,7 @@ function printUsage(stream = process.stdout) {
     '  -a                            - annotated screenshot → /tmp/ibr-dom-annotated.png',
     '  -d <N>                        - depth limit (dom mode only)',
     '  -s <selector>                 - scope to CSS selector subtree (dom mode only)',
+    '  --value-attrs                 - keep datetime/value/data-* attrs (dom mode only)',
     '',
     'Examples:',
     '',
@@ -641,9 +651,9 @@ async function run() {
     // it. An invalid --output-format surfaces here as a CONFIG_ERROR.
     const savedArgv = process.argv;
     process.argv = ['node', 'src/index.js', ...effectiveArgv.slice(2)];
-    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily;
+    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily, valueAttrs;
     try {
-      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily } = parseCliFlags());
+      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily, valueAttrs } = parseCliFlags());
     } catch (err) {
       process.argv = savedArgv;
       const cliError = ensureCliError(err, 'CONFIG_ERROR');
@@ -843,7 +853,7 @@ async function run() {
     let operationOptions;
     try {
       browserConfig = getBrowserConfig(interactive);
-      operationOptions = getOperationOptions(mode, annotate, ignoreAugmentations, quiet, extractFamily);
+      operationOptions = getOperationOptions(mode, annotate, ignoreAugmentations, quiet, extractFamily, valueAttrs);
     } catch (err) {
       logger.error(err.message);
       emitStructuredError(ensureCliError(err, 'CONFIG_ERROR'));

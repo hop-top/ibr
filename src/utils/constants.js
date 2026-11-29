@@ -37,3 +37,10 @@ export const DIALOG_DEFAULT_PROMPT_TEXT = process.env.DIALOG_DEFAULT_PROMPT_TEXT
 export const STANDARD_INTERACTIVE_TAGS =
   ['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY', 'DETAILS'];
 export const PSEUDO_BUTTON_TEXT_MAX_LENGTH = 80;
+
+// Value-bearing attributes kept by the DOM simplifier when --value-attrs /
+// DOM_VALUE_ATTRS is on. Fixed names first (match priority order), then
+// data-* (sorted, capped per element, long values skipped).
+export const VALUE_ATTRS = ['datetime', 'value', 'aria-valuenow', 'aria-valuetext'];
+export const VALUE_ATTR_DATA_MAX = 10;
+export const VALUE_ATTR_MAX_LENGTH = 200;

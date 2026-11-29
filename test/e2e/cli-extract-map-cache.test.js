@@ -373,3 +373,79 @@ describe.skipIf(process.platform === 'win32')('cli extract layout family (story 
     }
   }, 90000);
 });
+
+// Value-bearing attributes (--value-attrs): <time datetime> values map and replay.
+// x indexes in timestamps.html: HTML0 HEAD1 META2 TITLE3 BODY4 H1=5 TIME=6.
+const TS_EXTRACT = JSON.stringify([
+  { title: 'Release notes', posted: '2026-05-01T10:00:00Z', _x: { title: 5, posted: 6 } },
+]);
+
+describe.skipIf(process.platform === 'win32')('cli extract page-map cache, value attrs (story 075)', () => {
+  let web;
+  let tmp;
+
+  beforeAll(async () => { web = await startStaticServer(); }, 15000);
+  afterAll(async () => { await web.close(); });
+
+  async function run(label, responses, args) {
+    const ai = await startFakeAIServerE2E(responses);
+    const statsPath = resolve(tmp, `${label}-stats.json`);
+    const outPath = resolve(tmp, `${label}-out.json`);
+    try {
+      const prompt = `url: ${web.baseUrl}/timestamps.html\ninstructions:\n  - extract the title and posted datetime\n`;
+      const r = await runIbr(
+        ['--mode', 'dom', ...args, '--stats-json', statsPath, '-o', outPath],
+        {
+          ...BASE_ENV,
+          OPENAI_API_KEY: 'test-key',
+          OPENAI_BASE_URL: ai.baseUrl,
+          CACHE_ENABLED: 'true',
+          CACHE_DIR: resolve(tmp, 'cache'),
+        },
+        prompt,
+      );
+      expectExitOk(r);
+      return {
+        stats: JSON.parse(await readFile(statsPath, 'utf8')),
+        output: await readFile(outPath, 'utf8'),
+      };
+    } finally {
+      await ai.close();
+    }
+  }
+
+  const plan = () => JSON.stringify({
+    url: `${web.baseUrl}/timestamps.html`,
+    instructions: [{ name: 'extract', prompt: 'get the title and posted datetime' }],
+  });
+
+  it('--value-attrs: ISO datetime extracted, map created, warm run replays attr with no LLM call', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-valattrs-'));
+    try {
+      const cold = await run('cold', [plan(), TS_EXTRACT], ['--value-attrs']);
+      expect(cold.output).toContain('2026-05-01T10:00:00Z');
+      expect(cold.stats.map_created).toBeGreaterThanOrEqual(1);
+
+      const warm = await run('warm', [plan()], ['--value-attrs']);
+      expect(warm.stats.map_reused).toBeGreaterThanOrEqual(1);
+      expect(warm.stats.map_created).toBe(0);
+      expect(warm.output).toBe(cold.output);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
+
+  it('without --value-attrs the live DOM still resolves the datetime source: map created and replayed', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-valattrs-off-'));
+    try {
+      const cold = await run('cold', [plan(), TS_EXTRACT], []);
+      expect(cold.stats.map_created).toBeGreaterThanOrEqual(1);
+      const warm = await run('warm', [plan()], []);
+      expect(warm.stats.map_reused).toBeGreaterThanOrEqual(1);
+      expect(warm.output).toBe(cold.output);
+      expect(warm.output).toContain('2026-05-01T10:00:00Z');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
+});

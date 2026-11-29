@@ -15,12 +15,19 @@ better with ARIA, DOM, or heuristic auto-selection.
   misleading.
 - As a CLI user, I keep `--mode auto` when I want ibr to choose per page.
 
+- As a CLI user, I pass `--value-attrs` (or `DOM_VALUE_ATTRS=1`) when values
+  live only in attributes (`<time datetime>`, `<input value>`, `data-*`), at the
+  cost of more prompt tokens.
+
 ## Acceptance Criteria
 
 - `--mode aria` forces ARIA mode when an ARIA snapshot is available.
 - `--mode dom` forces DOM simplification mode.
 - `--mode auto` uses runtime heuristics to select the representation.
 - Invalid `--mode` values exit non-zero with a descriptive usage error.
+- `--value-attrs` keeps `datetime`, `value`, `aria-valuenow`, `aria-valuetext`
+  and up to 10 `data-*` (<=200 chars) in the DOM view; default off;
+  `--no-value-attrs` overrides the env var.
 - Logs identify the chosen mode and the reason when auto-selection is used.
 
 ## E2E Coverage

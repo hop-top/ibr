@@ -264,4 +264,38 @@ describe('extract cache key text (stable across LLM-rewritten instructions)', ()
     expect(a.family).toEqual(b.family);
     expect(a.family.length).toBeGreaterThan(0);
   });
+
+  describe('source resolution reads the live DOM', () => {
+    const HTML_T = '<html><head></head><body><h1>Title A</h1><time datetime="2026-05-01T10:00:00Z">2 days ago</time></body></html>';
+    // xpaths: HTML0 HEAD1 BODY2 H1=3 TIME=4
+    const RESP = JSON.stringify([{ title: 'Title A', posted: '2026-05-01T10:00:00Z', _x: { title: 3, posted: 4 } }]);
+
+    it('simplifier option OFF: datetime (absent from simplified tree) resolves via live attrs -> {xpath, attr}', async () => {
+      const { cm } = setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(RESP));
+      const page = makePage(HTML_T, () => []);
+      const base = page.evaluate.getMockImplementation();
+      page.evaluate.mockImplementation(async (fn, arg) => {
+        if (arg && arg.list) {
+          return arg.list.map(([x]) => x === 4
+            ? [4, { own: '2 days ago', text: '2 days ago', attrs: { datetime: '2026-05-01T10:00:00Z' } }]
+            : [3, { own: 'Title A', text: 'Title A', attrs: {} }]);
+        }
+        return base(fn, arg);
+      });
+      const ops = new Operations(makeCtx(page));
+      expect(ops.valueAttrs).toBe(false);
+      await ops.executeTask(TASK);
+      const [, , entry] = cm.set.mock.calls[0];
+      expect(entry.schema.items).toEqual([{ title: '/HTML/BODY/H1', posted: { xpath: '/HTML/BODY/TIME', attr: 'datetime' } }]);
+    });
+
+    it('no live DOM (evaluate unusable): falls back to simplified tree, so datetime has no source -> no map', async () => {
+      const { cm } = setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(RESP));
+      const ops = new Operations(makeCtx(makePage(HTML_T, () => [])));
+      await ops.executeTask(TASK);
+      expect(cm.set).not.toHaveBeenCalled();
+    });
+  });
 });

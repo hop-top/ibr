@@ -309,6 +309,35 @@ describe('extract map utils', () => {
     expect(buildExtractMap([{ a: 'nope' }], [{ a: 1 }], xp, tree)).toBeNull();
   });
 
+  it('buildExtractMap: value attrs match after text and base attrs; data-* sorted', () => {
+    const tree = { x: 0, n: 'HTML', t: '', a: {}, c: [
+      { x: 1, n: 'TIME', t: '2 days ago', a: { datetime: '2026-05-01T10:00:00Z' }, c: [] },
+      { x: 2, n: 'DIV', t: '', a: { 'data-b': '5', 'data-a': '5', value: '7' }, c: [] },
+      { x: 3, n: 'TIME', t: '2026-05-01', a: { datetime: '2026-05-01' }, c: [] },
+    ] };
+    const xp = ['/HTML', '/HTML/TIME[1]', '/HTML/DIV', '/HTML/TIME[2]'];
+    const m = buildExtractMap([{ t: '2026-05-01T10:00:00Z', p: '5', v: '7', same: '2026-05-01' }],
+      [{ t: 1, p: 2, v: 2, same: 3 }], xp, tree);
+    expect(m.items[0].t).toEqual({ xpath: '/HTML/TIME[1]', attr: 'datetime' });
+    expect(m.items[0].p).toEqual({ xpath: '/HTML/DIV', attr: 'data-a' });
+    expect(m.items[0].v).toEqual({ xpath: '/HTML/DIV', attr: 'value' });
+    expect(m.items[0].same).toBe('/HTML/TIME[2]'); // own text wins
+  });
+
+  it('buildExtractMap: live-DOM attrs preferred over the simplified tree; tree is the fallback', () => {
+    const tree = { x: 0, n: 'HTML', t: '', a: {}, c: [
+      { x: 1, n: 'TIME', t: '2 days ago', a: {}, c: [] },
+      { x: 2, n: 'P', t: 'Hello', a: {}, c: [] },
+    ] };
+    const xp = ['/HTML', '/HTML/TIME', '/HTML/P'];
+    const live = new Map([[1, { own: '2 days ago', text: '2 days ago', attrs: { datetime: '2026-05-01' } }]]);
+    const items = [{ t: '2026-05-01', h: 'Hello' }];
+    const refs = [{ t: 1, h: 2 }];
+    expect(buildExtractMap(items, refs, xp, tree)).toBeNull(); // tree alone: no source
+    const m = buildExtractMap(items, refs, xp, tree, live);
+    expect(m.items[0]).toEqual({ t: { xpath: '/HTML/TIME', attr: 'datetime' }, h: '/HTML/P' }); // P: tree fallback
+  });
+
   it('buildExtractMap returns null when any field lacks a valid ref', () => {
     const xp = ['/HTML', '/HTML/BODY'];
     expect(buildExtractMap([{ a: '1', b: '2' }], [{ a: 1 }], xp)).toBeNull();
