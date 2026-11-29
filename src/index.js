@@ -342,6 +342,19 @@ function statsFlagError() {
 }
 
 /**
+ * Route every logger console level to stderr. winston's Console transport
+ * writes to stdout by default; `--stats-json -` needs stdout to carry the
+ * stats JSON alone. Known remaining stdout writer: the interactive
+ * wait-for-human readline prompt (only with human hand-off steps).
+ */
+export function routeLogsToStderr() {
+  const levels = { error: true, warn: true, info: true, http: true, debug: true };
+  for (const t of logger.transports || []) {
+    if (t.name === 'console') t.stderrLevels = levels;
+  }
+}
+
+/**
  * Write the machine-readable run stats (schemaVersion 1) to cfg.path, or to
  * stdout when cfg.path is "-". Shape is documented in README "Run stats".
  *
@@ -625,6 +638,7 @@ async function run() {
       process.exit(1);
     }
     process.argv = savedArgv;
+    if (stats && stats.path === '-') routeLogsToStderr();
 
     // The prompt is the first remaining positional argument
     let prompt = args[0];
