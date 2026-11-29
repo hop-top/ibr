@@ -1,0 +1,234 @@
+{
+  "meta": {
+    "date": "2026-11-29T12:12:51.884Z",
+    "node": "v26.12.1",
+    "model": "flint:latest",
+    "ibrDir": "ibr-baseline-85cbfb4"
+  },
+  "scenarios": {
+    "baseline-cold": [
+      {
+        "step": "detail",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 23820,
+        "tokenUsage": null,
+        "cache": null,
+        "map_created": null,
+        "map_reused": null,
+        "map_family_reused": null,
+        "output": [
+          [
+            "Standards",
+            "https://xkcd.com/927/"
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 3790,
+          "completion": 2311
+        }
+      },
+      {
+        "step": "list",
+        "url": "https://quotes.toscrape.com/page/1/",
+        "exit": 0,
+        "ms": 32444,
+        "tokenUsage": null,
+        "cache": null,
+        "map_created": null,
+        "map_reused": null,
+        "map_family_reused": null,
+        "output": [
+          [
+            {
+              "text": "“The world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“It is our choices, Harry, that show what we truly are, far more than our abilities.”",
+              "author": "J.K. Rowling"
+            },
+            {
+              "text": "“There are only two ways to live your life. One is as though nothing is a miracle. The other is as though everything is a miracle.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“The person, be it gentleman or lady, who has not pleasure in a good novel, must be intolerably stupid.”",
+              "author": "Jane Austen"
+            },
+            {
+              "text": "“Imperfection is beauty, madness is genius and it's better to be absolutely ridiculous than absolutely boring.”",
+              "author": "Marilyn Monroe"
+            },
+            {
+              "text": "“Try not to become a man of success. Rather become a man of value.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“It is better to be hated for what you are than to be loved for what you are not.”",
+              "author": "André Gide"
+            },
+            {
+              "text": "“I have not failed. I've just found 10,000 ways that won't work.”",
+              "author": "Thomas A. Edison"
+            },
+            {
+              "text": "“A woman is like a tea bag; you never know how strong it is until it's in hot water.”",
+              "author": "Eleanor Roosevelt"
+            },
+            {
+              "text": "“A day without sunshine is like, you know, night.”",
+              "author": "Steve Martin"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 4578,
+          "completion": 3385
+        }
+      },
+      {
+        "step": "hn",
+        "url": "https://news.ycombinator.com/news",
+        "exit": 0,
+        "ms": 119873,
+        "tokenUsage": null,
+        "cache": null,
+        "map_created": null,
+        "map_reused": null,
+        "map_family_reused": null,
+        "output": [
+          [
+            {
+              "title": "Google Antigravity ACP using \"custom-agent\" consumes 4x quota per token",
+              "points": "73 points"
+            },
+            {
+              "title": "FP64 Is All You Want, INT8 Is All You Need, FP4/6/8 Is All You Have",
+              "points": "113 points"
+            },
+            {
+              "title": "Attention Kmart shoppers – music played over the store PA",
+              "points": "330 points"
+            },
+            {
+              "title": "Get a Cable Modem Go to Jail (1999)",
+              "points": "40 points"
+            },
+            {
+              "title": "'Enormous fear': Scientist shares arrest by ICE despite pristine paper trail",
+              "points": "153 points"
+            },
+            {
+              "title": "Vernor Vinge: The curse of the mummy's tomb (1992)",
+              "points": "19 points"
+            },
+            {
+              "title": "The M-Vave FM-1 FM Synthesizer and the Success of Open Source",
+              "points": "69 points"
+            },
+            {
+              "title": "Elephant in the Server Room: >50% of WordPress Sites Run PHP That's EOL by Jan",
+              "points": "166 points"
+            },
+            {
+              "title": "Optimizing Rustc's next trait solver",
+              "points": "153 points"
+            },
+            {
+              "title": "PocketBase has moved off GitHub",
+              "points": "347 points"
+            },
+            {
+              "title": "Show HN: I made a tiny live replica of SFO",
+              "points": "489 points"
+            },
+            {
+              "title": "Gmail \"Send as\" ends January 2027",
+              "points": "467 points"
+            },
+            {
+              "title": "Beating Floating Point at Its Own Game: Posit Arithmetic [pdf]",
+              "points": "62 points"
+            },
+            {
+              "title": "Domes",
+              "points": "4 points"
+            },
+            {
+              "title": "Silently degrading the model's capabilities is sabotage",
+              "points": "878 points"
+            },
+            {
+              "title": "Guitar Hero, but for Hand Bells",
+              "points": "43 points"
+            },
+            {
+              "title": "Show HN: RK3588 QEMU emulator running unmodified Armbian images",
+              "points": "38 points"
+            },
+            {
+              "title": "Computer Disease (2020)",
+              "points": "244 points"
+            },
+            {
+              "title": "Audible removes download option for purchased audiobooks",
+              "points": "1368 points"
+            },
+            {
+              "title": "The importance of understanding what the fuck is going on",
+              "points": "443 points"
+            },
+            {
+              "title": "Hacker Laws",
+              "points": "60 points"
+            },
+            {
+              "title": "The Rise of Low Precision Floating Point",
+              "points": "46 points"
+            },
+            {
+              "title": "Lua as a Query Language",
+              "points": "84 points"
+            },
+            {
+              "title": "Doug Lea's Malloc",
+              "points": "43 points"
+            },
+            {
+              "title": "Decoding the Sound of Golf Club Tags",
+              "points": "13 points"
+            },
+            {
+              "title": "The Engineering of Smartphone Cameras",
+              "points": "51 points"
+            },
+            {
+              "title": "What Changes When You Upgrade from PostgreSQL 18 to 19",
+              "points": "116 points"
+            },
+            {
+              "title": "Show HN: Archive95, an independent archive of the early web",
+              "points": "125 points"
+            },
+            {
+              "title": "Conductive Dyes Could Turn Hair into EEG Electrodes",
+              "points": "62 points"
+            },
+            {
+              "title": "Tilapia are multi-jawed monsters",
+              "points": "99 points"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 15668,
+          "completion": 12633
+        }
+      }
+    ]
+  }
+}
