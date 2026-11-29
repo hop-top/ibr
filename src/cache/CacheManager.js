@@ -9,6 +9,7 @@ import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
 import logger from '../utils/logger.js';
+import { inferUrlPattern } from './CacheUtils.js';
 
 const CACHE_ENABLED = process.env.CACHE_ENABLED !== 'false';
 const MAX_FAILURES = parseInt(process.env.CACHE_MAX_FAILURES || '3');
@@ -84,6 +85,55 @@ export class CacheManager {
   generateKey(url, prompt, type) {
     const normalized = `${this._normalizeUrl(url)}:${type}:${this._normalizePrompt(prompt)}`;
     return crypto.createHash('sha256').update(normalized).digest('hex');
+  }
+
+  /**
+   * Layout-family key (extract maps shared across ids): origin + inferred URL
+   * pattern + prompt + layout signature. The signature is part of the key, so
+   * each layout of a family has its own entry (no overwrite thrash).
+   * Null when the URL has no wildcard segment or no signature is given.
+   */
+  generateFamilyKey(url, prompt, layoutSig) {
+    const pattern = inferUrlPattern(url);
+    if (!pattern || !layoutSig) return null;
+    const normalized = `${pattern}:extract-family:${this._normalizePrompt(prompt)}:${layoutSig}`;
+    return crypto.createHash('sha256').update(normalized).digest('hex');
+  }
+
+  /** Inferred family URL pattern, or null. */
+  familyPattern(url) {
+    return inferUrlPattern(url);
+  }
+
+  /** Normalized URL identity (origin+path, no query/fragment/trailing slash). */
+  urlIdentity(url) {
+    return this._normalizeUrl(url);
+  }
+
+  /**
+   * Shallow-merge `patch` into entry.metadata (one level deep for object
+   * values, e.g. { family: { verified: true } }).
+   */
+  async updateMetadata(type, cacheKey, patch) {
+    if (!this.enabled || !this.initialized) return;
+    try {
+      const entry = await this.get(type, cacheKey);
+      if (!entry) return;
+      for (const [k, v] of Object.entries(patch)) {
+        entry.metadata[k] = v && typeof v === 'object' && !Array.isArray(v)
+          ? { ...(entry.metadata[k] || {}), ...v }
+          : v;
+      }
+      await fs.writeFile(path.join(this.cacheDir, type, `${cacheKey}.json`), JSON.stringify(entry, null, 2));
+    } catch (error) {
+      logger.debug('Failed to update cache metadata', { error: error.message });
+    }
+  }
+
+  /** Delete an entry. */
+  async invalidate(type, cacheKey) {
+    if (!this.enabled || !this.initialized) return;
+    await this._delete(type, cacheKey);
   }
 
   /**

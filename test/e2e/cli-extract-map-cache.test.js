@@ -224,3 +224,129 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list 
     }
   }, 90000);
 });
+
+// Layout families (opt-in): /item/N pages share one layout; /item/4 differs.
+// x indexes: HTML0 HEAD1 META2 TITLE3 BODY4 H1=5 SPAN#price=6 SPAN#rating=7
+// (item-wide adds DIV=6, so price=7).
+const itemExtract = (title, price, px = 6) => JSON.stringify([
+  { title, price, _x: { title: 5, price: px } },
+]);
+
+describe.skipIf(process.platform === 'win32')('cli extract layout family (story 075)', () => {
+  const routes = {
+    '/item/1': 'item-a.html',
+    '/item/2': 'item-b.html',
+    '/item/3': 'item-c.html',
+    '/item/4': 'item-wide.html',
+  };
+  let web;
+  let tmp;
+
+  beforeAll(async () => {
+    web = await startStaticServer({ routes });
+  }, 15000);
+
+  afterAll(async () => {
+    await web.close();
+  });
+
+  async function run(label, id, responses, { args = [], env = {} } = {}) {
+    const ai = await startFakeAIServerE2E(responses);
+    const statsPath = resolve(tmp, `${label}-stats.json`);
+    const outPath = resolve(tmp, `${label}-out.json`);
+    try {
+      const prompt =
+        `url: ${web.baseUrl}/item/${id}\ninstructions:\n  - extract the title and price\n`;
+      const r = await runIbr(
+        ['--mode', 'dom', '--stats-json', statsPath, '-o', outPath, ...args],
+        {
+          ...BASE_ENV,
+          OPENAI_API_KEY: 'test-key',
+          OPENAI_BASE_URL: ai.baseUrl,
+          CACHE_ENABLED: 'true',
+          CACHE_DIR: resolve(tmp, 'cache'),
+          CACHE_EXTRACT_FAMILY: '',
+          ...env,
+        },
+        prompt,
+      );
+      expectExitOk(r);
+      return {
+        stats: JSON.parse(await readFile(statsPath, 'utf8')),
+        output: await readFile(outPath, 'utf8'),
+      };
+    } finally {
+      await ai.close();
+    }
+  }
+
+  const plan = (id) => JSON.stringify({
+    url: `${web.baseUrl}/item/${id}`,
+    instructions: [{ name: 'extract', prompt: 'get the title and price' }],
+  });
+
+  it('create, probation, verified reuse; flag off and other layout use the LLM', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-family-'));
+    const on = { args: ['--extract-family'] };
+    try {
+      const one = await run('one', 1, [plan(1), itemExtract('Gadget One', '$1.00')], on);
+      expect(one.stats.map_created).toBe(1);
+      expect(one.stats.map_family_reused).toBe(0);
+
+      // Probation: replay + LLM, compared; no reuse counted.
+      const two = await run('two', 2, [plan(2), itemExtract('Gadget Two', '$2.00')], on);
+      expect(two.stats.map_reused).toBe(0);
+      expect(two.stats.map_family_reused).toBe(0);
+      expect(two.output).toContain('Gadget Two');
+
+      // Verified: only the plan is queued; an extract LLM call would 500.
+      const three = await run('three', 3, [plan(3)], on);
+      expect(three.stats.map_reused).toBe(1);
+      expect(three.stats.map_family_reused).toBe(1);
+      expect(three.stats.map_created).toBe(0);
+      expect(three.output).toContain('Gadget Three');
+      expect(three.output).toContain('$3.00');
+      expect(three.output).not.toContain('_x');
+
+      // Flag off (flag overrides env): LLM required, no family reuse.
+      const off = await run('off', 3, [plan(3), itemExtract('Gadget Three', '$3.00')],
+        { args: ['--no-extract-family'], env: { CACHE_EXTRACT_FAMILY: '1' } });
+      expect(off.stats.map_family_reused).toBe(0);
+      expect(off.stats.map_created).toBe(1);
+
+      // Different layout, same URL pattern: signature differs => LLM.
+      const wide = await run('wide', 4, [plan(4), itemExtract('Gadget Wide', '$4.00', 7)], on);
+      expect(wide.stats.map_family_reused).toBe(0);
+      expect(wide.stats.map_created).toBe(1);
+      expect(wide.output).toContain('Gadget Wide');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 180000);
+
+  it('env CACHE_EXTRACT_FAMILY=1 enables families without the flag', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-family-'));
+    const env = { env: { CACHE_EXTRACT_FAMILY: '1' } };
+    try {
+      await run('one', 1, [plan(1), itemExtract('Gadget One', '$1.00')], env);
+      await run('two', 2, [plan(2), itemExtract('Gadget Two', '$2.00')], env);
+      const three = await run('three', 3, [plan(3)], env);
+      expect(three.stats.map_family_reused).toBe(1);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 120000);
+
+  it('default (no flag, no env): /item/2 does not reuse /item/1', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-family-'));
+    try {
+      await run('one', 1, [plan(1), itemExtract('Gadget One', '$1.00')]);
+      const two = await run('two', 2, [plan(2), itemExtract('Gadget Two', '$2.00')]);
+      expect(two.stats.map_reused).toBe(0);
+      expect(two.stats.map_family_reused).toBe(0);
+      expect(two.stats.map_created).toBe(1);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
+});
