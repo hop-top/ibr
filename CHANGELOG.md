@@ -264,6 +264,12 @@ automatically. Use `--mode aria` to force ARIA if you prefer to override.
 
 ---
 
+### Fixed
+
+- Extract map cache key built from the original task text + extract-step
+  ordinal instead of the LLM-rewritten instruction; paraphrase between runs no
+  longer causes a warm miss and map rebuild.
+
 ## Earlier history
 
 Pre-CHANGELOG. See `git log` for full commit history.

@@ -218,3 +218,50 @@ describe('Operations extract page-map cache (dom mode)', () => {
     });
   });
 });
+
+describe('extract cache key text (stable across LLM-rewritten instructions)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const keyTexts = async (userText, instructions, url = 'https://example.com/p') => {
+    const { cm } = setupCache();
+    cm.generateFamilyKey = vi.fn().mockReturnValue(null);
+    generateAIResponse
+      .mockResolvedValueOnce(aiResp(JSON.stringify({ url, instructions })))
+      .mockResolvedValue(aiResp(JSON.stringify([{ title: 'A' }])));
+    const ops = new Operations(makeCtx(makePage(HTML, () => [])), { extractFamily: true });
+    const task = await ops.parseTaskDescription(userText);
+    await ops.executeTask(task);
+    return {
+      exact: cm.generateKey.mock.calls.filter(c => c[2] === 'extract').map(c => c[1]),
+      family: cm.generateFamilyKey.mock.calls.map(c => c[1]),
+    };
+  };
+  const ex = (prompt) => ({ name: 'extract', prompt });
+
+  it('same user text, different rewritten prompt => same key text', async () => {
+    const user = 'url: https://example.com/p\ninstructions:\n  - extract the title';
+    const a = await keyTexts(user, [ex('Extract the title')]);
+    const b = await keyTexts(user, [ex('the title')]);
+    expect(a.exact).toEqual(b.exact);
+    expect(a.exact[0]).not.toContain('Extract the title');
+  });
+
+  it('different user text => different key text', async () => {
+    const a = await keyTexts('url: https://example.com/p\n- extract the title', [ex('t')]);
+    const b = await keyTexts('url: https://example.com/p\n- extract the price', [ex('t')]);
+    expect(a.exact).not.toEqual(b.exact);
+  });
+
+  it('different extract step => different key text', async () => {
+    const r = await keyTexts('url: https://example.com/p\n- extract title\n- extract price', [ex('a'), ex('b')]);
+    expect(r.exact).toHaveLength(2);
+    expect(r.exact[0]).not.toBe(r.exact[1]);
+  });
+
+  it('family key text: same across ids, follows the same rule', async () => {
+    const a = await keyTexts('url: https://example.com/item/1\n- extract title', [ex('Extract title')], 'https://example.com/item/1');
+    const b = await keyTexts('url: https://example.com/item/2\n- extract title', [ex('title')], 'https://example.com/item/2');
+    expect(a.family).toEqual(b.family);
+    expect(a.family.length).toBeGreaterThan(0);
+  });
+});

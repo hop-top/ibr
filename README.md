@@ -1333,7 +1333,7 @@ its top-level `tokenUsage` is unchanged. Existing fields are never removed or re
 
 In DOM mode, an `extract` instruction asks the model for per-field source refs
 (`_x`, stripped from output). ibr stores them as a map `{ field: xpath }` per
-item, keyed by URL + prompt + a text-free structural DOM signature. On the next
+item, keyed by URL + your original task text + extract-step ordinal (the model's rewritten instruction is not used, so paraphrase cannot change the key) + a text-free structural DOM signature. On the next
 run the xpaths are read from the live page with no LLM call (`tokenUsage` 0 for
 that step, `map_reused` +1, `cache.hits` +1). If the layout drifted, a selector
 misses, or a value is empty, ibr falls back to the LLM and re-creates the map

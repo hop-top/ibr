@@ -395,6 +395,7 @@ export class Operations {
 
     async executeTask(taskDescription) {
         this.executionIndex = 0;
+        this.extractOrdinal = 0;
         logger.info('Executing task', {
             url: taskDescription.url,
             instructionCount: taskDescription.instructions.length
@@ -516,6 +517,10 @@ export class Operations {
                 'Pass a non-empty string prompt, e.g.: "url: https://example.com\\ninstructions:\\n  - click the login button"'
             );
         }
+
+        // Original user text: stable across runs (the parsed instruction
+        // prompts are LLM-rewritten and drift). Basis of extract cache keys.
+        this.taskText = text;
 
         logger.info('Parsing task description', {
             inputLength: text.length,
@@ -712,6 +717,23 @@ export class Operations {
         }
     }
 
+    /**
+     * Cache-key text for the next extract step: the user's original task text
+     * (URL masked so family keys span ids) + extract-step ordinal. Falls back
+     * to the parsed instruction prompt when no original text is known
+     * (executeTask called without parseTaskDescription).
+     */
+    #extractKeyText(instructionPrompt) {
+        const ordinal = this.extractOrdinal ?? 0;
+        this.extractOrdinal = ordinal + 1;
+        if (!this.taskText) return instructionPrompt;
+        let text = this.taskText;
+        for (const u of new Set([this.url, this.url?.replace(/\/$/, '')])) {
+            if (u) text = text.split(u).join('<url>');
+        }
+        return `${text}\n#extract-step-${ordinal}`;
+    }
+
     async #extractInstruction(instruction) {
         const context = createErrorContext('extract instruction', {
             instructionIndex: this.executionIndex,
@@ -724,6 +746,8 @@ export class Operations {
             await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
 
             this.#resetVisualRepresentation();
+
+            const keyText = this.#extractKeyText(instruction.prompt);
 
             let extract;
             let response;
@@ -745,15 +769,15 @@ export class Operations {
                 // the live DOM before paying for an LLM call.
                 const mapCache = !isAria && domTree
                     ? {
-                        key: this.cacheManager.generateKey(this.url, instruction.prompt, 'extract'),
+                        key: this.cacheManager.generateKey(this.url, keyText, 'extract'),
                         sig: createStructuralSignature(domTree),
                         sigRows: createRowTolerantSignature(domTree)
                     }
                     : null;
                 if (mapCache && this.extractFamily) {
                     mapCache.familyKeys = {
-                        items: this.cacheManager.generateFamilyKey(this.url, instruction.prompt, mapCache.sig),
-                        list: this.cacheManager.generateFamilyKey(this.url, instruction.prompt, mapCache.sigRows)
+                        items: this.cacheManager.generateFamilyKey(this.url, keyText, mapCache.sig),
+                        list: this.cacheManager.generateFamilyKey(this.url, keyText, mapCache.sigRows)
                     };
                 }
 
