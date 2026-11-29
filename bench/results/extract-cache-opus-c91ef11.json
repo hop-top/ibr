@@ -1,0 +1,475 @@
+{
+  "meta": {
+    "date": "2026-11-29T19:58:52.741Z",
+    "node": "v26.12.1",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "maxRuns": 10,
+    "ibrDir": "ibr-chore-bench-frontier-host"
+  },
+  "scenarios": {
+    "same-url": [
+      {
+        "step": "cold",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 10049,
+        "tokenUsage": {
+          "prompt": 12420,
+          "completion": 132,
+          "total": 12552
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 2,
+          "created": 2
+        },
+        "map_created": 2,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "title": "Standards"
+            }
+          ],
+          [
+            {
+              "permanent_link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 3,
+          "prompt": 12420,
+          "completion": 132
+        }
+      },
+      {
+        "step": "warm1",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 7272,
+        "tokenUsage": {
+          "prompt": 888,
+          "completion": 70,
+          "total": 958
+        },
+        "cache": {
+          "hits": 2,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 2,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "title": "Standards"
+            }
+          ],
+          [
+            {
+              "permanent_link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 888,
+          "completion": 70
+        }
+      },
+      {
+        "step": "warm2",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 9668,
+        "tokenUsage": {
+          "prompt": 888,
+          "completion": 66,
+          "total": 954
+        },
+        "cache": {
+          "hits": 2,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 2,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "title": "Standards"
+            }
+          ],
+          [
+            {
+              "permanent_link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 888,
+          "completion": 66
+        }
+      },
+      {
+        "step": "warm3",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 10102,
+        "tokenUsage": {
+          "prompt": 888,
+          "completion": 70,
+          "total": 958
+        },
+        "cache": {
+          "hits": 2,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 2,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "title": "Standards"
+            }
+          ],
+          [
+            {
+              "permanent_link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 888,
+          "completion": 70
+        }
+      }
+    ],
+    "list": [
+      {
+        "step": "cold",
+        "url": "https://quotes.toscrape.com/page/1/",
+        "exit": 0,
+        "ms": 11709,
+        "tokenUsage": {
+          "prompt": 7026,
+          "completion": 678,
+          "total": 7704
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 1,
+          "created": 1
+        },
+        "map_created": 1,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "text": "“The world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“It is our choices, Harry, that show what we truly are, far more than our abilities.”",
+              "author": "J.K. Rowling"
+            },
+            {
+              "text": "“There are only two ways to live your life. One is as though nothing is a miracle. The other is as though everything is a miracle.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“The person, be it gentleman or lady, who has not pleasure in a good novel, must be intolerably stupid.”",
+              "author": "Jane Austen"
+            },
+            {
+              "text": "“Imperfection is beauty, madness is genius and it's better to be absolutely ridiculous than absolutely boring.”",
+              "author": "Marilyn Monroe"
+            },
+            {
+              "text": "“Try not to become a man of success. Rather become a man of value.”",
+              "author": "Albert Einstein"
+            },
+            {
+              "text": "“It is better to be hated for what you are than to be loved for what you are not.”",
+              "author": "André Gide"
+            },
+            {
+              "text": "“I have not failed. I've just found 10,000 ways that won't work.”",
+              "author": "Thomas A. Edison"
+            },
+            {
+              "text": "“A woman is like a tea bag; you never know how strong it is until it's in hot water.”",
+              "author": "Eleanor Roosevelt"
+            },
+            {
+              "text": "“A day without sunshine is like, you know, night.”",
+              "author": "Steve Martin"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 7026,
+          "completion": 678
+        }
+      },
+      {
+        "step": "warm1",
+        "url": "https://quotes.toscrape.com/page/1/",
+        "exit": 0,
+        "ms": 10981,
+        "tokenUsage": {
+          "prompt": 891,
+          "completion": 57,
+          "total": 948
+        },
+        "cache": {
+          "hits": 1,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 1,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "author": "Albert Einstein",
+              "text": "“The world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.”"
+            },
+            {
+              "author": "J.K. Rowling",
+              "text": "“It is our choices, Harry, that show what we truly are, far more than our abilities.”"
+            },
+            {
+              "author": "Albert Einstein",
+              "text": "“There are only two ways to live your life. One is as though nothing is a miracle. The other is as though everything is a miracle.”"
+            },
+            {
+              "author": "Jane Austen",
+              "text": "“The person, be it gentleman or lady, who has not pleasure in a good novel, must be intolerably stupid.”"
+            },
+            {
+              "author": "Marilyn Monroe",
+              "text": "“Imperfection is beauty, madness is genius and it's better to be absolutely ridiculous than absolutely boring.”"
+            },
+            {
+              "author": "Albert Einstein",
+              "text": "“Try not to become a man of success. Rather become a man of value.”"
+            },
+            {
+              "author": "André Gide",
+              "text": "“It is better to be hated for what you are than to be loved for what you are not.”"
+            },
+            {
+              "author": "Thomas A. Edison",
+              "text": "“I have not failed. I've just found 10,000 ways that won't work.”"
+            },
+            {
+              "author": "Eleanor Roosevelt",
+              "text": "“A woman is like a tea bag; you never know how strong it is until it's in hot water.”"
+            },
+            {
+              "author": "Steve Martin",
+              "text": "“A day without sunshine is like, you know, night.”"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 891,
+          "completion": 57
+        }
+      },
+      {
+        "step": "warm2",
+        "url": "https://quotes.toscrape.com/page/1/",
+        "exit": 0,
+        "ms": 7503,
+        "tokenUsage": {
+          "prompt": 891,
+          "completion": 57,
+          "total": 948
+        },
+        "cache": {
+          "hits": 1,
+          "misses": 0,
+          "created": 0
+        },
+        "map_created": 0,
+        "map_reused": 1,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "author": "Albert Einstein",
+              "text": "“The world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.”"
+            },
+            {
+              "author": "J.K. Rowling",
+              "text": "“It is our choices, Harry, that show what we truly are, far more than our abilities.”"
+            },
+            {
+              "author": "Albert Einstein",
+              "text": "“There are only two ways to live your life. One is as though nothing is a miracle. The other is as though everything is a miracle.”"
+            },
+            {
+              "author": "Jane Austen",
+              "text": "“The person, be it gentleman or lady, who has not pleasure in a good novel, must be intolerably stupid.”"
+            },
+            {
+              "author": "Marilyn Monroe",
+              "text": "“Imperfection is beauty, madness is genius and it's better to be absolutely ridiculous than absolutely boring.”"
+            },
+            {
+              "author": "Albert Einstein",
+              "text": "“Try not to become a man of success. Rather become a man of value.”"
+            },
+            {
+              "author": "André Gide",
+              "text": "“It is better to be hated for what you are than to be loved for what you are not.”"
+            },
+            {
+              "author": "Thomas A. Edison",
+              "text": "“I have not failed. I've just found 10,000 ways that won't work.”"
+            },
+            {
+              "author": "Eleanor Roosevelt",
+              "text": "“A woman is like a tea bag; you never know how strong it is until it's in hot water.”"
+            },
+            {
+              "author": "Steve Martin",
+              "text": "“A day without sunshine is like, you know, night.”"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 1,
+          "prompt": 891,
+          "completion": 57
+        }
+      }
+    ],
+    "family-detail": [
+      {
+        "step": "create",
+        "url": "https://xkcd.com/927/",
+        "exit": 0,
+        "ms": 9604,
+        "tokenUsage": {
+          "prompt": 12420,
+          "completion": 128,
+          "total": 12548
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 2,
+          "created": 2
+        },
+        "map_created": 2,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "title": "Standards"
+            }
+          ],
+          [
+            {
+              "permanent_link": "https://xkcd.com/927/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 3,
+          "prompt": 12420,
+          "completion": 128
+        }
+      },
+      {
+        "step": "probation",
+        "url": "https://xkcd.com/1205/",
+        "exit": 0,
+        "ms": 8128,
+        "tokenUsage": {
+          "prompt": 6942,
+          "completion": 114,
+          "total": 7056
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 1,
+          "created": 1
+        },
+        "map_created": 1,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "title": "Is It Worth the Time?",
+              "permanent_link": "https://xkcd.com/1205/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 6942,
+          "completion": 114
+        },
+        "probation": "mismatch",
+        "mismatchExamples": [
+          {
+            "row": 0,
+            "field": "permanent_link",
+            "replayed": null,
+            "llm": "https://xkcd.com/1205/"
+          }
+        ]
+      },
+      {
+        "step": "reuse1",
+        "url": "https://xkcd.com/353/",
+        "exit": 0,
+        "ms": 7160,
+        "tokenUsage": {
+          "prompt": 6410,
+          "completion": 104,
+          "total": 6514
+        },
+        "cache": {
+          "hits": 0,
+          "misses": 1,
+          "created": 1
+        },
+        "map_created": 1,
+        "map_reused": 0,
+        "map_family_reused": 0,
+        "output": [
+          [
+            {
+              "title": "Python",
+              "permanent_link": "https://xkcd.com/353/"
+            }
+          ]
+        ],
+        "llm": {
+          "calls": 2,
+          "prompt": 6410,
+          "completion": 104
+        }
+      }
+    ]
+  }
+}
