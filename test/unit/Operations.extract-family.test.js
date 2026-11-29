@@ -220,14 +220,14 @@ describe('extract layout family', () => {
     const exactBefore = (await exactEntries()).map(e => [e.file, e.metadata.failureCount]);
     const bad = () => [{ title: '', price: null }];
     for (let i = 3; i <= 4; i++) {
-      const ops = await run(`https://ex.com/item/${i}`, { llm: llmItems('Z', '9'), replay: bad });
+      const ops = await run(`https://ex.com/item/${i}`, { t: 'Z', p: '9', llm: llmItems('Z', '9'), replay: bad });
       expect(generateAIResponse).toHaveBeenCalledTimes(1);
       expect(ops.getRunStats().map_family_reused).toBe(0);
       expect((await familyEntries())[0].metadata.failureCount).toBe(i - 2);
     }
     const exactNow = (await exactEntries()).filter(e => exactBefore.some(([f]) => f === e.file)).map(e => [e.file, e.metadata.failureCount]);
     expect(exactNow).toEqual(exactBefore);
-    await run('https://ex.com/item/5', { llm: llmItems('Z', '9'), replay: bad });
+    await run('https://ex.com/item/5', { t: 'Z', p: '9', llm: llmItems('Z', '9'), replay: bad });
     // 3rd strike deleted the family; the LLM run of item/5 re-created an unverified one
     const fam = await familyEntries();
     expect(fam).toHaveLength(1);
