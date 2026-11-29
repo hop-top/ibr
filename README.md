@@ -1317,13 +1317,29 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
 | `cache.hits` | action/find lookups served from cache (no AI call) |
 | `cache.misses` | lookups that fell through to the AI (absent, DOM-incompatible, or failed) |
 | `cache.created` | cache entries written this run |
-| `map_created` / `map_reused` | page/extraction maps built fresh vs reused this run; `0` until map caching increments them via `Operations#recordMapCreated()` / `#recordMapReused()` |
+| `map_created` / `map_reused` | extract page-maps built fresh vs replayed from cache this run (see [Extract Page-Map Cache](#extract-page-map-cache)) |
 
 With `--stats-json -`, all logger output is routed to stderr so stdout is the stats JSON alone. Limitation: the interactive wait-for-human prompt still writes to stdout.
 
 The daemon `/run` response carries the same object (minus `schemaVersion`) under `stats`;
 its top-level `tokenUsage` is unchanged. Existing fields are never removed or renamed within a
 `schemaVersion`; new fields are additive.
+
+### Extract Page-Map Cache
+
+In DOM mode, an `extract` instruction asks the model for per-field source refs
+(`_x`, stripped from output). ibr stores them as a map `{ field: xpath }` per
+item, keyed by URL + prompt + a text-free structural DOM signature. On the next
+run the xpaths are read from the live page with no LLM call (`tokenUsage` 0 for
+that step, `map_reused` +1, `cache.hits` +1). If the layout drifted, a selector
+misses, or a value is empty, ibr falls back to the LLM and re-creates the map
+(`map_created` +1). Not used in aria or visual mode.
+
+| Variable | Values | Default | Purpose |
+|----------|--------|---------|---------|
+| `CACHE_ENABLED` | true/false | true | Master cache switch |
+| `CACHE_DIR` | path | XDG/OS cache dir | Cache location |
+| `CACHE_EXTRACT_TTL_DAYS` | number | 7 | Extract-map lifetime; `<=0` disables extract maps (find/action entries do not expire) |
 
 ## Common Patterns
 

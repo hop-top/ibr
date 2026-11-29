@@ -29,7 +29,8 @@ when the page structure is still compatible.
 
 **Existing E2E coverage**
 
-- None today. Cache behavior is covered by integration and unit tests.
+- [cli-cache-reuse.test.js](../../test/e2e/cli-cache-reuse.test.js) — partial.
+- Extract maps: see [075](075-extract-page-map-cache.md).
 
 **Expected E2E coverage for full criteria**
 
