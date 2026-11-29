@@ -108,3 +108,20 @@ No auth-walled or consistently rate-limited pages.
 - Memory reporting requires Node.js `child_process.resourceUsage()` (v16+);
   shows `n/a` on unsupported platforms.
 - Each URL runs in its own subprocess — no browser state shared between runs.
+
+## Extract page-map cache bench
+
+`bench/extract-cache.js` runs cold/warm/repeat and layout-family scenarios
+against real pages in DOM mode, one throwaway `CACHE_DIR` per scenario, and
+records `--stats-json` counters plus LLM tokens. Tokens come from a metering
+proxy (`--llm-upstream <url>`) because `tokenUsage` reads 0 with ai@7.
+
+```sh
+AI_PROVIDER=openai OPENAI_API_KEY=ollama AI_MODEL=flint:latest \
+  node bench/extract-cache.js --llm-upstream http://localhost:11434 \
+  --scenarios same-url,list,family-detail --out /tmp/extract-cache.json
+node bench/extract-cache.js --list   # scenario names
+# pre-cache baseline checkout: --legacy --ibr-dir <dir> --scenarios baseline-cold
+```
+
+Env `BENCH_STEP_TIMEOUT_MS` (default 300000) kills hung generations.
