@@ -1376,10 +1376,14 @@ one layout family share a map: `/item/123` builds it, `/item/456` replays it.
   result is used and a fresh unverified family is built from this URL. A
   probation run counts as a cache miss with LLM tokens; `map_reused` and
   `map_family_reused` are not bumped.
-- Comparison: same item count, same field names per item, same order, values
-  equal after `String()`, whitespace collapse and trim. Case-sensitive, no fuzzy
-  matching, so a paraphrasing model keeps a family unverified (it just keeps
-  using the LLM).
+- Comparison: same item count, item order significant; per item, same field
+  count and same multiset of values (field names and key order ignored, since
+  LLMs rename keys between runs), values equal after `String()`, whitespace
+  collapse and trim. Case-sensitive, no fuzzy matching, so a paraphrasing model
+  keeps a family unverified (it just keeps using the LLM).
+- Field names: the probation run returns the LLM result (its key names);
+  verified reuse returns the stored map's field names. Stored names win once
+  verified.
 - Family hits do not write an exact entry. Failures strike the family entry only
   (3 strikes delete it, same as exact maps). `CACHE_EXTRACT_TTL_DAYS` applies.
 

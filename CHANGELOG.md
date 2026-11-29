@@ -48,6 +48,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   extract map. First reuse on another URL is a probation run (LLM + compare);
   verified families skip the LLM. New stat `map_family_reused` (subset of
   `map_reused`).
+- Family probation compares values only (per-item multiset); LLM key-name
+  variance no longer deletes a family. Verified reuse outputs stored map names.
 - New env var: `CACHE_EXTRACT_TTL_DAYS` (default 7; `<=0` never expires extract maps).
 
 - **Browser-manager subsystem** (track: adopt-lightpanda). New `src/browser/`

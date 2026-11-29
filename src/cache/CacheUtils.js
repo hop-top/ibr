@@ -409,9 +409,10 @@ const normText = (v) => {
 /**
  * Probation comparison: do a replayed map and an LLM extraction agree?
  * Equal when both are non-empty arrays of the same length and, item by item
- * (order significant), have the same field names and equal values after
- * String() coercion, whitespace collapse and trim. Case-sensitive; no fuzzy
- * matching.
+ * (item order significant), each pair of objects has the same number of fields
+ * and the same multiset of values after String() coercion, whitespace
+ * collapse and trim. Field names are ignored (LLMs rename keys between runs).
+ * Case-sensitive; no fuzzy matching.
  * @param {Array} a
  * @param {Array} b
  * @returns {boolean}
@@ -419,14 +420,14 @@ const normText = (v) => {
 export function extractsMatch(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length === 0 || a.length !== b.length) return false;
   const plain = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  const vals = (o) => Object.values(o).map(normText).sort();
   for (let i = 0; i < a.length; i++) {
     const x = a[i];
     const y = b[i];
     if (plain(x) && plain(y)) {
-      const kx = Object.keys(x).sort();
-      const ky = Object.keys(y).sort();
-      if (kx.length !== ky.length || kx.some((k, j) => k !== ky[j])) return false;
-      if (kx.some(k => normText(x[k]) !== normText(y[k]))) return false;
+      const vx = vals(x);
+      const vy = vals(y);
+      if (vx.length !== vy.length || vx.some((v, j) => v !== vy[j])) return false;
     } else if (normText(x) !== normText(y)) {
       return false;
     }
