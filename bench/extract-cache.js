@@ -13,8 +13,10 @@
  *        [--gap-ms 4000] [--list]
  *
  * --legacy  baseline ibr without stats/family flags (tokens come from the meter)
- * --llm-upstream <url>  meter LLM tokens via proxy (e.g. http://localhost:11434)
+ * --llm-upstream <url>  meter LLM tokens via proxy (e.g. http://localhost:11434, https://api.anthropic.com)
  * LLM via env (e.g. Ollama): AI_PROVIDER=openai OPENAI_BASE_URL=... AI_MODEL=...
+ * env ANTHROPIC_WORKSPACE_ID: injected by the proxy as anthropic-workspace-id (keys not scoped to a workspace)
+ * --max-runs <n>  stop after the first n runs (execution order)
  * --ibr-dir runs an alternate ibr checkout (pre-cache baseline).
  */
 import { spawn } from 'node:child_process';
@@ -22,6 +24,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
+import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -72,7 +75,7 @@ export const SCENARIOS = {
 };
 
 function parseArgs(argv) {
-  const o = { scenarios: Object.keys(SCENARIOS), ibrDir: ROOT, out: path.join(HERE, 'results', 'extract-cache.json'), cacheRoot: null, gapMs: 4000 };
+  const o = { scenarios: Object.keys(SCENARIOS), ibrDir: ROOT, out: path.join(HERE, 'results', 'extract-cache.json'), cacheRoot: null, gapMs: 4000, maxRuns: Infinity };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--scenarios') o.scenarios = argv[++i].split(',');
@@ -81,6 +84,7 @@ function parseArgs(argv) {
     else if (a === '--cache-root') o.cacheRoot = argv[++i];
     else if (a === '--legacy') o.legacy = true; // pre-cache ibr: no --stats-json/--extract-family/--obey-robots
     else if (a === '--llm-upstream') o.upstream = argv[++i];
+    else if (a === '--max-runs') o.maxRuns = Number(argv[++i]); // first N runs in execution order, across scenarios
     else if (a === '--gap-ms') o.gapMs = Number(argv[++i]);
     else if (a === '--list') { console.log(Object.keys(SCENARIOS).join('\n')); process.exit(0); }
   }
@@ -94,7 +98,8 @@ async function startMeter(upstream) {
   const up = new URL(upstream);
   const server = http.createServer((req, res) => {
     // node:http has no headers timeout, unlike fetch (slow thinking models)
-    const out = http.request({ hostname: up.hostname, port: up.port, path: req.url, method: req.method, headers: { ...req.headers, host: up.host } }, (r) => {
+    const { 'accept-encoding': _ae, ...fwd } = req.headers; // keep upstream body uncompressed for usage parsing
+    const out = (up.protocol === 'https:' ? https : http).request({ hostname: up.hostname, port: up.port || undefined, path: req.url, method: req.method, headers: { ...fwd, host: up.host, ...(process.env.ANTHROPIC_WORKSPACE_ID ? { 'anthropic-workspace-id': process.env.ANTHROPIC_WORKSPACE_ID } : {}) } }, (r) => {
       const chunks = [];
       r.on('data', (c) => chunks.push(c));
       r.on('end', () => {
@@ -191,17 +196,21 @@ function diffExamples(replayed, llm, max = 4) {
 async function main() {
   const o = parseArgs(process.argv);
   const cacheRoot = o.cacheRoot || await fs.mkdtemp(path.join(os.tmpdir(), 'ibr-bench-cache-'));
-  const results = { meta: { date: new Date().toISOString(), node: process.version, model: process.env.AI_MODEL || null, ibrDir: path.basename(o.ibrDir) }, scenarios: {} };
+  const results = { meta: { date: new Date().toISOString(), node: process.version, provider: process.env.AI_PROVIDER || null, model: process.env.AI_MODEL || null, maxRuns: Number.isFinite(o.maxRuns) ? o.maxRuns : null, ibrDir: path.basename(o.ibrDir) }, scenarios: {} };
   const meter = o.upstream ? await startMeter(o.upstream) : null;
   const baseEnv = { BROWSER_HEADLESS: 'true', BROWSER_SLOWMO: '0', BROWSER_CHANNEL: 'playwright-chromium', LOG_LEVEL: 'error', CACHE_ENABLED: 'true' };
 
+  let runCount = 0;
   for (const name of o.scenarios) {
+    if (runCount >= o.maxRuns) break;
     const cacheDir = path.join(cacheRoot, name);
     await fs.rm(cacheDir, { recursive: true, force: true });
     await fs.mkdir(cacheDir, { recursive: true });
     const isBaseline = name.startsWith('baseline');
     const rows = [];
     for (const [i, s] of SCENARIOS[name].entries()) {
+      if (runCount >= o.maxRuns) break;
+      runCount++;
       if (isBaseline) await fs.rm(cacheDir, { recursive: true, force: true }); // every step cold
       meter?.reset();
       const before = await listMaps(cacheDir);
@@ -209,7 +218,7 @@ async function main() {
       const outPath = path.join(cacheDir, `out-${i}.json`);
       const args = o.legacy ? ['--mode', 'dom', '-o', outPath]
         : ['--mode', 'dom', '--obey-robots', '--stats-json', statsPath, '-o', outPath, ...(s.family ? ['--extract-family'] : [])];
-      const r = await runIbr(o.ibrDir, args, { ...baseEnv, CACHE_DIR: cacheDir, ...(meter ? { OPENAI_BASE_URL: `${meter.url}/v1` } : {}) }, q(s.url, s.ask));
+      const r = await runIbr(o.ibrDir, args, { ...baseEnv, CACHE_DIR: cacheDir, ...(meter ? { OPENAI_BASE_URL: `${meter.url}/v1`, ANTHROPIC_BASE_URL: `${meter.url}/v1` } : {}) }, q(s.url, s.ask));
       const stats = await readJson(statsPath);
       const output = await readJson(outPath);
       const row = { step: s.label, url: s.url, exit: r.code, ms: r.ms, tokenUsage: stats?.tokenUsage ?? null,
