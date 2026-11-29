@@ -14,6 +14,9 @@ call each time.
   replays a cached field-to-xpath map and spends 0 tokens on that step.
 - As an integrator, I see `map_created` / `map_reused` in `--stats-json` to
   verify cold vs warm behavior.
+- As an automated workflow running the default `auto` mode, a repeated extract
+  replays its map too: `auto` builds maps via the DOM prompt when none replays;
+  `--mode aria` replays existing maps but never builds one.
 - As an automated workflow, a repeated extract on a list page replays even
   when the number of rows changed, still with no LLM call.
 - As an integrator, I set `CACHE_EXTRACT_TTL_DAYS` (`<=0` = never expire) to

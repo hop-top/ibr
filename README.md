@@ -1333,13 +1333,21 @@ its top-level `tokenUsage` is unchanged. Existing fields are never removed or re
 
 ### Extract Page-Map Cache
 
-In DOM mode, an `extract` instruction asks the model for per-field source refs
+In `dom` and default `auto` mode, an `extract` instruction asks the model for per-field source refs
 (`_x`, stripped from output). ibr stores them as a map `{ field: xpath }` per
 item, keyed by URL + your original task text + extract-step ordinal (the model's rewritten instruction is not used, so paraphrase cannot change the key) + a text-free structural DOM signature. On the next
 run the xpaths are read from the live page with no LLM call (`tokenUsage` 0 for
 that step, `map_reused` +1, `cache.hits` +1). If the layout drifted, a selector
 misses, or a value is empty, ibr falls back to the LLM and re-creates the map
-(`map_created` +1). Not used in aria or visual mode.
+(`map_created` +1).
+
+Mode behavior: `auto` (default) sends extract steps in DOM representation when
+no map replays (DOM prompt with `_x` refs, more prompt tokens than ARIA on that
+first run), so a map is built and later runs replay it with 0 tokens even on
+pages where ARIA would otherwise be chosen. `--mode dom` same. `--mode aria`
+keeps the ARIA prompt: replays an existing map, never builds one. `--mode
+visual` does not use maps. With the cache disabled nothing changes (plain mode
+selection). Find/action selection is unaffected.
 
 List pages: when the extracted items are exactly all same-tag children of one
 container, ibr stores a row template (container, row tag, field paths relative

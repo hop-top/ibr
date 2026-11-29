@@ -23,7 +23,10 @@ better with ARIA, DOM, or heuristic auto-selection.
 
 - `--mode aria` forces ARIA mode when an ARIA snapshot is available.
 - `--mode dom` forces DOM simplification mode.
-- `--mode auto` uses runtime heuristics to select the representation.
+- `--mode auto` uses runtime heuristics to select the representation. Exception:
+  `extract` steps use the DOM representation when no cached page map replays
+  (so a map is built); maps replay in dom, aria and auto, built only from DOM
+  runs.
 - Invalid `--mode` values exit non-zero with a descriptive usage error.
 - `--value-attrs` keeps `datetime`, `value`, `aria-valuenow`, `aria-valuetext`
   and up to 10 `data-*` (<=200 chars) in the DOM view; default off;

@@ -108,6 +108,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Fixed
 
+- **Extract page-map cache in default `auto` mode**: maps were only looked up and
+  built when the chosen representation was DOM, so default runs on ARIA-quality
+  pages never replayed (every extract paid an LLM call). Replay (exact, then
+  family) now runs in dom, aria and auto modes; `auto` sends extract steps with
+  the DOM prompt (`_x` refs) when no map replays, so a map is built (first run
+  carries DOM-prompt tokens; later runs 0). Forced `--mode aria` keeps the ARIA
+  prompt and replays only.
+
 - `tokenUsage` (`--stats-json`, daemon results, token usage logs) always
   reported 0: provider read `usage.promptTokens`/`completionTokens`; ai@7
   returns `inputTokens`/`outputTokens`.
