@@ -327,6 +327,8 @@ async function handleRequest(req, res) {
       const result = JSON.stringify({
         extracts: slot.ops.extracts,
         tokenUsage: slot.ops.tokenUsage,
+        // Same shape as CLI --stats-json (minus schemaVersion); tokenUsage kept top-level for compat.
+        stats: slot.ops.getRunStats(),
         visualEscalationFailures: slot.ops.visualEscalationFailures,
       }, null, 2);
 

@@ -1295,6 +1295,34 @@ Token usage summary {
 }
 ```
 
+### Run Stats (`--stats-json`)
+
+`--stats-json <path>` (or `--stats-json=<path>`; `-` writes one JSON document to stdout) writes
+machine-readable run stats after a successful run. Additive: `-o`/`--output` and the stderr
+logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
+
+```json
+{
+  "schemaVersion": 1,
+  "tokenUsage": { "prompt": 1250, "completion": 450, "total": 1700 },
+  "cache": { "hits": 2, "misses": 1, "created": 1 },
+  "map_created": 0,
+  "map_reused": 0
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `tokenUsage.{prompt,completion,total}` | AI tokens spent this run (same object as the daemon's `tokenUsage`) |
+| `cache.hits` | action/find lookups served from cache (no AI call) |
+| `cache.misses` | lookups that fell through to the AI (absent, DOM-incompatible, or failed) |
+| `cache.created` | cache entries written this run |
+| `map_created` / `map_reused` | page/extraction maps built fresh vs reused this run; `0` until map caching increments them via `Operations#recordMapCreated()` / `#recordMapReused()` |
+
+The daemon `/run` response carries the same object (minus `schemaVersion`) under `stats`;
+its top-level `tokenUsage` is unchanged. Existing fields are never removed or renamed within a
+`schemaVersion`; new fields are additive.
+
 ## Common Patterns
 
 ### Scrape Paginated Content
