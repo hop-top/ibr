@@ -56,19 +56,6 @@ async function run(url, { t = 'T', p = 'P', llm, replay, opts = { extractFamily:
   await ops.executeTask({ url, instructions: [{ name: 'extract', prompt }] });
   return ops;
 }
-const same = (t, p) => () => [{ title: t, price: p }];
-
-async function entries() {
-  const dir = path.join(TMP, 'extract');
-  let names = [];
-  try { names = await fs.readdir(dir); } catch { return []; }
-  const out = [];
-  for (const n of names) out.push({ file: n, ...JSON.parse(await fs.readFile(path.join(dir, n), 'utf8')) });
-  return out;
-}
-const familyEntries = async () => (await entries()).filter(e => e.metadata?.family);
-const exactEntries = async () => (await entries()).filter(e => !e.metadata?.family);
-
 
 beforeEach(async () => { await fs.rm(TMP, { recursive: true, force: true }); delete process.env.CACHE_EXTRACT_FAMILY; });
 afterAll(async () => { await fs.rm(TMP, { recursive: true, force: true }); });
