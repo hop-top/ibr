@@ -1307,7 +1307,8 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
   "tokenUsage": { "prompt": 1250, "completion": 450, "total": 1700 },
   "cache": { "hits": 2, "misses": 1, "created": 1 },
   "map_created": 0,
-  "map_reused": 0
+  "map_reused": 0,
+  "map_family_reused": 0
 }
 ```
 
@@ -1318,6 +1319,7 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
 | `cache.misses` | lookups that fell through to the AI (absent, DOM-incompatible, or failed) |
 | `cache.created` | cache entries written this run |
 | `map_created` / `map_reused` | extract page-maps built fresh vs replayed from cache this run (see [Extract Page-Map Cache](#extract-page-map-cache)) |
+| `map_family_reused` | subset of `map_reused`: replays served by a verified layout-family map from another URL (opt-in, see [Layout families](#layout-families-opt-in)) |
 
 With `--stats-json -`, all logger output is routed to stderr so stdout is the stats JSON alone. Limitation: the interactive wait-for-human prompt still writes to stdout.
 
@@ -1344,11 +1346,39 @@ field non-empty in every row; otherwise it falls back to the LLM and re-creates
 the map. Maps from the older per-item format (schema v1) are re-created on
 first use.
 
+#### Layout families (opt-in)
+
+Off by default. `--extract-family` (or `CACHE_EXTRACT_FAMILY=1`) lets URLs of
+one layout family share a map: `/item/123` builds it, `/item/456` replays it.
+`--no-extract-family` overrides the env var. The daemon reads the env var only.
+
+- Family = origin + URL pattern + prompt + structural signature. Pattern: path
+  segments that are digits (`<num>`), UUIDs, ISO dates, 16+ char hex, ULIDs, or
+  12+ char letter+digit tokens become wildcards. Slugs (`my-post`), locales
+  (`/en/`), versions (`v2`) and plain words stay literal; a URL with no wildcard
+  has no family. `/blog/2024` and `/blog/about` are different families.
+- Lookup: exact-URL map first. Only if that is absent or its signature differs
+  (not if it replayed and failed) is the family map tried. Family replay is as
+  strict as exact replay, and the signature must equal.
+- Probation: the first reuse of a family map on a URL other than the one that
+  built it replays the map and also runs the LLM, then compares. Match: family
+  verified, later reuses skip the LLM. Mismatch: family entry deleted, the LLM
+  result is used and a fresh unverified family is built from this URL. A
+  probation run counts as a cache miss with LLM tokens; `map_reused` and
+  `map_family_reused` are not bumped.
+- Comparison: same item count, same field names per item, same order, values
+  equal after `String()`, whitespace collapse and trim. Case-sensitive, no fuzzy
+  matching, so a paraphrasing model keeps a family unverified (it just keeps
+  using the LLM).
+- Family hits do not write an exact entry. Failures strike the family entry only
+  (3 strikes delete it, same as exact maps). `CACHE_EXTRACT_TTL_DAYS` applies.
+
 | Variable | Values | Default | Purpose |
 |----------|--------|---------|---------|
 | `CACHE_ENABLED` | true/false | true | Master cache switch |
 | `CACHE_DIR` | path | XDG/OS cache dir | Cache location |
 | `CACHE_EXTRACT_TTL_DAYS` | number | 7 | Extract-map lifetime; `<=0` never expires extract maps (find/action entries never expire) |
+| `CACHE_EXTRACT_FAMILY` | bool | off | `1`/`true`: share extract maps across URLs of one layout family (`--extract-family` / `--no-extract-family` override) |
 
 ## Common Patterns
 
