@@ -16,7 +16,7 @@ call each time.
   verify cold vs warm behavior.
 - As an automated workflow, a repeated extract on a list page replays even
   when the number of rows changed, still with no LLM call.
-- As an integrator, I set `CACHE_EXTRACT_TTL_DAYS` (or `<=0` to disable) to
+- As an integrator, I set `CACHE_EXTRACT_TTL_DAYS` (`<=0` = never expire) to
   bound how stale a map may get.
 
 ## Acceptance Criteria
@@ -40,7 +40,8 @@ call each time.
 - Maps stored in the older per-item format (schema v1) are not replayed; the
   LLM runs and a v2 map replaces them.
 - Extract maps expire after `CACHE_EXTRACT_TTL_DAYS` (default 7); `<=0`
-  disables them. `CACHE_ENABLED=false` disables all caching.
+  never expires them (kept until the failure-count delete).
+  `CACHE_ENABLED=false` disables all caching.
 
 ## E2E Coverage
 
