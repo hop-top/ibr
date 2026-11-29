@@ -23,7 +23,7 @@ import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
 import { CacheManager } from './cache/CacheManager.js';
-import { createDomSignature, isDomCompatible, getValidator, extractSchema, createStructuralSignature, stripExtractRefs, buildExtractMap, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
+import { createDomSignature, isDomCompatible, getValidator, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
@@ -734,7 +734,8 @@ export class Operations {
                 const mapCache = !isAria && domTree
                     ? {
                         key: this.cacheManager.generateKey(this.url, instruction.prompt, 'extract'),
-                        sig: createStructuralSignature(domTree)
+                        sig: createStructuralSignature(domTree),
+                        sigRows: createRowTolerantSignature(domTree)
                     }
                     : null;
 
@@ -846,14 +847,51 @@ export class Operations {
      * Replay a cached extract map against the live DOM. Returns the extracted
      * items on success, or null (miss / drift / selector miss / empty value).
      */
-    async #replayExtractMap({ key, sig }) {
+    async #replayExtractMap({ key, sig, sigRows }) {
         const cached = await this.cacheManager.get('extract', key);
-        if (!cached?.schema || cached.schema.schemaVersion !== EXTRACT_MAP_VERSION
-            || !Array.isArray(cached.schema.items) || !sig
+        const schema = cached?.schema;
+        if (!schema || schema.schemaVersion !== EXTRACT_MAP_VERSION) return null;
+        const isList = schema.kind === 'list';
+        if (isList) {
+            if (!schema.container || !schema.rowTag || !schema.fields || !sigRows
+                || cached.metadata?.lastDomSignature !== sigRows) return null;
+        } else if (schema.kind !== 'items' || !Array.isArray(schema.items) || !sig
             || cached.metadata?.lastDomSignature !== sig) {
             return null;
         }
         try {
+            if (isList) {
+                const rows = await this.ctx.page.evaluate(({ extractMapList }) => {
+                    const { container, rowTag, fields } = extractMapList;
+                    const textOf = (node) => {
+                        if (!node) return null;
+                        const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+                        return own || (node.textContent || '').trim();
+                    };
+                    const snap = document.evaluate(`${container}/${rowTag}`, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+                    const out = [];
+                    for (let i = 0; i < snap.snapshotLength; i++) {
+                        const row = snap.snapshotItem(i);
+                        const item = {};
+                        for (const [f, segs] of Object.entries(fields)) {
+                            const node = segs.length
+                                ? document.evaluate(`./${segs.join('/')}`, row, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue
+                                : row;
+                            item[f] = textOf(node);
+                        }
+                        out.push(item);
+                    }
+                    return out;
+                }, { extractMapList: { container: schema.container, rowTag: schema.rowTag, fields: schema.fields } });
+
+                const ok = Array.isArray(rows) && rows.length > 0
+                    && rows.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
+                if (!ok) throw new Error('extract row-template replay produced no rows or empty/missing values');
+                await this.cacheManager.recordSuccess('extract', key);
+                this.cacheStats.hits += 1;
+                this.recordMapReused();
+                return rows;
+            }
             const values = await this.ctx.page.evaluate(({ extractMapItems }) => {
                 const textOf = (xp) => {
                     const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
@@ -881,12 +919,13 @@ export class Operations {
         }
     }
 
-    async #storeExtractMap({ key, sig }, items, refs) {
+    async #storeExtractMap({ key, sig, sigRows }, items, refs) {
         const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths);
-        if (!schema || !sig) return;
+        const useSig = schema?.kind === 'list' ? sigRows : sig;
+        if (!schema || !useSig) return;
         await this.cacheManager.set('extract', key, {
             schema,
-            metadata: { lastDomSignature: sig }
+            metadata: { lastDomSignature: useSig }
         });
         this.cacheStats.created += 1;
         this.recordMapCreated();

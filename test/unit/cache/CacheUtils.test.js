@@ -295,7 +295,7 @@ describe('extract map utils', () => {
 
   it('buildExtractMap resolves refs to xpaths', () => {
     const map = buildExtractMap([{ title: 'T' }], [{ title: 2 }], ['/HTML', '/HTML/BODY', '/HTML/BODY/H1']);
-    expect(map).toEqual({ schemaVersion: EXTRACT_MAP_VERSION, items: [{ title: '/HTML/BODY/H1' }] });
+    expect(map).toEqual({ schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: [{ title: '/HTML/BODY/H1' }] });
   });
 
   it('buildExtractMap returns null when any field lacks a valid ref', () => {

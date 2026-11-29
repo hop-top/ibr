@@ -160,7 +160,7 @@ export function extractSchema(type, result) {
 }
 
 /** Bump when the stored extract-map payload shape changes. */
-export const EXTRACT_MAP_VERSION = 1;
+export const EXTRACT_MAP_VERSION = 2;
 
 /**
  * Text-free structural signature of a simplified DOM tree (tag nesting only).
@@ -178,6 +178,35 @@ export function createStructuralSignature(domTree) {
     return crypto.createHash('sha256').update(walk(domTree)).digest('hex');
   } catch (error) {
     logger.debug('Failed to create structural signature', { error: error.message });
+    return null;
+  }
+}
+
+/**
+ * Row-count-tolerant structural signature: like createStructuralSignature but
+ * runs of consecutive identical sibling subtrees collapse to one `X*`.
+ * Lists with N vs M identical-shaped rows share a signature.
+ * @param {Object} domTree - DomSimplifier tree ({n, c})
+ * @returns {string|null}
+ */
+export function createRowTolerantSignature(domTree) {
+  try {
+    if (!domTree || typeof domTree !== 'object') return null;
+    const walk = (node) => {
+      const kids = Array.isArray(node.c) ? node.c.filter(k => k && typeof k === 'object' && k.n) : [];
+      const parts = [];
+      for (const k of kids.map(walk)) {
+        if (parts.length && (parts[parts.length - 1] === `${k}*` || parts[parts.length - 1] === k)) {
+          parts[parts.length - 1] = `${k}*`;
+        } else {
+          parts.push(k);
+        }
+      }
+      return `${node.n}(${parts.join(',')})`;
+    };
+    return crypto.createHash('sha256').update(`rows:${walk(domTree)}`).digest('hex');
+  } catch (error) {
+    logger.debug('Failed to create row-tolerant signature', { error: error.message });
     return null;
   }
 }
@@ -201,9 +230,57 @@ export function stripExtractRefs(items) {
   return { items: clean, refs };
 }
 
+const splitXPath = (xp) => String(xp).split('/').filter(Boolean);
+
 /**
- * Build a replayable extract map: per item, field -> absolute xpath.
- * Returns null unless every field of every item has a valid ref.
+ * Detect a repeated row container from absolute per-item field xpaths.
+ * Returns {container,rowTag,fields:{f:[relSegments]}} or null. Generalizes only
+ * when the extracted rows are ALL same-tag children of the container.
+ */
+function detectRowTemplate(mapped, xpaths) {
+  if (mapped.length < 2) return null;
+  const names = Object.keys(mapped[0]).sort();
+  for (const m of mapped) {
+    const k = Object.keys(m).sort();
+    if (k.length !== names.length || k.some((f, i) => f !== names[i])) return null;
+  }
+  const segs = mapped.map(m => names.map(f => splitXPath(m[f])));
+  const all = segs.flat();
+  const minLen = Math.min(...all.map(x => x.length));
+  let r = 0;
+  while (r < minLen && all.every(x => x[r] === all[0][r])) r++;
+  if (r >= minLen) return null;
+
+  const tagOf = (seg) => seg.replace(/\[\d+\]$/, '');
+  const rowTag = tagOf(all[0][r]);
+  const rowSegs = [];
+  for (const itemSegs of segs) {
+    const row = itemSegs[0][r];
+    if (itemSegs.some(x => x[r] !== row) || tagOf(row) !== rowTag) return null;
+    rowSegs.push(row);
+  }
+  if (new Set(rowSegs).size !== mapped.length) return null;
+
+  const fields = {};
+  names.forEach((f, j) => {
+    const rel = segs[0][j].slice(r + 1);
+    if (!segs.every(itemSegs => itemSegs[j].slice(r + 1).join('/') === rel.join('/'))) fields[f] = null;
+    else fields[f] = rel;
+  });
+  if (Object.values(fields).some(v => v === null)) return null;
+
+  const container = `/${all[0].slice(0, r).join('/')}`;
+  const rowRe = new RegExp(`^${container.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/${rowTag}(\\[\\d+\\])?$`);
+  const total = xpaths.filter(x => rowRe.test(x)).length;
+  if (total !== mapped.length) return null;
+  return { container, rowTag, fields };
+}
+
+/**
+ * Build a replayable extract map. Returns null unless every field of every
+ * item has a valid ref.
+ *  - kind 'list': repeated rows detected -> container + row-relative field paths
+ *  - kind 'items': per item, field -> absolute xpath
  * @param {Array} items - clean extract items
  * @param {Array} refs - per-item {field: xIndex}
  * @param {string[]} xpaths - DomSimplifier xpaths
@@ -225,7 +302,9 @@ export function buildExtractMap(items, refs, xpaths) {
     }
     mapped.push(out);
   }
-  return { schemaVersion: EXTRACT_MAP_VERSION, items: mapped };
+  const tpl = detectRowTemplate(mapped, xpaths);
+  if (tpl) return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'list', ...tpl };
+  return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: mapped };
 }
 
 export default {
@@ -237,6 +316,7 @@ export default {
   getValidator,
   extractSchema,
   createStructuralSignature,
+  createRowTolerantSignature,
   stripExtractRefs,
   buildExtractMap
 };
