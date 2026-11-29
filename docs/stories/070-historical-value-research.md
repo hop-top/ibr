@@ -31,7 +31,7 @@ instructions:
 - [personal-shopper.test.js](../../test/e2e/showcase/personal-shopper.test.js) —
   `it('070: Historical Value Research (archive.org)')`, cassette
   `showcase-070-historical-shop`. Spawns `node src/index.js` against a
-  `web.archive.org/web/…` snapshot URL with an
+  `/web/…` snapshot URL served from a local fixture (`archive-org-snapshot-pricing.html`) with an
   `extract the price listed on the page` instruction; the AI is faked (VCR
   positional-FIFO queue via `test/helpers/fakeAIServerE2E.js`), the browser is
   real. Proves only: **the run completes and exits 0**. The single assertion is

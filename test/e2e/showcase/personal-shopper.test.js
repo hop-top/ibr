@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import { startFromCassette } from '../helpers/vcr.js';
+import { startStaticServer } from '../../helpers/staticServer.js';
 import { expectExitOk } from '../../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -69,10 +70,16 @@ instructions:
   }, 90000);
 
   it('070: Historical Value Research (archive.org)', async () => {
-    ai = await startFromCassette('showcase-070-historical-shop');
+    // Saved copy of the Wayback page, served locally: live web.archive.org
+    // availability must not decide the test outcome.
+    const snapshotPath = '/web/20210601000000/https://miniflux.app/pricing';
+    const web = await startStaticServer({
+      routes: { [snapshotPath]: 'archive-org-snapshot-pricing.html' },
+    });
+    ai = await startFromCassette('showcase-070-historical-shop', { SERVER_URL: web.baseUrl });
     
     const prompt = `
-url: https://web.archive.org/web/20210601000000/https://miniflux.app/pricing
+url: ${web.baseUrl}${snapshotPath}
 instructions:
   - extract the price listed on the page
     `;
@@ -86,6 +93,7 @@ instructions:
     );
 
     await ai.close();
+    await web.close();
 
     expectExitOk(result);
   }, 90000);

@@ -31,7 +31,7 @@ instructions:
 
 - [business-manager.test.js](../../test/e2e/showcase/business-manager.test.js) —
   `it('066: Competitor Pricing Audit (archive.org vs live)')` — cassette-backed
-  (`showcase-066-pricing-audit`), drives the archived-pricing URL, an `extract all
+  (`showcase-066-pricing-audit`), drives the archived-pricing URL (served from a local fixture, `archive-org-snapshot-pricing.html`), an `extract all
   pricing plan names` step, a `navigate to .../pricing` step, and a second
   `extract current pricing plan names` step. Proves the archived-vs-live two-page
   extract plan runs to completion (exit 0).

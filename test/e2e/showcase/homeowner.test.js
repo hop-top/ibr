@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import { startFromCassette } from '../helpers/vcr.js';
+import { startStaticServer } from '../../helpers/staticServer.js';
 import { expectExitOk } from '../../helpers/expectExitOk.js';
 
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -47,15 +48,19 @@ describe('Showcase: Homeowner Personas', () => {
   });
 
   it('063: Local News Archival (archive.org)', async () => {
-    // We use a real-world URL (miniflux.app) to archive on archive.org
-    ai = await startFromCassette('showcase-063-archive-org');
+    // Saved copy of the Wayback page, served locally: live web.archive.org
+    // availability must not decide the test outcome.
+    const web = await startStaticServer({
+      routes: { '/save': 'archive-org-save.html' },
+    });
+    ai = await startFromCassette('showcase-063-archive-org', { SERVER_URL: web.baseUrl });
     
     const store = {
       version: 1,
       rules: [
         {
           id: 'cleanup-archive-ui',
-          urlPattern: '.*web\\.archive\\.org/save.*',
+          urlPattern: '.*/save.*',
           domMutations: { remove: ['#don-reg', '.banner'] }
         }
       ]
@@ -63,7 +68,7 @@ describe('Showcase: Homeowner Personas', () => {
     await fs.writeFile(augmentationsFile, JSON.stringify(store));
 
     const prompt = `
-url: https://web.archive.org/save
+url: ${web.baseUrl}/save
 instructions:
   - fill "URL to save" with "https://miniflux.app/blog"
   - click "SAVE PAGE"
@@ -85,6 +90,7 @@ instructions:
     }
 
     await ai.close();
+    await web.close();
 
     expectExitOk(result);
   }, 90000);
@@ -132,10 +138,16 @@ instructions:
   }, 90000);
 
   it('065: Historical Property Research (archive.org)', async () => {
-    ai = await startFromCassette('showcase-065-historical');
+    // Saved copy of the Wayback page, served locally: live web.archive.org
+    // availability must not decide the test outcome.
+    const snapshotPath = '/web/20220101000000*/https://miniflux.app/blog';
+    const web = await startStaticServer({
+      routes: { [snapshotPath]: 'archive-org-calendar.html' },
+    });
+    ai = await startFromCassette('showcase-065-historical', { SERVER_URL: web.baseUrl });
     
     const prompt = `
-url: https://web.archive.org/web/20220101000000*/https://miniflux.app/blog
+url: ${web.baseUrl}${snapshotPath}
 instructions:
   - click the first snapshot from January 2022
   - extract the main headline
@@ -150,6 +162,7 @@ instructions:
     );
 
     await ai.close();
+    await web.close();
 
     expectExitOk(result);
   }, 90000);

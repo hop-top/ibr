@@ -31,7 +31,8 @@ instructions:
   Historical Property Research (archive.org)')` — cassette-backed
   (`showcase-065-historical`), drives the Wayback calendar URL, a `click the first
   snapshot from January 2022` step, and an `extract the main headline` step.
-  Proves the snapshot-click + headline-extract plan runs to completion (exit 0).
+  The calendar page is served from a local fixture
+  (`archive-org-calendar.html`). Proves the snapshot-click + headline-extract plan runs to completion (exit 0).
 - Gated: `test/e2e/**` excluded unless a real Playwright Chromium launches
   ([vitest.config.js](../../test/vitest.config.js)); browser is real, only the AI
   is mocked. Did not run in this environment (no Chromium).
