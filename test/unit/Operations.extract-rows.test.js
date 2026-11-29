@@ -77,7 +77,7 @@ describe('Operations extract row-template cache (list pages)', () => {
     generateAIResponse.mockResolvedValue(aiResp(LIST_COLD));
     const ops = new Operations(makeCtx(makePage(LIST_HTML(3), () => [])));
     await ops.executeTask(TASK);
-    expect(cm.set.mock.calls[0][2].schema).toEqual({ schemaVersion: 3, kind: 'list', ...LIST_ARG });
+    expect(cm.set.mock.calls[0][2].schema).toEqual({ schemaVersion: 4, kind: 'list', ...LIST_ARG });
     expect(ops.extracts[0]).toEqual([1, 2, 3].map(i => ({ name: `Name ${i}`, price: `$${i}` })));
   });
 
@@ -124,7 +124,7 @@ describe('Operations extract row-template cache (list pages)', () => {
     expect(generateAIResponse).toHaveBeenCalledTimes(1);
   });
 
-  it('old v1 entry falls through to LLM and is re-created as v3', async () => {
+  it('old v1 entry falls through to LLM and is re-created as v4', async () => {
     const { store } = setupCache({
       schema: { schemaVersion: 1, items: [{ name: '/HTML/BODY/UL/LI[1]/A', price: '/HTML/BODY/UL/LI[1]/SPAN' }] },
       metadata: { lastDomSignature: 'x', failureCount: 0 },
@@ -134,7 +134,7 @@ describe('Operations extract row-template cache (list pages)', () => {
     await new Operations(makeCtx(makePage(LIST_HTML(3), replay))).executeTask(TASK);
     expect(replay).not.toHaveBeenCalled();
     expect(generateAIResponse).toHaveBeenCalledTimes(1);
-    expect(store.entry.schema.schemaVersion).toBe(3);
+    expect(store.entry.schema.schemaVersion).toBe(4);
     expect(store.entry.schema.kind).toBe('list');
   });
 
@@ -151,7 +151,7 @@ describe('Operations extract row-template cache (list pages)', () => {
       generateAIResponse.mockResolvedValue(aiResp(resp));
       await new Operations(makeCtx(makePage(imgRows(3), () => []))).executeTask(TASK);
       expect(cm.set.mock.calls[0][2].schema).toEqual({
-        schemaVersion: 3, kind: 'list', container: '/HTML/BODY/UL', rowTag: 'LI',
+        schemaVersion: 4, kind: 'list', container: '/HTML/BODY/UL', rowTag: 'LI',
         fields: { cap: { segs: ['IMG'], attr: 'title' }, price: ['SPAN'] },
       });
     });

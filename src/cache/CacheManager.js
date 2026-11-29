@@ -140,6 +140,7 @@ export class CacheManager {
    * Get cached entry
    */
   async get(type, cacheKey) {
+    this.lastMissReason = null; // why the last get() missed: 'ttl_expired' | 'failure_limit'
     if (!this.enabled || !this.initialized) return null;
 
     try {
@@ -150,6 +151,7 @@ export class CacheManager {
       // Check if too many failures
       if (entry.metadata.failureCount >= MAX_FAILURES) {
         logger.debug('Cache entry invalidated by failures', { cacheKey: cacheKey.substring(0, 8) });
+        this.lastMissReason = 'failure_limit';
         await this._delete(type, cacheKey);
         return null;
       }
@@ -161,6 +163,7 @@ export class CacheManager {
         const created = Date.parse(entry.metadata.createdAt);
         if (Number.isFinite(created) && Date.now() - created > ttl) {
           logger.debug('Cache entry expired', { cacheKey: cacheKey.substring(0, 8) });
+          this.lastMissReason = 'ttl_expired';
           await this._delete(type, cacheKey);
           return null;
         }

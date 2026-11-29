@@ -23,6 +23,12 @@ call each time.
 - As an integrator, I see `map_family_reused` in `--stats-json` to tell family
   reuse from same-URL reuse.
 
+- As an automated workflow, an extract with a list-valued field (tags,
+  authors) replays from cache and returns the array, even when the element
+  count differs per row.
+- As an integrator, I see why a map was not stored or replayed, in the log and
+  as `map_skipped` in `--stats-json`.
+
 ## Acceptance Criteria
 
 - DOM-mode extract maps are keyed by URL, original task text + extract-step ordinal (not the LLM-rewritten instruction), and a text-free structural
@@ -78,6 +84,24 @@ call each time.
   only in an attribute is stored as `{xpath, attr}`. Independent of
   `--value-attrs`, which only widens what the LLM sees.
 
+- List-valued fields: `_x` may hold an array of refs (one per element, value
+  order) for an array-valued field. Each element resolves like a scalar (exact
+  match on text or attribute); a count mismatch, scalar/array ref mismatch or
+  empty array yields no map. Per-item maps store ordered sources and replay
+  reads each (fixed count). Row templates store a repeated sub-selector
+  (`each`) only when, in every row, the elements are 2+ same-tag siblings in
+  document order and ALL siblings of that tag; replay then accepts any count
+  >= 1 per row. Otherwise equal counts and paths give fixed per-index sources,
+  else per-item. Every element must be non-empty; replay output keeps arrays.
+- Probation compares array values as ordered, element-normalized lists inside
+  the per-record multiset; re-keying by stored names carries array refs.
+- Skip reasons: every map not stored or not replayed logs an info line
+  `extract map skipped (step N): <code>: <detail>` (per-field detail at debug,
+  stderr with `--stats-json -`) and adds `{step, reason}` to `map_skipped` in
+  `--stats-json` / daemon `stats` (additive; `schemaVersion` stays 1). A plain
+  first run with no stored map is not a skip. Codes are documented in the
+  README ("Why a map was skipped").
+
 ## E2E Coverage
 
 **Existing E2E coverage**
@@ -90,6 +114,10 @@ call each time.
   `--no-extract-family`, default-off, and a different layout fall back to the
   LLM; env var enables; `<time datetime>` fixture: cold map + warm replay
   with and without `--value-attrs`.
+- [cli-extract-list-fields.test.js](../../test/e2e/cli-extract-list-fields.test.js)
+  — tag lists per row: cold then warm with different tag counts (arrays,
+  no LLM); a value matching no node gives `map_skipped` and a stderr reason
+  line.
 
 **Expected E2E coverage for full criteria**
 

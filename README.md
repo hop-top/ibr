@@ -1310,7 +1310,8 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
   "cache": { "hits": 2, "misses": 1, "created": 1 },
   "map_created": 0,
   "map_reused": 0,
-  "map_family_reused": 0
+  "map_family_reused": 0,
+  "map_skipped": []
 }
 ```
 
@@ -1322,6 +1323,7 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
 | `cache.created` | cache entries written this run |
 | `map_created` / `map_reused` | extract page-maps built fresh vs replayed from cache this run (see [Extract Page-Map Cache](#extract-page-map-cache)) |
 | `map_family_reused` | subset of `map_reused`: replays served by a verified layout-family map from another URL (opt-in, see [Layout families](#layout-families-opt-in)) |
+| `map_skipped` | `[{ "step": 0, "reason": "value_not_found" }]`: one entry per extract step and reason where a map was not stored or not replayed. `step` = 0-based extract ordinal. Codes are stable, see [Why a map was skipped](#why-a-map-was-skipped). Empty on a clean run |
 
 With `--stats-json -`, all logger output is routed to stderr so stdout is the stats JSON alone. Limitation: the interactive wait-for-human prompt still writes to stdout.
 
@@ -1347,6 +1349,26 @@ and replay returns every live row. Replay is strict: at least one row, and every
 field non-empty in every row; otherwise it falls back to the LLM and re-creates
 the map. Maps from older schema versions are re-created on first use.
 
+List-valued fields: a field whose value is an array gathered from several
+elements (tags, authors, bullet points) is asked for as an array of refs, one
+per element in value order (`"_x": {"tags": [21, 22]}`); scalar fields keep one
+integer. Each element is resolved like a scalar (live DOM, own text else an
+attribute, exact match) and the map stores ordered sources. Replay returns an
+array, so output shape equals the model's. Count rules:
+
+- Per-item maps (and row templates that cannot generalize): fixed count. Each
+  stored source is read; a missing node or empty value rejects the replay.
+- Row templates: when, in every row, the elements are 2+ same-tag siblings in
+  document order and are ALL siblings of that tag the page has (same
+  completeness guard as rows), the field is stored as a repeated sub-selector
+  and a warm page may have a different number of elements per row. The rule: at
+  least 1 element per row, every element non-empty. Otherwise, if every row has
+  the same count and relative paths, fixed per-index sources are kept; else the
+  map falls back to per-item.
+- Probation compares array values as ordered lists (elements trimmed and
+  whitespace-collapsed) inside the per-record multiset; renamed fields re-key
+  their refs the same way.
+
 Attribute-valued fields: at map-build time ibr checks each field value against
 the referenced node: its text (own text, else textContent) or, failing that, one
 of its attributes (`title`, `alt`, `aria-label`, `href`, `src`, `content`,
@@ -1355,6 +1377,39 @@ attribute source is stored with the field (`{xpath, attr}`; in row templates
 `{segs, attr}`, which must agree across all rows) and replay reads that
 attribute. If a value matches neither text nor any attribute, no map is stored
 for that extract, so every run calls the LLM instead of replaying and failing.
+
+#### Why a map was skipped
+
+Whenever a map is not stored or not replayed, ibr logs one info line per reason,
+`extract map skipped (step N): <code>: <detail>`, with per-field detail
+(field name, element index, xpath) at debug level, and adds `{step, reason}` to
+`map_skipped` in `--stats-json` and the daemon `stats`. With `--stats-json -`
+the lines go to stderr. A plain first run (no stored map yet) is not a skip.
+
+| Code | Meaning |
+|------|---------|
+| `mode_not_dom` | aria or visual mode: no xpath refs (debug line only) |
+| `no_items` | the extraction returned no records |
+| `ref_missing` | record has no `_x`, or a field has no ref |
+| `ref_not_integer` / `ref_out_of_range` | ref is not an integer / not a valid x index |
+| `ref_not_array` / `ref_array_for_scalar` / `ref_count_mismatch` / `empty_list` | list-field ref shape wrong: array value needs an array ref of equal length; scalar needs a single integer; empty arrays cannot be mapped |
+| `value_not_found` | value matches neither the node's text nor any attribute |
+| `signature_unavailable` | no structural signature for the page |
+| `ambiguous_names` | probation matched but repeated values stop LLM names being aligned to the stored names |
+| `ttl_expired` / `failure_limit` | stored map expired (`CACHE_EXTRACT_TTL_DAYS`) / deleted after repeated failures |
+| `version_mismatch` / `shape_invalid` | stored map from another schema version / malformed |
+| `signature_drift` | page structure differs from the stored map |
+| `replay_empty_field` | a replayed field was missing or empty (field named in the log) |
+| `replay_count_mismatch` | wrong record count, zero rows, or a list field with no elements |
+| `replay_error` | the live read threw |
+| `family_no_wildcard` | family mode on but the URL has no id-shaped segment (debug line only) |
+| `family_unverified_creator` | unverified family was created by this URL; replay is no evidence |
+| `family_probation_mismatch` | probation run disagreed with the family map; family deleted |
+| `family_*` | a family replay rejected for any `replay_*`, `version_mismatch`, `shape_invalid`, `signature_drift`, `ttl_expired` or `failure_limit` reason |
+
+The log line for a live-DOM read that fell back to the simplified tree
+(`live_dom_unavailable`) is debug only and not counted in `map_skipped`: the map
+is still stored when the tree can resolve the values.
 
 #### Value attributes (opt-in)
 
