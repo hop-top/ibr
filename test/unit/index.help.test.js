@@ -84,3 +84,12 @@ describe('ibr help — output must be on stdout', () => {
   });
 });
 
+
+describe('ibr help — extract family flags', () => {
+  it('documents --extract-family / --no-extract-family and the env var', () => {
+    const { stdout } = runIbr(['--help']);
+    expect(stdout).toContain('--extract-family');
+    expect(stdout).toContain('--no-extract-family');
+    expect(stdout).toContain('CACHE_EXTRACT_FAMILY');
+  });
+});

@@ -307,7 +307,86 @@ export function buildExtractMap(items, refs, xpaths) {
   return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: mapped };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Classify one URL path segment as a high-confidence identifier shape.
+ * Slugs (hyphenated words), locales (en, fr-CA), versions (v2) and plain words
+ * stay literal: only shapes that are unambiguously per-record ids wildcard.
+ * @param {string} seg
+ * @returns {string|null} wildcard token or null (literal)
+ */
+function classifySegment(seg) {
+  if (/^\d+$/.test(seg)) return '<num>';
+  if (UUID_RE.test(seg)) return '<uuid>';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(seg)) return '<date>';
+  if (/^[0-9a-f]{16,}$/i.test(seg)) return '<id>';
+  if (/^[0-9A-HJKMNP-TV-Z]{26}$/i.test(seg) && /\d/.test(seg)) return '<id>'; // ULID
+  if (/^[A-Za-z0-9_]{12,}$/.test(seg) && /\d/.test(seg) && /[A-Za-z]/.test(seg)) return '<id>';
+  return null;
+}
+
+/**
+ * Infer the layout-family URL pattern: origin + path with id-shaped segments
+ * replaced by wildcard tokens. Query/fragment/trailing slash ignored.
+ * Returns null when no segment is a wildcard (nothing to generalize) or the
+ * URL does not parse.
+ * @param {string} url
+ * @returns {string|null}
+ */
+export function inferUrlPattern(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  let wild = false;
+  const segs = parsed.pathname.split('/').filter(Boolean).map((seg) => {
+    const token = classifySegment(seg);
+    if (token) wild = true;
+    return token ?? seg;
+  });
+  if (!wild) return null;
+  return `${parsed.origin}/${segs.join('/')}`;
+}
+
+const normText = (v) => {
+  const s = v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v ?? '');
+  return s.replace(/\s+/g, ' ').trim();
+};
+
+/**
+ * Probation comparison: do a replayed map and an LLM extraction agree?
+ * Equal when both are non-empty arrays of the same length and, item by item
+ * (order significant), have the same field names and equal values after
+ * String() coercion, whitespace collapse and trim. Case-sensitive; no fuzzy
+ * matching.
+ * @param {Array} a
+ * @param {Array} b
+ * @returns {boolean}
+ */
+export function extractsMatch(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length === 0 || a.length !== b.length) return false;
+  const plain = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (plain(x) && plain(y)) {
+      const kx = Object.keys(x).sort();
+      const ky = Object.keys(y).sort();
+      if (kx.length !== ky.length || kx.some((k, j) => k !== ky[j])) return false;
+      if (kx.some(k => normText(x[k]) !== normText(y[k]))) return false;
+    } else if (normText(x) !== normText(y)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export default {
+  inferUrlPattern,
+  extractsMatch,
   createDomSignature,
   isDomCompatible,
   validateFindResult,

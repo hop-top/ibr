@@ -31,6 +31,7 @@ const STATS = {
   cache: { hits: 1, misses: 2, created: 3 },
   map_created: 0,
   map_reused: 0,
+  map_family_reused: 0,
 };
 
 const dirs = [];

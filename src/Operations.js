@@ -23,7 +23,7 @@ import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
 import { CacheManager } from './cache/CacheManager.js';
-import { createDomSignature, isDomCompatible, getValidator, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
+import { createDomSignature, isDomCompatible, getValidator, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, extractsMatch, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
@@ -147,7 +147,11 @@ export class Operations {
 
         // Run stats (surfaced via getRunStats / --stats-json / daemon result)
         this.cacheStats = { hits: 0, misses: 0, created: 0 };
-        this.mapStats = { created: 0, reused: 0 };
+        this.mapStats = { created: 0, reused: 0, familyReused: 0 };
+
+        // Layout-family extract maps (opt-in): option wins, else env.
+        this.extractFamily = options.extractFamily
+            ?? /^(1|true|yes|on)$/i.test(process.env.CACHE_EXTRACT_FAMILY || '');
 
         // Configuration
         this.temperature = Math.min(2, Math.max(0, options.temperature ?? 0));
@@ -210,14 +214,16 @@ export class Operations {
     /**
      * Machine-readable run stats. Stable shape (schemaVersion 1 in CLI output):
      * { tokenUsage:{prompt,completion,total}, cache:{hits,misses,created},
-     *   map_created, map_reused }. Returns a copy.
+     *   map_created, map_reused, map_family_reused }. Returns a copy.
+     *   map_family_reused is a subset of map_reused.
      */
     getRunStats() {
         return {
             tokenUsage: { ...this.tokenUsage },
             cache: { ...this.cacheStats },
             map_created: this.mapStats.created,
-            map_reused: this.mapStats.reused
+            map_reused: this.mapStats.reused,
+            map_family_reused: this.mapStats.familyReused
         };
     }
 
@@ -229,6 +235,12 @@ export class Operations {
     /** Hook: call when a cached page-map / extraction-map is reused this run. */
     recordMapReused() {
         this.mapStats.reused += 1;
+    }
+
+    /** Hook: a verified layout-family map was reused (also counts as map_reused). */
+    recordMapFamilyReused() {
+        this.mapStats.reused += 1;
+        this.mapStats.familyReused += 1;
     }
 
     async #executeInstruction(instruction) {
@@ -738,8 +750,23 @@ export class Operations {
                         sigRows: createRowTolerantSignature(domTree)
                     }
                     : null;
+                if (mapCache && this.extractFamily) {
+                    mapCache.familyKeys = {
+                        items: this.cacheManager.generateFamilyKey(this.url, instruction.prompt, mapCache.sig),
+                        list: this.cacheManager.generateFamilyKey(this.url, instruction.prompt, mapCache.sigRows)
+                    };
+                }
 
-                const replayed = mapCache ? await this.#replayExtractMap(mapCache) : null;
+                let replayed = mapCache ? await this.#replayExtractMap(mapCache) : null;
+                // Layout family: only when this URL has no usable exact map
+                // (absent / signature mismatch). A failed exact replay means this
+                // very page drifted, so a sibling's map is not tried.
+                let probation = null;
+                if (!replayed && mapCache?.familyKeys && !mapCache.exactFailed) {
+                    const fam = await this.#replayFamilyMap(mapCache);
+                    if (fam?.verified) replayed = fam.values;
+                    else if (fam) probation = fam;
+                }
                 if (replayed) {
                     extract = replayed;
                     response = { usage: { promptTokens: 0, completionTokens: 0 } };
@@ -777,7 +804,10 @@ export class Operations {
                     if (!isAria) {
                         const { items, refs } = stripExtractRefs(extract);
                         extract = items;
-                        if (mapCache) await this.#storeExtractMap(mapCache, items, refs);
+                        if (mapCache) {
+                            const schema = await this.#storeExtractMap(mapCache, items, refs);
+                            if (mapCache.familyKeys) await this.#settleFamily(mapCache, items, schema, probation);
+                        }
                     }
                 }
             }
@@ -844,91 +874,177 @@ export class Operations {
     }
 
     /**
-     * Replay a cached extract map against the live DOM. Returns the extracted
-     * items on success, or null (miss / drift / selector miss / empty value).
+     * Return the map schema when the cached entry is replayable for the live
+     * page (version, shape, structural signature), else null.
      */
-    async #replayExtractMap({ key, sig, sigRows }) {
-        const cached = await this.cacheManager.get('extract', key);
+    #usableMap(cached, sig, sigRows) {
         const schema = cached?.schema;
         if (!schema || schema.schemaVersion !== EXTRACT_MAP_VERSION) return null;
-        const isList = schema.kind === 'list';
-        if (isList) {
+        if (schema.kind === 'list') {
             if (!schema.container || !schema.rowTag || !schema.fields || !sigRows
                 || cached.metadata?.lastDomSignature !== sigRows) return null;
         } else if (schema.kind !== 'items' || !Array.isArray(schema.items) || !sig
             || cached.metadata?.lastDomSignature !== sig) {
             return null;
         }
-        try {
-            if (isList) {
-                const rows = await this.ctx.page.evaluate(({ extractMapList }) => {
-                    const { container, rowTag, fields } = extractMapList;
-                    const textOf = (node) => {
-                        if (!node) return null;
-                        const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
-                        return own || (node.textContent || '').trim();
-                    };
-                    const snap = document.evaluate(`${container}/${rowTag}`, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-                    const out = [];
-                    for (let i = 0; i < snap.snapshotLength; i++) {
-                        const row = snap.snapshotItem(i);
-                        const item = {};
-                        for (const [f, segs] of Object.entries(fields)) {
-                            const node = segs.length
-                                ? document.evaluate(`./${segs.join('/')}`, row, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue
-                                : row;
-                            item[f] = textOf(node);
-                        }
-                        out.push(item);
-                    }
-                    return out;
-                }, { extractMapList: { container: schema.container, rowTag: schema.rowTag, fields: schema.fields } });
+        return schema;
+    }
 
-                const ok = Array.isArray(rows) && rows.length > 0
-                    && rows.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
-                if (!ok) throw new Error('extract row-template replay produced no rows or empty/missing values');
-                await this.cacheManager.recordSuccess('extract', key);
-                this.cacheStats.hits += 1;
-                this.recordMapReused();
-                return rows;
-            }
-            const values = await this.ctx.page.evaluate(({ extractMapItems }) => {
-                const textOf = (xp) => {
-                    const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+    /**
+     * Read a map's fields from the live DOM. Strict: throws unless every field
+     * of every item/row is a non-empty string (and >= 1 row for lists).
+     */
+    async #runMap(schema) {
+        if (schema.kind === 'list') {
+            const rows = await this.ctx.page.evaluate(({ extractMapList }) => {
+                const { container, rowTag, fields } = extractMapList;
+                const textOf = (node) => {
                     if (!node) return null;
                     const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
                     return own || (node.textContent || '').trim();
                 };
-                return extractMapItems.map(item => Object.fromEntries(
-                    Object.entries(item).map(([f, xp]) => [f, textOf(xp)])
-                ));
-            }, { extractMapItems: cached.schema.items });
+                const snap = document.evaluate(`${container}/${rowTag}`, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+                const out = [];
+                for (let i = 0; i < snap.snapshotLength; i++) {
+                    const row = snap.snapshotItem(i);
+                    const item = {};
+                    for (const [f, segs] of Object.entries(fields)) {
+                        const node = segs.length
+                            ? document.evaluate(`./${segs.join('/')}`, row, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue
+                            : row;
+                        item[f] = textOf(node);
+                    }
+                    out.push(item);
+                }
+                return out;
+            }, { extractMapList: { container: schema.container, rowTag: schema.rowTag, fields: schema.fields } });
 
-            const valid = Array.isArray(values) && values.length === cached.schema.items.length
-                && values.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
-            if (!valid) throw new Error('extract map replay produced empty/missing values');
+            const ok = Array.isArray(rows) && rows.length > 0
+                && rows.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
+            if (!ok) throw new Error('extract row-template replay produced no rows or empty/missing values');
+            return rows;
+        }
+        const values = await this.ctx.page.evaluate(({ extractMapItems }) => {
+            const textOf = (xp) => {
+                const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                if (!node) return null;
+                const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+                return own || (node.textContent || '').trim();
+            };
+            return extractMapItems.map(item => Object.fromEntries(
+                Object.entries(item).map(([f, xp]) => [f, textOf(xp)])
+            ));
+        }, { extractMapItems: schema.items });
 
+        const valid = Array.isArray(values) && values.length === schema.items.length
+            && values.every(item => item && Object.values(item).every(v => typeof v === 'string' && v.length > 0));
+        if (!valid) throw new Error('extract map replay produced empty/missing values');
+        return values;
+    }
+
+    /**
+     * Replay the exact-URL cached extract map against the live DOM. Returns the
+     * extracted items on success, or null (miss / drift / selector miss / empty
+     * value). Sets mapCache.exactFailed when a replay was attempted and failed.
+     */
+    async #replayExtractMap(mapCache) {
+        const { key, sig, sigRows } = mapCache;
+        const cached = await this.cacheManager.get('extract', key);
+        const schema = this.#usableMap(cached, sig, sigRows);
+        if (!schema) return null;
+        try {
+            const values = await this.#runMap(schema);
             await this.cacheManager.recordSuccess('extract', key);
             this.cacheStats.hits += 1;
             this.recordMapReused();
             return values;
         } catch (error) {
             logger.debug('Extract map replay failed', { error: error.message });
+            mapCache.exactFailed = true;
             await this.cacheManager.recordFailure('extract', key);
             return null;
         }
     }
 
+    /**
+     * Layout-family lookup (opt-in). Returns:
+     *  - { verified: true, values }: verified family replayed (counters bumped)
+     *  - { verified: false, key, values }: unverified family replayed; caller
+     *    must run the LLM and compare (probation)
+     *  - null: no usable family entry / replay failed (strike on the family)
+     * An unverified family created by this very URL is skipped: replaying it
+     * on its own page is no evidence the layout generalizes.
+     */
+    async #replayFamilyMap(mapCache) {
+        const { sig, sigRows, familyKeys } = mapCache;
+        for (const kind of ['list', 'items']) {
+            const key = familyKeys[kind];
+            if (!key) continue;
+            const cached = await this.cacheManager.get('extract', key);
+            const fam = cached?.metadata?.family;
+            if (!fam || cached.schema?.kind !== kind) continue;
+            const schema = this.#usableMap(cached, sig, sigRows);
+            if (!schema) continue;
+            if (!fam.verified && fam.createdFor === this.cacheManager.urlIdentity(this.url)) continue;
+            try {
+                const values = await this.#runMap(schema);
+                if (!fam.verified) return { verified: false, key, values };
+                await this.cacheManager.recordSuccess('extract', key);
+                this.cacheStats.hits += 1;
+                this.recordMapFamilyReused();
+                return { verified: true, values };
+            } catch (error) {
+                logger.debug('Extract family map replay failed', { error: error.message });
+                await this.cacheManager.recordFailure('extract', key);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * After an LLM extract in family mode: settle probation (match => verified,
+     * mismatch => family deleted) then create a family entry if this layout has
+     * none. Counters are not touched (the exact map already counted created).
+     */
+    async #settleFamily(mapCache, items, schema, probation) {
+        if (probation) {
+            if (extractsMatch(probation.values, items)) {
+                await this.cacheManager.updateMetadata('extract', probation.key, { family: { verified: true } });
+                await this.cacheManager.recordSuccess('extract', probation.key);
+            } else {
+                logger.debug('Extract family probation mismatch; family invalidated');
+                await this.cacheManager.invalidate('extract', probation.key);
+            }
+        }
+        if (!schema) return;
+        const isList = schema.kind === 'list';
+        const key = mapCache.familyKeys[isList ? 'list' : 'items'];
+        if (!key || await this.cacheManager.get('extract', key)) return;
+        await this.cacheManager.set('extract', key, {
+            schema,
+            metadata: {
+                lastDomSignature: isList ? mapCache.sigRows : mapCache.sig,
+                family: {
+                    pattern: this.cacheManager.familyPattern(this.url),
+                    createdFor: this.cacheManager.urlIdentity(this.url),
+                    verified: false
+                }
+            }
+        });
+    }
+
+    /** Store the exact-URL map; returns the schema stored, or null. */
     async #storeExtractMap({ key, sig, sigRows }, items, refs) {
         const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths);
         const useSig = schema?.kind === 'list' ? sigRows : sig;
-        if (!schema || !useSig) return;
+        if (!schema || !useSig) return null;
         await this.cacheManager.set('extract', key, {
             schema,
             metadata: { lastDomSignature: useSig }
         });
         this.cacheStats.created += 1;
         this.recordMapCreated();
+        return schema;
     }
 
     async #actionInstruction(instruction) {

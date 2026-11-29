@@ -283,3 +283,49 @@ describe('CacheManager extract TTL', () => {
     expect(await cm.get('find', 'f')).not.toBeNull();
   });
 });
+
+describe('CacheManager family helpers', () => {
+  it('generateFamilyKey: same pattern+sig+prompt share a key', async () => {
+    const cm = new CacheManager();
+    const a = cm.generateFamilyKey('https://a.com/item/1', 'Get  Title', 'S');
+    const b = cm.generateFamilyKey('https://a.com/item/2?q=1', 'get title', 'S');
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(a).toBe(b);
+  });
+
+  it('generateFamilyKey: sig / prompt / origin / pattern differ => key differs', async () => {
+    const cm = new CacheManager();
+    const base = cm.generateFamilyKey('https://a.com/item/1', 'p', 'S');
+    expect(cm.generateFamilyKey('https://a.com/item/1', 'p', 'S2')).not.toBe(base);
+    expect(cm.generateFamilyKey('https://a.com/item/1', 'q', 'S')).not.toBe(base);
+    expect(cm.generateFamilyKey('https://b.com/item/1', 'p', 'S')).not.toBe(base);
+    expect(cm.generateFamilyKey('https://a.com/thing/1', 'p', 'S')).not.toBe(base);
+  });
+
+  it('generateFamilyKey: never equals the exact key; null without wildcard or sig', async () => {
+    const cm = new CacheManager();
+    expect(cm.generateFamilyKey('https://a.com/item/1', 'p', 'S'))
+      .not.toBe(cm.generateKey('https://a.com/item/1', 'p', 'extract'));
+    expect(cm.generateFamilyKey('https://a.com/about', 'p', 'S')).toBeNull();
+    expect(cm.generateFamilyKey('https://a.com/item/1', 'p', null)).toBeNull();
+  });
+
+  it('familyPattern / urlIdentity', async () => {
+    const cm = new CacheManager();
+    expect(cm.familyPattern('https://a.com/item/1?x#y')).toBe('https://a.com/item/<num>');
+    expect(cm.urlIdentity('https://a.com/item/1/?x#y')).toBe('https://a.com/item/1');
+  });
+
+  it('updateMetadata merges patch; invalidate deletes', async () => {
+    const cm = new CacheManager();
+    await cm.init();
+    await cm.set('extract', 'k1', { schema: { a: 1 }, metadata: { family: { verified: false } } });
+    await cm.updateMetadata('extract', 'k1', { family: { verified: true } });
+    const e = await cm.get('extract', 'k1');
+    expect(e.metadata.family.verified).toBe(true);
+    expect(e.metadata.failureCount).toBe(0);
+    expect(e.schema).toEqual({ a: 1 });
+    await cm.invalidate('extract', 'k1');
+    expect(await cm.get('extract', 'k1')).toBeNull();
+  });
+});

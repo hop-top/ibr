@@ -174,6 +174,7 @@ export function parseCliFlags() {
   let ignoreAugmentations = false;
   let interactive = false;
   let quiet = false;
+  let extractFamily; // undefined = defer to CACHE_EXTRACT_FAMILY
 
   // Validate + parse the output-file surface once, up front, so an invalid
   // --output-format fails fast with a CONFIG_ERROR before browser launch.
@@ -208,6 +209,10 @@ export function parseCliFlags() {
       annotate = true;
     } else if (argv[i] === '--interactive' || argv[i] === '-i') {
       interactive = true;
+    } else if (argv[i] === '--extract-family') {
+      extractFamily = true;
+    } else if (argv[i] === '--no-extract-family') {
+      extractFamily = false;
     } else if (argv[i] === '--obey-robots') {
       obeyRobots = true;
     } else if (argv[i] === '--raw' || argv[i] === '--ignore-augmentations') {
@@ -217,7 +222,7 @@ export function parseCliFlags() {
     }
   }
 
-  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats };
+  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily };
 }
 
 /**
@@ -227,7 +232,7 @@ export function parseCliFlags() {
  * @param {boolean} ignoreAugmentations - ignore augmentations from CLI flags
  * @returns {Object} Operation options
  */
-export function getOperationOptions(mode, annotate = false, ignoreAugmentations = false, quiet = false) {
+export function getOperationOptions(mode, annotate = false, ignoreAugmentations = false, quiet = false, extractFamily = undefined) {
   const temperature = parseFloat(process.env.AI_TEMPERATURE || '0');
 
   if (isNaN(temperature) || temperature < 0 || temperature > 2) {
@@ -238,7 +243,9 @@ export function getOperationOptions(mode, annotate = false, ignoreAugmentations 
     );
   }
 
-  return { temperature, mode, annotate, ignoreAugmentations, quiet };
+  const options = { temperature, mode, annotate, ignoreAugmentations, quiet };
+  if (extractFamily !== undefined) options.extractFamily = extractFamily;
+  return options;
 }
 
 const VALID_OUTPUT_FORMATS = new Set(['json', 'markdown']);
@@ -474,7 +481,10 @@ function printUsage(stream = process.stdout) {
     '  --raw, --ignore-augmentations   Skip domain-specific augmentations',
     '  --output <path>, -o <path>   Write the extraction to <path> (parent dirs auto-created)',
     '  --output-format json|markdown   Output file format [default: json]',
-    '  --stats-json <path>          Write run stats JSON (tokenUsage, cache, map_created/map_reused) to <path>; "-" = stdout',
+    '  --stats-json <path>          Write run stats JSON (tokenUsage, cache, map_created/map_reused/map_family_reused) to <path>; "-" = stdout',
+    '  --extract-family             Share extract page-maps across URLs of one layout family (/item/123 ~ /item/456); overrides CACHE_EXTRACT_FAMILY',
+    '  --no-extract-family          Disable layout families even if CACHE_EXTRACT_FAMILY=1 [default: off]',
+    '  CACHE_EXTRACT_FAMILY=1       Enable layout families via env (daemon: set in the daemon env)',
     '  --quiet, -q                  Suppress per-instruction progress feedback on stderr',
     '  ANNOTATED_SCREENSHOTS_ON_FAILURE=true  Auto-capture on action failure',
     '',
@@ -631,9 +641,9 @@ async function run() {
     // it. An invalid --output-format surfaces here as a CONFIG_ERROR.
     const savedArgv = process.argv;
     process.argv = ['node', 'src/index.js', ...effectiveArgv.slice(2)];
-    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats;
+    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily;
     try {
-      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats } = parseCliFlags());
+      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily } = parseCliFlags());
     } catch (err) {
       process.argv = savedArgv;
       const cliError = ensureCliError(err, 'CONFIG_ERROR');
@@ -833,7 +843,7 @@ async function run() {
     let operationOptions;
     try {
       browserConfig = getBrowserConfig(interactive);
-      operationOptions = getOperationOptions(mode, annotate, ignoreAugmentations, quiet);
+      operationOptions = getOperationOptions(mode, annotate, ignoreAugmentations, quiet, extractFamily);
     } catch (err) {
       logger.error(err.message);
       emitStructuredError(ensureCliError(err, 'CONFIG_ERROR'));

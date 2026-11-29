@@ -64,6 +64,7 @@ describe('Operations.getRunStats', () => {
       cache: { hits: 0, misses: 0, created: 0 },
       map_created: 0,
       map_reused: 0,
+      map_family_reused: 0,
     });
   });
 
@@ -100,6 +101,15 @@ describe('Operations.getRunStats', () => {
     const s = ops.getRunStats();
     expect(s.map_created).toBe(1);
     expect(s.map_reused).toBe(2);
+  });
+
+  it('recordMapFamilyReused bumps map_family_reused and map_reused', () => {
+    mockCache(null);
+    const ops = new Operations(ctx(makePage()));
+    ops.recordMapFamilyReused();
+    const s = ops.getRunStats();
+    expect(s.map_family_reused).toBe(1);
+    expect(s.map_reused).toBe(1);
   });
 
   it('returns a copy; mutating it does not alter counters', () => {
