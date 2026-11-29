@@ -12,6 +12,13 @@ import logger from '../utils/logger.js';
 
 const CACHE_ENABLED = process.env.CACHE_ENABLED !== 'false';
 const MAX_FAILURES = parseInt(process.env.CACHE_MAX_FAILURES || '3');
+const DEFAULT_EXTRACT_TTL_DAYS = 7;
+
+/** Extract-map TTL in ms (CACHE_EXTRACT_TTL_DAYS, default 7; <=0 disables). */
+function getExtractTtlMs() {
+  const days = parseFloat(process.env.CACHE_EXTRACT_TTL_DAYS ?? DEFAULT_EXTRACT_TTL_DAYS);
+  return Number.isFinite(days) ? days * 86400000 : DEFAULT_EXTRACT_TTL_DAYS * 86400000;
+}
 
 /**
  * Determine cache directory based on XDG or OS defaults
@@ -95,6 +102,17 @@ export class CacheManager {
         logger.debug('Cache entry invalidated by failures', { cacheKey: cacheKey.substring(0, 8) });
         await this._delete(type, cacheKey);
         return null;
+      }
+
+      // Extract maps expire (page layouts drift); find/action entries do not.
+      const ttl = type === 'extract' ? getExtractTtlMs() : 0;
+      if (ttl > 0) {
+        const created = Date.parse(entry.metadata.createdAt);
+        if (Number.isFinite(created) && Date.now() - created > ttl) {
+          logger.debug('Cache entry expired', { cacheKey: cacheKey.substring(0, 8) });
+          await this._delete(type, cacheKey);
+          return null;
+        }
       }
 
       return entry;

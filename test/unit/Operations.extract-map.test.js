@@ -1,0 +1,179 @@
+/**
+ * Extract page-map caching (DOM mode): cold run stores xpath map, warm run
+ * replays it from the live DOM without an LLM call; drift/miss falls back.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../../src/ai/provider.js');
+vi.mock('../../src/cache/CacheManager.js');
+vi.mock('../../src/utils/logger.js');
+
+import { generateAIResponse } from '../../src/ai/provider.js';
+import { CacheManager } from '../../src/cache/CacheManager.js';
+import { Operations } from '../../src/Operations.js';
+
+const HTML = '<html><head></head><body><h1>Title A</h1><p>Price 10</p></body></html>';
+const HTML_STRUCT_CHANGED = '<html><head></head><body><h1>Title A</h1><div>x</div><p>Price 10</p></body></html>';
+
+function aiResp(content) {
+  return { content, usage: { promptTokens: 5, completionTokens: 3 } };
+}
+
+// xpaths: HTML=/HTML(0) HEAD(1) BODY(2) H1(3) P(4) -> H1 index 3, P index 4
+const COLD_RESP = JSON.stringify([{ title: 'Title A', price: 'Price 10', _x: { title: 3, price: 4 } }]);
+
+function makePage(html, replay) {
+  const loc = { ariaSnapshot: vi.fn().mockResolvedValue(null) };
+  return {
+    content: vi.fn().mockResolvedValue(html),
+    goto: vi.fn().mockResolvedValue(undefined),
+    waitForLoadState: vi.fn().mockResolvedValue(undefined),
+    evaluate: vi.fn().mockImplementation(async (fn, arg) => {
+      if (arg && arg.extractMapItems) return replay(arg.extractMapItems);
+      return 0;
+    }),
+    locator: vi.fn().mockReturnValue(loc),
+    getByRole: vi.fn().mockReturnValue(loc),
+    getByLabel: vi.fn().mockReturnValue(loc),
+    getByText: vi.fn().mockReturnValue(loc),
+    getByPlaceholder: vi.fn().mockReturnValue(loc),
+  };
+}
+
+function setupCache(initial = null) {
+  const store = { entry: initial };
+  const cm = {
+    init: vi.fn().mockResolvedValue(undefined),
+    generateKey: vi.fn().mockReturnValue('k'),
+    get: vi.fn().mockImplementation(async () => store.entry),
+    set: vi.fn().mockImplementation(async (t, k, e) => { store.entry = { ...e, metadata: { failureCount: 0, ...e.metadata } }; }),
+    recordSuccess: vi.fn().mockResolvedValue(undefined),
+    recordFailure: vi.fn().mockResolvedValue(undefined),
+  };
+  CacheManager.mockImplementation(function () { return cm; });
+  return { cm, store };
+}
+
+const TASK = { url: 'https://example.com/p', instructions: [{ name: 'extract', prompt: 'get title and price' }] };
+const makeCtx = (page) => ({ aiProvider: { modelInstance: {}, provider: 'openai', model: 'gpt-4' }, page });
+
+describe('Operations extract page-map cache (dom mode)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('prompt asks for _x refs in dom mode', async () => {
+    setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+    const ops = new Operations(makeCtx(makePage(HTML, () => [])));
+    await ops.executeTask(TASK);
+    const sys = generateAIResponse.mock.calls[0][1].find(m => m.role === 'system').content;
+    expect(sys).toContain('_x');
+  });
+
+  it('cold: calls LLM, strips _x from output, stores map, counts created', async () => {
+    const { cm } = setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+    const ops = new Operations(makeCtx(makePage(HTML, () => [])));
+    await ops.executeTask(TASK);
+
+    expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    expect(ops.extracts[0]).toEqual([{ title: 'Title A', price: 'Price 10' }]);
+    const [type, , entry] = cm.set.mock.calls[0];
+    expect(type).toBe('extract');
+    expect(entry.schema.schemaVersion).toBe(1);
+    expect(entry.schema.items).toEqual([{ title: '/HTML/BODY/H1', price: '/HTML/BODY/P' }]);
+    const s = ops.getRunStats();
+    expect(s.map_created).toBe(1);
+    expect(s.map_reused).toBe(0);
+    expect(s.cache).toMatchObject({ hits: 0, misses: 1, created: 1 });
+  });
+
+  it('warm: replays map from live DOM, no LLM call, counts reused/hit', async () => {
+    const { store } = setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+    await new Operations(makeCtx(makePage(HTML, () => []))).executeTask(TASK);
+    generateAIResponse.mockClear();
+
+    const replay = vi.fn(items => items.map(it => Object.fromEntries(Object.keys(it).map(f => [f, f === 'title' ? 'Title B' : 'Price 11']))));
+    const ops = new Operations(makeCtx(makePage(HTML.replace('Title A', 'Title B'), replay)));
+    await ops.executeTask(TASK);
+
+    expect(generateAIResponse).not.toHaveBeenCalled();
+    expect(replay).toHaveBeenCalledWith([{ title: '/HTML/BODY/H1', price: '/HTML/BODY/P' }]);
+    expect(ops.extracts[0]).toEqual([{ title: 'Title B', price: 'Price 11' }]);
+    const s = ops.getRunStats();
+    expect(s.map_reused).toBe(1);
+    expect(s.map_created).toBe(0);
+    expect(s.cache).toMatchObject({ hits: 1, misses: 0, created: 0 });
+    expect(store.entry).not.toBeNull();
+  });
+
+  it('structure drift: falls back to LLM and re-creates map', async () => {
+    const { cm } = setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+    await new Operations(makeCtx(makePage(HTML, () => []))).executeTask(TASK);
+    generateAIResponse.mockClear();
+    cm.set.mockClear();
+
+    const replay = vi.fn();
+    const ops = new Operations(makeCtx(makePage(HTML_STRUCT_CHANGED, replay)));
+    await ops.executeTask(TASK);
+
+    expect(replay).not.toHaveBeenCalled();
+    expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    expect(cm.set).toHaveBeenCalledTimes(1);
+    expect(ops.getRunStats()).toMatchObject({ map_created: 1, map_reused: 0 });
+  });
+
+  it('selector miss / empty value: falls back to LLM, records failure, re-creates', async () => {
+    const { cm } = setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+    await new Operations(makeCtx(makePage(HTML, () => []))).executeTask(TASK);
+    generateAIResponse.mockClear();
+    cm.set.mockClear();
+
+    const ops = new Operations(makeCtx(makePage(HTML, items => items.map(() => ({ title: null, price: '' })))));
+    await ops.executeTask(TASK);
+
+    expect(cm.recordFailure).toHaveBeenCalledWith('extract', 'k');
+    expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    expect(cm.set).toHaveBeenCalledTimes(1);
+    expect(ops.extracts[0]).toEqual([{ title: 'Title A', price: 'Price 10' }]);
+    expect(ops.getRunStats()).toMatchObject({ map_created: 1, map_reused: 0 });
+  });
+
+  it('old schemaVersion entry ignored', async () => {
+    const { cm, store } = setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(COLD_RESP));
+    await new Operations(makeCtx(makePage(HTML, () => []))).executeTask(TASK);
+    store.entry.schema.schemaVersion = 0;
+    generateAIResponse.mockClear();
+
+    const replay = vi.fn();
+    const ops = new Operations(makeCtx(makePage(HTML, replay)));
+    await ops.executeTask(TASK);
+    expect(replay).not.toHaveBeenCalled();
+    expect(generateAIResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('LLM reply without refs: no map stored', async () => {
+    const { cm } = setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ title: 'Title A' }])));
+    const ops = new Operations(makeCtx(makePage(HTML, () => [])));
+    await ops.executeTask(TASK);
+    expect(cm.set).not.toHaveBeenCalled();
+    expect(ops.extracts[0]).toEqual([{ title: 'Title A' }]);
+    expect(ops.getRunStats().map_created).toBe(0);
+  });
+
+  it('aria mode: untouched (no cache read/write, no refs prompt)', async () => {
+    const { cm } = setupCache();
+    generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ title: 'A' }])));
+    const page = makePage(HTML, () => []);
+    page.locator().ariaSnapshot.mockResolvedValue('- heading "Title A"');
+    const ops = new Operations(makeCtx(page), { mode: 'aria' });
+    await ops.executeTask(TASK);
+    expect(cm.get).not.toHaveBeenCalledWith('extract', expect.anything());
+    expect(cm.set).not.toHaveBeenCalled();
+    expect(ops.getRunStats().cache).toEqual({ hits: 0, misses: 0, created: 0 });
+  });
+});

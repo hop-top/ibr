@@ -229,3 +229,39 @@ describe('CACHE_ENABLED=false → all operations are no-ops', () => {
     await expect(cm.recordFailure('find', 'any-key')).resolves.toBeUndefined();
   });
 });
+
+describe('CacheManager extract TTL', () => {
+  async function seed(cm, type, key, ageMs) {
+    await cm.set(type, key, { schema: { a: 1 }, metadata: { createdAt: new Date(Date.now() - ageMs).toISOString() } });
+  }
+
+  it('extract entry older than default 7d TTL -> null + deleted', async () => {
+    const cm = new CacheManager();
+    await cm.init();
+    await seed(cm, 'extract', 'old', 8 * 86400000);
+    expect(await cm.get('extract', 'old')).toBeNull();
+    await expect(fs.stat(path.join(testDir, 'extract', 'old.json'))).rejects.toThrow();
+  });
+
+  it('extract entry within TTL -> returned', async () => {
+    const cm = new CacheManager();
+    await cm.init();
+    await seed(cm, 'extract', 'fresh', 6 * 86400000);
+    expect(await cm.get('extract', 'fresh')).not.toBeNull();
+  });
+
+  it('CACHE_EXTRACT_TTL_DAYS overrides default', async () => {
+    vi.stubEnv('CACHE_EXTRACT_TTL_DAYS', '1');
+    const cm = new CacheManager();
+    await cm.init();
+    await seed(cm, 'extract', 'k', 2 * 86400000);
+    expect(await cm.get('extract', 'k')).toBeNull();
+  });
+
+  it('find/action entries have no TTL', async () => {
+    const cm = new CacheManager();
+    await cm.init();
+    await seed(cm, 'find', 'f', 400 * 86400000);
+    expect(await cm.get('find', 'f')).not.toBeNull();
+  });
+});

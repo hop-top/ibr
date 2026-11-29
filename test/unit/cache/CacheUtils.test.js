@@ -267,3 +267,42 @@ describe('validateExtractResult', () => {
     expect(validateExtractResult(null)).toBe(false);
   });
 });
+
+import {
+  createStructuralSignature,
+  buildExtractMap,
+  stripExtractRefs,
+  EXTRACT_MAP_VERSION,
+} from '../../../src/cache/CacheUtils.js';
+
+describe('extract map utils', () => {
+  const tree = (text, extra = {}) => ({
+    x: 0, n: 'HTML', t: '', a: {},
+    c: [{ x: 1, n: 'BODY', t: '', a: {}, c: [{ x: 2, n: 'H1', t: text, a: { id: 'a' }, c: [] }, ...(extra.more || [])] }],
+  });
+
+  it('structural signature ignores text, changes with structure', () => {
+    expect(createStructuralSignature(tree('A'))).toBe(createStructuralSignature(tree('B')));
+    const extra = { more: [{ x: 3, n: 'P', t: '', a: {}, c: [] }] };
+    expect(createStructuralSignature(tree('A'))).not.toBe(createStructuralSignature(tree('A', extra)));
+  });
+
+  it('stripExtractRefs separates _x refs from items', () => {
+    const { items, refs } = stripExtractRefs([{ title: 'T', _x: { title: 2 } }, { title: 'U' }]);
+    expect(items).toEqual([{ title: 'T' }, { title: 'U' }]);
+    expect(refs).toEqual([{ title: 2 }, null]);
+  });
+
+  it('buildExtractMap resolves refs to xpaths', () => {
+    const map = buildExtractMap([{ title: 'T' }], [{ title: 2 }], ['/HTML', '/HTML/BODY', '/HTML/BODY/H1']);
+    expect(map).toEqual({ schemaVersion: EXTRACT_MAP_VERSION, items: [{ title: '/HTML/BODY/H1' }] });
+  });
+
+  it('buildExtractMap returns null when any field lacks a valid ref', () => {
+    const xp = ['/HTML', '/HTML/BODY'];
+    expect(buildExtractMap([{ a: '1', b: '2' }], [{ a: 1 }], xp)).toBeNull();
+    expect(buildExtractMap([{ a: '1' }], [{ a: 99 }], xp)).toBeNull();
+    expect(buildExtractMap([{ a: '1' }], [null], xp)).toBeNull();
+    expect(buildExtractMap([], [], xp)).toBeNull();
+  });
+});
