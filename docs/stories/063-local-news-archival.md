@@ -32,7 +32,8 @@ instructions:
   News Archival (archive.org)')` — cassette-backed (`showcase-063-archive-org`),
   drives the story's `fill "URL to save"` + `click "SAVE PAGE"` instructions and
   applies the `remove: ['#don-reg', '.banner']` augmentation rule via
-  `IBR_AUGMENTATIONS_FILE`. Proves the archival flow plans and executes the fill +
+  `IBR_AUGMENTATIONS_FILE`. The Save Page Now form is served from a local fixture
+  (`archive-org-save.html`). Proves the archival flow plans and executes the fill +
   click without error (exit 0).
 - Gated: the whole `test/e2e/**` suite is excluded unless a real Playwright
   Chromium launches (`detectBrowserSupport()` in

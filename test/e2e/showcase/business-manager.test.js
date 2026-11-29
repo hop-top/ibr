@@ -66,10 +66,16 @@ describe('Showcase: Business Manager Personas', () => {
   });
 
   it('066: Competitor Pricing Audit (archive.org vs live)', async () => {
-    ai = await startFromCassette('showcase-066-pricing-audit');
+    // Saved copy of the Wayback page, served locally: live web.archive.org
+    // availability must not decide the test outcome.
+    const snapshotPath = '/web/20231001000000/https://miniflux.app/pricing';
+    const web = await startStaticServer({
+      routes: { [snapshotPath]: 'archive-org-snapshot-pricing.html' },
+    });
+    ai = await startFromCassette('showcase-066-pricing-audit', { SERVER_URL: web.baseUrl });
     
     const prompt = `
-url: https://web.archive.org/web/20231001000000/https://miniflux.app/pricing
+url: ${web.baseUrl}${snapshotPath}
 instructions:
   - extract all pricing plan names
   - navigate to https://miniflux.app/pricing
@@ -85,6 +91,7 @@ instructions:
     );
 
     await ai.close();
+    await web.close();
 
     expectExitOk(result);
   }, 90000);
