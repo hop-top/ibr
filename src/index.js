@@ -580,6 +580,10 @@ async function run() {
   if (rawArgs[0] === 'version' || rawArgs[0] === 'upgrade') {
     // Fall through to subcommand handlers below without printing the banner.
   } else {
+    // `--stats-json -` owns stdout: route logs (incl. the banner) first.
+    try {
+      if (parseStatsFlag(rawArgs)?.path === '-') routeLogsToStderr();
+    } catch { /* invalid flag: reported by parseCliFlags below */ }
     logger.info('Starting ibr (Intent Browser Runtime)');
   }
 
