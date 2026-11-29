@@ -1319,6 +1319,8 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
 | `cache.created` | cache entries written this run |
 | `map_created` / `map_reused` | page/extraction maps built fresh vs reused this run; `0` until map caching increments them via `Operations#recordMapCreated()` / `#recordMapReused()` |
 
+With `--stats-json -`, all logger output is routed to stderr so stdout is the stats JSON alone. Limitation: the interactive wait-for-human prompt still writes to stdout.
+
 The daemon `/run` response carries the same object (minus `schemaVersion`) under `stats`;
 its top-level `tokenUsage` is unchanged. Existing fields are never removed or renamed within a
 `schemaVersion`; new fields are additive.

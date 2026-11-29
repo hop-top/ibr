@@ -19,6 +19,7 @@ import { validateBrowserConfig } from './utils/validation.js';
 import { resolveBrowser } from './browser/index.js';
 import { ContextPool, DEFAULT_MAX_CLIENTS, DEFAULT_QUEUE_TIMEOUT_MS } from './server/ContextPool.js';
 import logger from './utils/logger.js';
+import { buildCommandResult } from './server/commandResult.js';
 
 dotenv.config({ quiet: true });
 
@@ -324,13 +325,7 @@ async function handleRequest(req, res) {
       // through to healing and still reports success, so this array is the
       // only place a consumer of the daemon result can see that a genuine
       // fault occurred.
-      const result = JSON.stringify({
-        extracts: slot.ops.extracts,
-        tokenUsage: slot.ops.tokenUsage,
-        // Same shape as CLI --stats-json (minus schemaVersion); tokenUsage kept top-level for compat.
-        stats: slot.ops.getRunStats(),
-        visualEscalationFailures: slot.ops.visualEscalationFailures,
-      }, null, 2);
+      const result = buildCommandResult(slot.ops);
 
       lastActivityAt = Date.now();
       sendText(res, 200, result);
