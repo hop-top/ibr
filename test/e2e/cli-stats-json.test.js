@@ -79,6 +79,9 @@ describe.skipIf(process.platform === 'win32')('cli --stats-json (story 013)', ()
     const doc = JSON.parse(await readFile(out, 'utf8'));
     expect(doc.schemaVersion).toBe(1);
     expect(Number.isInteger(doc.tokenUsage.total)).toBe(true);
+    expect(doc.tokenUsage.total).toBeGreaterThan(0);
+    expect(doc.tokenUsage.prompt).toBeGreaterThan(0);
+    expect(doc.tokenUsage.completion).toBeGreaterThan(0);
     expect(doc.cache).toEqual(
       expect.objectContaining({
         hits: expect.any(Number),

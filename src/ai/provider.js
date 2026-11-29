@@ -332,13 +332,16 @@ async function _generateAIResponse(modelInstance, messages, options = {}) {
         );
       }
 
-      // Normalize response format across all providers
+      // Normalize response format across all providers. ai >=5 reports
+      // inputTokens/outputTokens (numbers, possibly undefined).
+      const promptTokens = response.usage.inputTokens ?? 0;
+      const completionTokens = response.usage.outputTokens ?? 0;
       const normalizedResponse = {
         content: response.text,
         usage: {
-          promptTokens: response.usage.promptTokens ?? 0,
-          completionTokens: response.usage.completionTokens ?? 0,
-          totalTokens: (response.usage.promptTokens ?? 0) + (response.usage.completionTokens ?? 0)
+          promptTokens,
+          completionTokens,
+          totalTokens: promptTokens + completionTokens
         }
       };
 

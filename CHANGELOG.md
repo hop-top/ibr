@@ -79,6 +79,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 - `src/server.js`, `src/index.js`, `src/commands/snap.js` direct
   `chromium.launch()` call sites migrated to `resolveBrowser(env)`.
 
+### Fixed
+
+- `tokenUsage` (`--stats-json`, daemon results, token usage logs) always
+  reported 0: provider read `usage.promptTokens`/`completionTokens`; ai@7
+  returns `inputTokens`/`outputTokens`.
+
 ### Deprecated
 
 - `LIGHTPANDA_WS` env var — use `BROWSER_CDP_URL` instead. Emits a warning

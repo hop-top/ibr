@@ -80,7 +80,7 @@ describe('generateAIResponse', () => {
   it('success first try → returns { content, usage }', async () => {
     generateText.mockResolvedValueOnce({
       text: 'Hello world',
-      usage: { promptTokens: 10, completionTokens: 5 }
+      usage: { inputTokens: 10, outputTokens: 5 }
     });
     const { generateAIResponse } = await import('../../../src/ai/provider.js');
     const result = await generateAIResponse(fakeModel, messages);
@@ -93,7 +93,7 @@ describe('generateAIResponse', () => {
   it('missing text → throws', async () => {
     generateText.mockResolvedValueOnce({
       text: '',
-      usage: { promptTokens: 5, completionTokens: 0 }
+      usage: { inputTokens: 5, outputTokens: 0 }
     });
     const { generateAIResponse } = await import('../../../src/ai/provider.js');
     await expect(generateAIResponse(fakeModel, messages)).rejects.toThrow(
@@ -105,7 +105,7 @@ describe('generateAIResponse', () => {
     vi.stubEnv('AI_PROVIDER', 'anthropic');
     generateText.mockResolvedValueOnce({
       text: '',
-      usage: { promptTokens: 5, completionTokens: 0 }
+      usage: { inputTokens: 5, outputTokens: 0 }
     });
     const { generateAIResponse } = await import('../../../src/ai/provider.js');
     await expect(generateAIResponse(fakeModel, messages)).rejects.toThrow(
@@ -162,7 +162,7 @@ describe('generateAIResponse', () => {
       .mockRejectedValueOnce(new Error('rate limit exceeded'))
       .mockResolvedValueOnce({
         text: 'Retry success',
-        usage: { promptTokens: 20, completionTokens: 8 }
+        usage: { inputTokens: 20, outputTokens: 8 }
       });
     const { generateAIResponse } = await import('../../../src/ai/provider.js');
     const origSetTimeout = global.setTimeout;
@@ -180,7 +180,7 @@ describe('generateAIResponse', () => {
   it('usage fields are non-negative integers', async () => {
     generateText.mockResolvedValueOnce({
       text: 'ok',
-      usage: { promptTokens: 0, completionTokens: 0 }
+      usage: { inputTokens: 0, outputTokens: 0 }
     });
     const { generateAIResponse } = await import('../../../src/ai/provider.js');
     const result = await generateAIResponse(fakeModel, messages);
@@ -207,7 +207,7 @@ describe('generateAIResponse — visual (image) path', () => {
     vi.clearAllMocks();
     generateText.mockResolvedValue({
       text: '[{"mark":1}]',
-      usage: { promptTokens: 10, completionTokens: 5 }
+      usage: { inputTokens: 10, outputTokens: 5 }
     });
   });
 

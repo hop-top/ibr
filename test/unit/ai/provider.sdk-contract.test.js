@@ -37,4 +37,17 @@ describe('generateAIResponse — SDK contract', () => {
     expect(calls[0].prompt.map((m) => m.role)).toEqual(['system', 'user']);
     expect(calls[0].prompt[0].content).toBe('You are a parser.');
   });
+
+  it('maps the SDK usage shape (inputTokens/outputTokens) to non-zero token counts', async () => {
+    const model = new MockLanguageModelV3({
+      doGenerate: async () => ({
+        content: [{ type: 'text', text: 'ok' }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: { inputTokens: { total: 7 }, outputTokens: { total: 3 } },
+        warnings: [],
+      }),
+    });
+    const res = await generateAIResponse(model, [{ role: 'user', content: 'hi' }]);
+    expect(res.usage).toEqual({ promptTokens: 7, completionTokens: 3, totalTokens: 10 });
+  });
 });
