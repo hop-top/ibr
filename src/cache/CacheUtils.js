@@ -160,7 +160,7 @@ export function extractSchema(type, result) {
 }
 
 /** Bump when the stored extract-map payload shape changes. */
-export const EXTRACT_MAP_VERSION = 2;
+export const EXTRACT_MAP_VERSION = 3;
 
 /**
  * Text-free structural signature of a simplified DOM tree (tag nesting only).
@@ -237,7 +237,7 @@ const splitXPath = (xp) => String(xp).split('/').filter(Boolean);
  * Returns {container,rowTag,fields:{f:[relSegments]}} or null. Generalizes only
  * when the extracted rows are ALL same-tag children of the container.
  */
-function detectRowTemplate(mapped, xpaths) {
+function detectRowTemplate(mapped, xpaths, attrs) {
   if (mapped.length < 2) return null;
   const names = Object.keys(mapped[0]).sort();
   for (const m of mapped) {
@@ -264,8 +264,10 @@ function detectRowTemplate(mapped, xpaths) {
   const fields = {};
   names.forEach((f, j) => {
     const rel = segs[0][j].slice(r + 1);
-    if (!segs.every(itemSegs => itemSegs[j].slice(r + 1).join('/') === rel.join('/'))) fields[f] = null;
-    else fields[f] = rel;
+    const attr = attrs[0][f] || null;
+    if (!segs.every(itemSegs => itemSegs[j].slice(r + 1).join('/') === rel.join('/'))
+        || !attrs.every(a => (a[f] || null) === attr)) fields[f] = null;
+    else fields[f] = attr ? { segs: rel, attr } : rel;
   });
   if (Object.values(fields).some(v => v === null)) return null;
 
@@ -276,18 +278,57 @@ function detectRowTemplate(mapped, xpaths) {
   return { container, rowTag, fields };
 }
 
+/** Attributes the simplified tree carries, in match-priority order. */
+const ATTR_ORDER = ['title', 'alt', 'aria-label', 'href', 'src', 'content', 'name', 'id', 'role'];
+const norm = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+
+/** Index simplified-tree nodes by x; textContent = own text + descendants'. */
+function indexTree(tree) {
+  const byX = new Map();
+  const walk = (n) => {
+    const kids = Array.isArray(n.c) ? n.c.filter(k => k && typeof k === 'object' && k.n) : [];
+    const sub = kids.map(walk).join('');
+    const own = typeof n.t === 'string' ? n.t : '';
+    byX.set(n.x, { own: own.trim(), text: own + sub, attrs: n.a || {} });
+    return own + sub;
+  };
+  walk(tree);
+  return byX;
+}
+
+/**
+ * Which source of node `x` produced `value`? Mirrors replay: text is
+ * (own text || textContent). Returns {} (text), {attr} or null (no source).
+ * Exact match after whitespace normalisation; no fuzzy matching.
+ */
+function resolveSource(node, value) {
+  const want = norm(value);
+  if (!want || !node) return null;
+  if (norm(node.own || node.text) === want) return {};
+  for (const attr of ATTR_ORDER) {
+    if (typeof node.attrs[attr] === 'string' && norm(node.attrs[attr]) === want) return { attr };
+  }
+  return null;
+}
+
 /**
  * Build a replayable extract map. Returns null unless every field of every
- * item has a valid ref.
+ * item has a valid ref and (when domTree is given) its value is reproducible
+ * from the node's text or one of its attributes.
  *  - kind 'list': repeated rows detected -> container + row-relative field paths
  *  - kind 'items': per item, field -> absolute xpath
+ * Attribute-sourced fields are stored as {xpath, attr} (items) or
+ * {segs, attr} (list); text-sourced fields stay plain strings.
  * @param {Array} items - clean extract items
  * @param {Array} refs - per-item {field: xIndex}
  * @param {string[]} xpaths - DomSimplifier xpaths
+ * @param {Object} [domTree] - DomSimplifier tree, for source resolution
  */
-export function buildExtractMap(items, refs, xpaths) {
+export function buildExtractMap(items, refs, xpaths, domTree) {
   if (!Array.isArray(items) || items.length === 0 || !Array.isArray(xpaths)) return null;
+  const nodes = domTree ? indexTree(domTree) : null;
   const mapped = [];
+  const attrs = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const ref = refs?.[i];
@@ -295,16 +336,25 @@ export function buildExtractMap(items, refs, xpaths) {
     const fields = Object.keys(item);
     if (fields.length === 0) return null;
     const out = {};
+    const outAttrs = {};
     for (const f of fields) {
       const x = ref[f];
       if (!Number.isInteger(x) || x < 0 || x >= xpaths.length) return null;
       out[f] = xpaths[x];
+      if (nodes) {
+        const src = resolveSource(nodes.get(x), item[f]);
+        if (!src) return null;
+        if (src.attr) outAttrs[f] = src.attr;
+      }
     }
     mapped.push(out);
+    attrs.push(outAttrs);
   }
-  const tpl = detectRowTemplate(mapped, xpaths);
+  const tpl = detectRowTemplate(mapped, xpaths, attrs);
   if (tpl) return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'list', ...tpl };
-  return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: mapped };
+  const out = mapped.map((m, i) => Object.fromEntries(Object.entries(m).map(([f, xp]) =>
+    [f, attrs[i][f] ? { xpath: xp, attr: attrs[i][f] } : xp])));
+  return { schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: out };
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

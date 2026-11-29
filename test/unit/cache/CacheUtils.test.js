@@ -298,6 +298,17 @@ describe('extract map utils', () => {
     expect(map).toEqual({ schemaVersion: EXTRACT_MAP_VERSION, kind: 'items', items: [{ title: '/HTML/BODY/H1' }] });
   });
 
+  it('buildExtractMap: text match stays plain xpath, attr match records attr, no match -> null', () => {
+    const tree = { x: 0, n: 'HTML', t: '', a: {}, c: [
+      { x: 1, n: 'IMG', t: '', a: { title: 'Cap', alt: 'Alt' }, c: [] },
+      { x: 2, n: 'P', t: ' Hello ', a: {}, c: [] },
+    ] };
+    const xp = ['/HTML', '/HTML/IMG', '/HTML/P'];
+    const m = buildExtractMap([{ a: 'Alt', b: 'Hello' }], [{ a: 1, b: 2 }], xp, tree);
+    expect(m.items).toEqual([{ a: { xpath: '/HTML/IMG', attr: 'alt' }, b: '/HTML/P' }]);
+    expect(buildExtractMap([{ a: 'nope' }], [{ a: 1 }], xp, tree)).toBeNull();
+  });
+
   it('buildExtractMap returns null when any field lacks a valid ref', () => {
     const xp = ['/HTML', '/HTML/BODY'];
     expect(buildExtractMap([{ a: '1', b: '2' }], [{ a: 1 }], xp)).toBeNull();

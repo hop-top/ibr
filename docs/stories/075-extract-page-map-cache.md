@@ -39,10 +39,17 @@ call each time.
 - Non-list pages (items not all rows of one container) keep per-item xpaths and
   need an identical structure.
 - Row-template replay is strict: >= 1 row and every field non-empty in every
-  row. A row with an empty field, or zero rows, falls back to the LLM and
-  re-creates the map (`map_created` 1).
-- Maps stored in the older per-item format (schema v1) are not replayed; the
-  LLM runs and a v2 map replaces them.
+  row. A row with an empty field, or zero rows, falls back to the LLM; the map
+  is re-created only if the LLM's values are all reproducible from the DOM.
+- Maps stored under an older schema version are not replayed; the LLM runs
+  and a current-version map replaces them.
+- Fields whose value comes from an attribute (img `title`/`alt`, a `href`, ...)
+  are recorded with that attribute at build time and replay reads it, so a warm
+  run needs no LLM. List row templates record the attribute per field and
+  require every row to agree; otherwise the map is per-item.
+- A field value that matches neither its node's text nor any attribute
+  (exact, whitespace-collapsed) yields no map: the LLM runs every time, with no
+  wasted replay or rebuild.
 - Extract maps expire after `CACHE_EXTRACT_TTL_DAYS` (default 7); `<=0`
   never expires them (kept until the failure-count delete).
   `CACHE_ENABLED=false` disables all caching.
@@ -69,7 +76,7 @@ call each time.
 - [cli-extract-map-cache.test.js](../../test/e2e/cli-extract-map-cache.test.js)
   — partial: cold-then-warm happy path on a local fixture; list page cold
   with 3 rows then warm with 5 rows (no LLM); list warm run with an empty
-  field falls back to the LLM and re-creates the map; layout family: create on
+  field falls back to the LLM (no map stored); layout family: create on
   `/item/1`, probation on `/item/2`, verified reuse on `/item/3` with no LLM;
   `--no-extract-family`, default-off, and a different layout fall back to the
   LLM; env var enables.

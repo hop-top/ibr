@@ -1345,8 +1345,16 @@ to a row) rather than per-item xpaths. The structural signature collapses runs
 of identical sibling rows, so the same page with more or fewer rows still hits
 and replay returns every live row. Replay is strict: at least one row, and every
 field non-empty in every row; otherwise it falls back to the LLM and re-creates
-the map. Maps from the older per-item format (schema v1) are re-created on
-first use.
+the map. Maps from older schema versions are re-created on first use.
+
+Attribute-valued fields: at map-build time ibr checks each field value against
+the referenced node: its text (own text, else textContent) or, failing that, one
+of its attributes (`title`, `alt`, `aria-label`, `href`, `src`, `content`,
+`name`, `id`, `role`). Comparison is exact after whitespace collapse. An
+attribute source is stored with the field (`{xpath, attr}`; in row templates
+`{segs, attr}`, which must agree across all rows) and replay reads that
+attribute. If a value matches neither text nor any attribute, no map is stored
+for that extract, so every run calls the LLM instead of replaying and failing.
 
 #### Layout families (opt-in)
 

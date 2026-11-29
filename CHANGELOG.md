@@ -37,7 +37,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   a warm run replays on a different row count. Row-count-tolerant signature
   collapses runs of identical sibling rows. Replay is strict: at least one row
   and every field non-empty in every row, else LLM fallback and re-create.
-  Map schema is now v2; v1 entries are re-created on first use.
+- **Extract maps: attribute-valued fields**: a field whose value comes from a
+  node attribute (img `title`/`alt`, a `href`, ...) is recorded with that
+  attribute at build time and replayed from it, instead of replaying empty and
+  rebuilding every run. A value matching neither node text nor an attribute
+  stores no map. Map schema is now v3; older entries are re-created on first use.
 - **Extract layout families** (opt-in, `--extract-family` / `CACHE_EXTRACT_FAMILY=1`;
   `--no-extract-family` overrides): URLs sharing a pattern (numeric / uuid / date
   / long-id segments become wildcards) and a structural signature share an

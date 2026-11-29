@@ -203,7 +203,7 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list 
     }
   }, 90000);
 
-  it('strict replay: a row with an empty field falls back to the LLM and re-creates the map', async () => {
+  it('strict replay: a row with an empty field falls back to the LLM; the LLM-invented value is not cacheable', async () => {
     tmp = await mkdtemp(resolve(tmpdir(), 'ibr-extract-rows-'));
     try {
       routes['/items/list'] = 'rows-list-3.html';
@@ -215,7 +215,8 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list 
         rowsExtract([['Iota', '$9.00'], ['Kappa', 'n/a'], ['Lambda', '$11.00']]),
       ]);
       expect(fallback.stats.map_reused).toBe(0);
-      expect(fallback.stats.map_created).toBe(1);
+      // 'n/a' matches no node text/attribute, so no map is stored
+      expect(fallback.stats.map_created).toBe(0);
       expect(fallback.output).toContain('Kappa');
       expect(fallback.output).toContain('n/a');
       expect(fallback.output).not.toContain('_x');

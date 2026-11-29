@@ -805,7 +805,7 @@ export class Operations {
                         const { items, refs } = stripExtractRefs(extract);
                         extract = items;
                         if (mapCache) {
-                            const schema = await this.#storeExtractMap(mapCache, items, refs);
+                            const schema = await this.#storeExtractMap(mapCache, items, refs, domTree);
                             if (mapCache.familyKeys) await this.#settleFamily(mapCache, items, schema, probation);
                         }
                     }
@@ -898,8 +898,9 @@ export class Operations {
         if (schema.kind === 'list') {
             const rows = await this.ctx.page.evaluate(({ extractMapList }) => {
                 const { container, rowTag, fields } = extractMapList;
-                const textOf = (node) => {
+                const textOf = (node, attr) => {
                     if (!node) return null;
+                    if (attr) return (node.getAttribute(attr) || '').trim();
                     const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
                     return own || (node.textContent || '').trim();
                 };
@@ -908,11 +909,13 @@ export class Operations {
                 for (let i = 0; i < snap.snapshotLength; i++) {
                     const row = snap.snapshotItem(i);
                     const item = {};
-                    for (const [f, segs] of Object.entries(fields)) {
+                    for (const [f, spec] of Object.entries(fields)) {
+                        const segs = Array.isArray(spec) ? spec : spec.segs;
+                        const attr = Array.isArray(spec) ? null : spec.attr;
                         const node = segs.length
                             ? document.evaluate(`./${segs.join('/')}`, row, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue
                             : row;
-                        item[f] = textOf(node);
+                        item[f] = textOf(node, attr);
                     }
                     out.push(item);
                 }
@@ -925,14 +928,16 @@ export class Operations {
             return rows;
         }
         const values = await this.ctx.page.evaluate(({ extractMapItems }) => {
-            const textOf = (xp) => {
+            const textOf = (spec) => {
+                const xp = typeof spec === 'string' ? spec : spec.xpath;
                 const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
                 if (!node) return null;
+                if (typeof spec !== 'string') return (node.getAttribute(spec.attr) || '').trim();
                 const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
                 return own || (node.textContent || '').trim();
             };
             return extractMapItems.map(item => Object.fromEntries(
-                Object.entries(item).map(([f, xp]) => [f, textOf(xp)])
+                Object.entries(item).map(([f, spec]) => [f, textOf(spec)])
             ));
         }, { extractMapItems: schema.items });
 
@@ -1034,8 +1039,8 @@ export class Operations {
     }
 
     /** Store the exact-URL map; returns the schema stored, or null. */
-    async #storeExtractMap({ key, sig, sigRows }, items, refs) {
-        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths);
+    async #storeExtractMap({ key, sig, sigRows }, items, refs, domTree) {
+        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths, domTree);
         const useSig = schema?.kind === 'list' ? sigRows : sig;
         if (!schema || !useSig) return null;
         await this.cacheManager.set('extract', key, {

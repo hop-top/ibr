@@ -79,7 +79,7 @@ describe('Operations extract page-map cache (dom mode)', () => {
     expect(ops.extracts[0]).toEqual([{ title: 'Title A', price: 'Price 10' }]);
     const [type, , entry] = cm.set.mock.calls[0];
     expect(type).toBe('extract');
-    expect(entry.schema.schemaVersion).toBe(2);
+    expect(entry.schema.schemaVersion).toBe(3);
     expect(entry.schema.kind).toBe('items');
     expect(entry.schema.items).toEqual([{ title: '/HTML/BODY/H1', price: '/HTML/BODY/P' }]);
     const s = ops.getRunStats();
@@ -114,6 +114,8 @@ describe('Operations extract page-map cache (dom mode)', () => {
     await new Operations(makeCtx(makePage(HTML, () => []))).executeTask(TASK);
     generateAIResponse.mockClear();
     cm.set.mockClear();
+    // changed layout: P is now xpath index 5 (DIV took 4)
+    generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ title: 'Title A', price: 'Price 10', _x: { title: 3, price: 5 } }])));
 
     const replay = vi.fn();
     const ops = new Operations(makeCtx(makePage(HTML_STRUCT_CHANGED, replay)));
@@ -176,5 +178,43 @@ describe('Operations extract page-map cache (dom mode)', () => {
     expect(cm.get).not.toHaveBeenCalledWith('extract', expect.anything());
     expect(cm.set).not.toHaveBeenCalled();
     expect(ops.getRunStats().cache).toEqual({ hits: 0, misses: 0, created: 0 });
+  });
+
+  describe('attribute-valued fields', () => {
+    const IMG = '<html><head></head><body><img title="Caption A" src="a.png"><p>Price 10</p></body></html>';
+    // HTML0 HEAD1 BODY2 IMG3 P4
+    const resp = (caption) => JSON.stringify([{ caption, price: 'Price 10', _x: { caption: 3, price: 4 } }]);
+
+    it('cold: records the attribute that produced the value', async () => {
+      const { cm } = setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(resp('Caption A')));
+      await new Operations(makeCtx(makePage(IMG, () => []))).executeTask(TASK);
+      expect(cm.set.mock.calls[0][2].schema.items).toEqual([
+        { caption: { xpath: '/HTML/BODY/IMG', attr: 'title' }, price: '/HTML/BODY/P' },
+      ]);
+    });
+
+    it('warm: replay is handed the attr spec and hits without LLM', async () => {
+      setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(resp('Caption A')));
+      await new Operations(makeCtx(makePage(IMG, () => []))).executeTask(TASK);
+      generateAIResponse.mockClear();
+      const replay = vi.fn(items => items.map(() => ({ caption: 'Caption B', price: 'Price 11' })));
+      const ops = new Operations(makeCtx(makePage(IMG.replace('Caption A', 'Caption B'), replay)));
+      await ops.executeTask(TASK);
+      expect(replay).toHaveBeenCalledWith([{ caption: { xpath: '/HTML/BODY/IMG', attr: 'title' }, price: '/HTML/BODY/P' }]);
+      expect(generateAIResponse).not.toHaveBeenCalled();
+      expect(ops.getRunStats()).toMatchObject({ map_reused: 1, map_created: 0 });
+    });
+
+    it('value matching neither text nor attribute: no map stored', async () => {
+      const { cm } = setupCache();
+      generateAIResponse.mockResolvedValue(aiResp(resp('Totally different')));
+      const ops = new Operations(makeCtx(makePage(IMG, () => [])));
+      await ops.executeTask(TASK);
+      expect(cm.set).not.toHaveBeenCalled();
+      expect(ops.getRunStats()).toMatchObject({ map_created: 0 });
+      expect(ops.extracts[0][0].caption).toBe('Totally different');
+    });
   });
 });
