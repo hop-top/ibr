@@ -120,6 +120,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Fixed
 
+- **SEA build runtime cache**: `scripts/sea.mjs` reused `dist/.node-sea-bin` without checking its version, embedding a stale Node. Cache now verified (`--version` probe + version/platform/arch sidecar); mismatch or unrunnable re-downloads. Build logs the embedded runtime.
+
 - **Indefinite hang after `Launching browser`**: only Playwright's process-start
   step was bounded; the protocol calls after it (context/page creation), CDP
   connect and camoufox setup were not, so a wedged browser stalled ibr forever.

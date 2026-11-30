@@ -1,5 +1,6 @@
 import { execSync } from 'child_process';
-import { writeFileSync, copyFileSync, mkdirSync, chmodSync, existsSync, symlinkSync, rmSync } from 'fs';
+import { writeFileSync, readFileSync, copyFileSync, mkdirSync, chmodSync, existsSync, symlinkSync, rmSync } from 'fs';
+import { probeNodeVersion, parseCacheMeta, shouldReuseCachedRuntime } from './sea-runtime.mjs';
 
 const platform = process.platform;
 const arch = process.arch;
@@ -12,15 +13,30 @@ mkdirSync('dist', { recursive: true });
  */
 function getSeaNodeBin() {
   const current = process.execPath;
-  if (platform !== 'darwin') return current;
+  if (platform !== 'darwin') {
+    console.log(`[sea] embedding node ${process.version} (system)`);
+    return current;
+  }
   const otool = execSync(`otool -L "${current}" 2>&1 || true`, { encoding: 'utf8' });
-  if (!otool.includes('@rpath')) return current;
+  if (!otool.includes('@rpath')) {
+    console.log(`[sea] embedding node ${process.version} (system)`);
+    return current;
+  }
 
   const version = process.version; // e.g. v25.8.1
   const cachePath = `dist/.node-sea-bin`;
+  const metaPath = `${cachePath}.json`;
   if (existsSync(cachePath)) {
-    console.log(`[sea] using cached self-contained node at ${cachePath}`);
-    return cachePath;
+    let meta = null;
+    try { meta = parseCacheMeta(readFileSync(metaPath, 'utf8')); } catch (_) {}
+    const cachedVersion = probeNodeVersion(cachePath);
+    if (shouldReuseCachedRuntime({ cachedVersion, wanted: version, meta, platform, arch })) {
+      console.log(`[sea] embedding node ${version} (cached)`);
+      return cachePath;
+    }
+    console.log(`[sea] cached runtime stale (${cachedVersion ?? 'unrunnable'}, want ${version} ${platform}-${arch}); re-downloading`);
+    rmSync(cachePath, { force: true });
+    rmSync(metaPath, { force: true });
   }
 
   const plat = platform === 'darwin' ? 'darwin' : platform === 'win32' ? 'win' : 'linux';
@@ -35,7 +51,8 @@ function getSeaNodeBin() {
   execSync(`mv dist/node "${cachePath}"`, { stdio: 'inherit' });
   execSync(`rm -f "${tarPath}"`, { stdio: 'inherit' });
   chmodSync(cachePath, 0o755);
-  console.log(`[sea] cached at ${cachePath}`);
+  writeFileSync(metaPath, JSON.stringify({ version, platform, arch }));
+  console.log(`[sea] embedding node ${version} (downloaded)`);
   return cachePath;
 }
 

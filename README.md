@@ -1613,6 +1613,10 @@ Binaries are self-contained (no Node runtime needed). Native deps (Playwright,
 better-sqlite3, @boundaryml/baml) must still exist in `node_modules` alongside
 the binary; they cannot be embedded in the SEA blob.
 
+On Homebrew (split-build) Node, the build downloads and caches a self-contained
+runtime in `dist/.node-sea-bin`; it is re-downloaded when its version or
+platform/arch no longer matches the local `node`.
+
 ## Version & Upgrade
 
 ```bash
