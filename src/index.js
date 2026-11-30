@@ -15,6 +15,7 @@ import { readPromptFromStdin } from './utils/stdinPrompt.js';
 import { fatalExit } from './utils/fatalExit.js';
 import { createUpgrader } from './utils/upgrader.js';
 import { resolveBrowser } from './browser/index.js';
+import { createLaunchGuard, parseLaunchTimeoutMs, playwrightLaunchTimeout, LAUNCH_TIMEOUT_CODE } from './browser/launchTimeout.js';
 import { checkRobots } from './utils/robotsCheck.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -888,18 +889,36 @@ async function run() {
 
     // Launch the browser via the browser-manager subsystem.
     logger.info('Launching browser');
-    const browserHandle = await resolveBrowser({ ...process.env }, browserConfig);
+    // One guard bounds launch -> first page (BROWSER_LAUNCH_TIMEOUT_MS).
+    const launchTimeoutMs = parseLaunchTimeoutMs(process.env);
+    const launchGuard = createLaunchGuard({ timeoutMs: launchTimeoutMs });
+    const launchConfig = {
+      ...browserConfig,
+      timeout: playwrightLaunchTimeout(browserConfig.timeout, launchTimeoutMs),
+    };
+    let browserHandle;
+    try {
+      browserHandle = await launchGuard.run(
+        'resolve-browser',
+        () => resolveBrowser({ ...process.env }, launchConfig),
+        { onLate: (late) => { late?.close?.().catch?.(() => {}); } },
+      );
+    } catch (err) {
+      launchGuard.done();
+      if (err?.code === LAUNCH_TIMEOUT_CODE) logger.debug('Browser launch timed out', { step: err.step });
+      throw err;
+    }
     const browser = browserHandle.browser;
 
     try {
       // Reuse existing context for CDP-connected browsers; create new otherwise
       const context = browserHandle.context
         ?? browser.contexts()[0]
-        ?? await browser.newContext();
+        ?? await launchGuard.run('new-context', () => browser.newContext());
 
       // WSM workspace-aware cookie injection: if no --cookies flag, check workspace metadata
       if (!cookiesConfig) {
-        const wsmProfile = await wsmAdapter.getBrowserProfile();
+        const wsmProfile = await launchGuard.run('wsm-profile', () => wsmAdapter.getBrowserProfile());
         if (wsmProfile) {
           logger.info(`WSM workspace specifies browser_profile: ${wsmProfile} — using for cookie import`);
           cookiesConfig = { browser: wsmProfile, domains: [] };
@@ -942,7 +961,8 @@ async function run() {
       const tabIndex = parseInt(process.env.BROWSER_TAB_INDEX || '0', 10);
       const page = existingPages.length > tabIndex
         ? existingPages[tabIndex]
-        : await context.newPage();
+        : await launchGuard.run('new-page', () => context.newPage());
+      launchGuard.done();
 
       // Update operations with real handle/page
       ops.ctx.page = page;
@@ -1077,7 +1097,10 @@ async function run() {
       // Close the browser via the handle so the launcher can clean up
       // any subprocess (CDP server, lightpanda, etc.) it spawned.
       logger.debug('Closing browser');
-      await browserHandle.close();
+      launchGuard.done();
+      // After a launch timeout the browser is wedged and already killed;
+      // close() against it can block, so skip it.
+      if (!launchGuard.timedOut) await browserHandle.close();
     }
   } catch (error) {
     // Any failure inside run() (browser launch/acquire included) surfaces

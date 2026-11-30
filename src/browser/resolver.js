@@ -42,6 +42,7 @@ import {
 import { signature as buildSignature } from './capability-signature.js';
 import * as chromiumFallback from './chromium-fallback.js';
 import { applyDefaultPolicy, implicitDefaultResolution } from './default-policy.js';
+import { setPhase, noteTarget } from './launchDiagnostics.js';
 
 export { applyDefaultPolicy } from './default-policy.js';
 
@@ -325,6 +326,7 @@ function splitOverrides(overrides = {}) {
  * (the engine family) so callers can tell Chromium from Camoufox.
  */
 async function dispatch(record, overrides, env) {
+  setPhase(`launch:${record.kind}`);
   const handle = await dispatchByKind(record, overrides, env);
   handle.kind = record.kind;
   return handle;
@@ -568,6 +570,7 @@ async function resolveInner(env, overrides = {}) {
   if (record.kind === '__needs_acquire__') {
     const { entry } = record;
     let acquired;
+    setPhase(`acquire:${entry.id}`);
     try {
       acquired = await acquirer.acquire(entry, { env });
     } catch (err) {
@@ -594,9 +597,11 @@ async function resolveInner(env, overrides = {}) {
     }
   }
 
+  setPhase('default-policy');
   ({ record, channelId } = await applyDefaultPolicy({ record, channelId }, env));
 
   emitResolved(record, channelId);
+  noteTarget(record, channelId);
   try {
     return await dispatch(record, overrides, env);
   } catch (err) {

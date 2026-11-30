@@ -108,6 +108,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Fixed
 
+- **Indefinite hang after `Launching browser`**: only Playwright's process-start
+  step was bounded; the protocol calls after it (context/page creation), CDP
+  connect and camoufox setup were not, so a wedged browser stalled ibr forever.
+  New `BROWSER_LAUNCH_TIMEOUT_MS` (default 60000, `0` disables) bounds the whole
+  launch-to-first-page phase: the browser child is killed and ibr exits 1 with
+  `BROWSER_LAUNCH_TIMEOUT`, naming the step in progress, the resolved
+  channel/executable, and the tail of the browser's stderr.
 - **Extract page-map cache in default `auto` mode**: maps were only looked up and
   built when the chosen representation was DOM, so default runs on ARIA-quality
   pages never replayed (every extract paid an LLM call). Replay (exact, then

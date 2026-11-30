@@ -82,6 +82,7 @@ On failure, ibr emits one JSON object to stderr (prefixed by a leading newline):
 | `RUNTIME_ERROR` | Browser launch/action failed during execution (`step`/`action` when known) |
 | `ROBOTS_DISALLOWED` | robots.txt check failed (`--obey-robots` / `OBEY_ROBOTS=true`) |
 | `TIMEOUT` | Run exceeded `EXECUTION_TIMEOUT_MS` |
+| `BROWSER_LAUNCH_TIMEOUT` | Browser launch-to-first-page exceeded `BROWSER_LAUNCH_TIMEOUT_MS` (default 60000); message names the step, browser, stderr tail |
 | `AI_TIMEOUT` | One LLM call exceeded `AI_CALL_TIMEOUT_MS` (default 120000) |
 | `WAIT_FOR_HUMAN_NO_TTY` | A "wait for me to …" step hit a non-TTY stdin without `IBR_WAIT_FOR_HUMAN_ALLOW_PIPED=true` |
 | `WAIT_FOR_HUMAN_STDIN_CLOSED` | Piped stdin ended (EOF) before the human line arrived |
