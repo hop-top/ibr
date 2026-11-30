@@ -14,11 +14,18 @@ import { inferUrlPattern } from './CacheUtils.js';
 const CACHE_ENABLED = process.env.CACHE_ENABLED !== 'false';
 const MAX_FAILURES = parseInt(process.env.CACHE_MAX_FAILURES || '3');
 const DEFAULT_EXTRACT_TTL_DAYS = 7;
+const DEFAULT_PLAN_TTL_DAYS = 7;
 
 /** Extract-map TTL in ms (CACHE_EXTRACT_TTL_DAYS, default 7; <=0 never expires). */
 function getExtractTtlMs() {
   const days = parseFloat(process.env.CACHE_EXTRACT_TTL_DAYS ?? DEFAULT_EXTRACT_TTL_DAYS);
   return Number.isFinite(days) ? days * 86400000 : DEFAULT_EXTRACT_TTL_DAYS * 86400000;
+}
+
+/** Task-plan TTL in ms (CACHE_PLAN_TTL_DAYS, default 7; <=0 never expires). */
+function getPlanTtlMs() {
+  const days = parseFloat(process.env.CACHE_PLAN_TTL_DAYS ?? DEFAULT_PLAN_TTL_DAYS);
+  return Number.isFinite(days) ? days * 86400000 : DEFAULT_PLAN_TTL_DAYS * 86400000;
 }
 
 /**
@@ -68,7 +75,7 @@ export class CacheManager {
 
     try {
       await fs.mkdir(this.cacheDir, { recursive: true });
-      for (const type of ['find', 'action', 'extract']) {
+      for (const type of ['find', 'action', 'extract', 'plan']) {
         await fs.mkdir(path.join(this.cacheDir, type), { recursive: true });
       }
       this.initialized = true;
@@ -85,6 +92,18 @@ export class CacheManager {
   generateKey(url, prompt, type) {
     const normalized = `${this._normalizeUrl(url)}:${type}:${this._normalizePrompt(prompt)}`;
     return crypto.createHash('sha256').update(normalized).digest('hex');
+  }
+
+  /**
+   * Task-plan key: exact user task text (whitespace trimmed + collapsed only,
+   * case and punctuation kept) + model/provider + parser-prompt version + ibr
+   * version. Any change in those is a miss.
+   */
+  generatePlanKey({ text, provider = '', model = '', promptVersion = '', version = '' }) {
+    const normalized = String(text).trim().replace(/\s+/g, ' ');
+    return crypto.createHash('sha256')
+      .update(JSON.stringify({ t: 'plan', text: normalized, provider, model, promptVersion, version }))
+      .digest('hex');
   }
 
   /**
@@ -156,9 +175,11 @@ export class CacheManager {
         return null;
       }
 
-      // Extract maps expire (page layouts drift); find/action entries do not.
-      const ttl = type === 'extract' ? getExtractTtlMs() : null;
-      // CACHE_EXTRACT_TTL_DAYS<=0: never expire (kept until failure-count delete)
+      // Extract maps and task plans expire; find/action entries do not.
+      const ttl = type === 'extract' ? getExtractTtlMs()
+        : type === 'plan' ? getPlanTtlMs()
+        : null;
+      // TTL days <=0: never expire (kept until failure-count delete)
       if (ttl !== null && ttl > 0) {
         const created = Date.parse(entry.metadata.createdAt);
         if (Number.isFinite(created) && Date.now() - created > ttl) {
@@ -312,7 +333,7 @@ export class CacheManager {
       let totalEntries = 0;
       let totalSize = 0;
 
-      for (const type of ['find', 'action', 'extract']) {
+      for (const type of ['find', 'action', 'extract', 'plan']) {
         const typeDir = path.join(this.cacheDir, type);
         const files = await fs.readdir(typeDir);
 

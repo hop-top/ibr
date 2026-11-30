@@ -9,6 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Added
 
+- **Task plan cache**: the task-parse LLM call is cached by exact task text
+  (whitespace-normalized) + provider/model + parser-prompt hash + ibr version,
+  so a fully warm run (plan + extract maps) makes 0 LLM calls. TTL
+  `CACHE_PLAN_TTL_DAYS` (default 7, `<=0` never). Invalid cached plans are
+  dropped and re-parsed once. `--stats-json` and daemon `stats` gain `plan:
+  {cached, calls, tokens}` (additive; `tokenUsage` stays the total).
 - **`--value-attrs` / `DOM_VALUE_ATTRS=1`** (`--no-value-attrs` overrides; also
   `ibr snap --value-attrs`): DOM view keeps `datetime`, `value`,
   `aria-valuenow`, `aria-valuetext` and up to 10 `data-*` (values <=200 chars)

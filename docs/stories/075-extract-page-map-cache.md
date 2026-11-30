@@ -105,6 +105,16 @@ call each time.
   first run with no stored map is not a skip. Codes are documented in the
   README ("Why a map was skipped").
 
+## Task Plan Cache (warm runs reach 0 LLM calls)
+
+The task-parse call is cached (`plan` cache type) so a warm run replays both
+plan and extract maps with no LLM call. Key: whitespace-normalized task text,
+provider/model, parser-prompt hash, ibr version. TTL `CACHE_PLAN_TTL_DAYS`
+(default 7, `<=0` never). Invalid cached plans are dropped and re-parsed once.
+Stats: `plan: {cached, calls, tokens}`; `tokenUsage` is still the total.
+Covered by `test/unit/Operations.plan-cache.test.js` and the "fully warm run"
+case in `cli-extract-map-cache.test.js`.
+
 ## E2E Coverage
 
 **Existing E2E coverage**

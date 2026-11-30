@@ -130,6 +130,32 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache (story
       await rm(tmp, { recursive: true, force: true });
     }
   }, 90000);
+
+  it('fully warm run: plan + extract map replay, zero LLM calls', async () => {
+    tmp = await mkdtemp(resolve(tmpdir(), 'ibr-plan-cache-'));
+    try {
+      const cold = await run('cold', [plan(), COLD_EXTRACT]);
+      expect(cold.stats.plan.cached).toBe(false);
+      expect(cold.stats.plan.calls).toBe(1);
+      expect(cold.stats.plan.tokens.total).toBeGreaterThan(0);
+
+      // No responses queued at all: any LLM call (plan or extract) fails the run.
+      const warm = await run('warm', []);
+      expect(warm.stats.plan).toEqual({
+        cached: true, calls: 0, tokens: { prompt: 0, completion: 0, total: 0 },
+      });
+      expect(warm.stats.tokenUsage.total).toBe(0);
+      expect(warm.stats.map_reused).toBeGreaterThanOrEqual(1);
+      expect(warm.output).toBe(cold.output);
+
+      // Cache off: plan is parsed again (needs a queued plan response).
+      const off = await run('off', [plan(), COLD_EXTRACT], { CACHE_ENABLED: 'false' });
+      expect(off.stats.plan.cached).toBe(false);
+      expect(off.stats.plan.calls).toBe(1);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
 });
 
 // List pages (row-template map). Fixtures rows-list-*.html share one served
@@ -227,8 +253,8 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list 
 
       // Kappa's price node is now empty (value only in its title attribute).
       routes['/items/list'] = 'rows-list-empty-attr.html';
+      // Plan for this task text is cached from the cold run: extract response only.
       const fallback = await run('fallback', [
-        plan(),
         rowsExtract([['Iota', '$9.00'], ['Kappa', '$10.00'], ['Lambda', '$11.00']]),
       ]);
       expect(fallback.stats.map_reused).toBe(0);
@@ -247,8 +273,8 @@ describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list 
       await run('cold', [plan(), rowsExtract(COLD_ROWS)]);
 
       routes['/items/list'] = 'rows-list-empty-field.html';
+      // Plan for this task text is cached from the cold run: extract response only.
       const fallback = await run('fallback', [
-        plan(),
         rowsExtract([['Iota', '$9.00'], ['Kappa', 'n/a'], ['Lambda', '$11.00']]),
       ]);
       expect(fallback.stats.map_reused).toBe(0);
@@ -347,7 +373,7 @@ describe.skipIf(process.platform === 'win32')('cli extract layout family (story 
       expect(three.output).not.toContain('_x');
 
       // Flag off (flag overrides env): LLM required, no family reuse.
-      const off = await run('off', 3, [plan(3), itemExtract('Gadget Three', '$3.00')],
+      const off = await run('off', 3, [itemExtract('Gadget Three', '$3.00')], // plan(3) cached by 'three'
         { args: ['--no-extract-family'], env: { CACHE_EXTRACT_FAMILY: '1' } });
       expect(off.stats.map_family_reused).toBe(0);
       expect(off.stats.map_created).toBe(1);
