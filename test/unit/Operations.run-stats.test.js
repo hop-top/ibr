@@ -68,6 +68,7 @@ describe('Operations.getRunStats', () => {
       map_created: 0,
       map_reused: 0,
       map_family_reused: 0,
+      map_refs_inferred: 0,
       map_skipped: [],
     });
   });

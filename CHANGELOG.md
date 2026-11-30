@@ -15,6 +15,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   `CACHE_PLAN_TTL_DAYS` (default 7, `<=0` never). Invalid cached plans are
   dropped and re-parsed once. `--stats-json` and daemon `stats` gain `plan:
   {cached, calls, tokens}` (additive; `tokenUsage` stays the total).
+- **Extract maps no longer depend on `_x`**: when the model omits or botches a
+  field's source ref, ibr resolves it by exact value search over the live DOM
+  (unique match, or one-per-row on list pages). Ambiguous or generic values skip
+  with new `map_skipped` reason `ref_ambiguous`. New `map_refs_inferred` run
+  stat counts inferred fields. DOM extract prompt now states `_x` is required
+  for every field.
 - **`--value-attrs` / `DOM_VALUE_ATTRS=1`** (`--no-value-attrs` overrides; also
   `ibr snap --value-attrs`): DOM view keeps `datetime`, `value`,
   `aria-valuenow`, `aria-valuetext` and up to 10 `data-*` (values <=200 chars)

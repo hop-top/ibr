@@ -31,6 +31,10 @@ call each time.
   count differs per row.
 - As an integrator, I see why a map was not stored or replayed, in the log and
   as `map_skipped` in `--stats-json`.
+- As an automated workflow, a map is still built when the model omits `_x`
+  refs: values are matched to the live DOM by exact equality (unique node, or
+  one per row); ambiguous values skip with `ref_ambiguous`, never a guess.
+  `map_refs_inferred` shows how many fields were resolved this way.
 
 ## Acceptance Criteria
 
@@ -105,6 +109,12 @@ call each time.
   first run with no stored map is not a skip. Codes are documented in the
   README ("Why a map was skipped").
 
+- Ref inference: a field with a missing/invalid `_x` is resolved by exact
+  (whitespace-collapsed) match of own text / kept attribute over the live DOM.
+  Accepted: one candidate not claimed by another record, or, with several
+  candidates, one same-tag row per record in record order. Values under 3
+  characters, duplicates and misaligned rows give `ref_ambiguous`.
+
 ## Task Plan Cache (warm runs reach 0 LLM calls)
 
 The task-parse call is cached (`plan` cache type) so a warm run replays both
@@ -131,6 +141,9 @@ case in `cli-extract-map-cache.test.js`.
   — tag lists per row: cold then warm with different tag counts (arrays,
   no LLM); a value matching no node gives `map_skipped` and a stderr reason
   line.
+- [cli-extract-ref-inference.test.js](../../test/e2e/cli-extract-ref-inference.test.js)
+  — values without `_x`: cold map built (`map_refs_inferred`), warm replay with
+  no LLM call; generic value and duplicate-text page give `ref_ambiguous`.
 
 **Expected E2E coverage for full criteria**
 
