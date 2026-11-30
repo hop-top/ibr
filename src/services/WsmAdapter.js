@@ -47,25 +47,31 @@ export function findWsmBin() {
         }
     }
 
+    // execFile spawns without a shell: on Windows only a real executable
+    // (.exe) can run, so look for `wsm.exe` rather than a bare `wsm`.
+    const names = process.platform === 'win32' ? ['wsm.exe', 'wsm'] : ['wsm'];
+    const isExecutable = (p) => {
+        try {
+            fs.accessSync(p, fs.constants.X_OK);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
     // 2. ~/.local/bin/wsm (common non-root install)
-    const localBin = path.join(os.homedir(), '.local', 'bin', 'wsm');
-    try {
-        fs.accessSync(localBin, fs.constants.X_OK);
-        return localBin;
-    } catch {
-        // fall through
+    for (const name of names) {
+        const localBin = path.join(os.homedir(), '.local', 'bin', name);
+        if (isExecutable(localBin)) return localBin;
     }
 
     // 3. PATH dirs scan
     const pathDirs = (process.env.PATH || '').split(path.delimiter);
     for (const dir of pathDirs) {
         if (!dir) continue;
-        const candidate = path.join(dir, 'wsm');
-        try {
-            fs.accessSync(candidate, fs.constants.X_OK);
-            return candidate;
-        } catch {
-            // keep looking
+        for (const name of names) {
+            const candidate = path.join(dir, name);
+            if (isExecutable(candidate)) return candidate;
         }
     }
 
