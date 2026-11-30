@@ -51,7 +51,7 @@ const COLD_ROWS = JSON.stringify([
   { name: 'Gamma', tags: ['py', 'sql'], _x: { name: 16, tags: [17, 18] } },
 ]);
 
-describe.skipIf(process.platform === 'win32')('cli extract list-valued fields (story 075)', () => {
+describe('cli extract list-valued fields (story 075)', () => {
   const routes = { '/items/tags': 'rows-tags-a.html' };
   let web;
   let tmp;

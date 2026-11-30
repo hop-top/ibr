@@ -44,7 +44,7 @@ const BASE_ENV = {
   LOG_LEVEL: 'error',
 };
 
-describe.skipIf(process.platform === 'win32')('cli extract ref inference (story 075)', () => {
+describe('cli extract ref inference (story 075)', () => {
   const routes = { '/items/tags': 'rows-tags-a.html' };
   let web;
   let tmp;

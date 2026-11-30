@@ -51,11 +51,7 @@ const BASE_ENV = {
   LOG_LEVEL: 'error',
 };
 
-// TODO(pre-existing): stdin piping to spawned Node subprocesses
-// behaves differently on Windows cmd/powershell vs POSIX shells.
-// Tests here time out or exit non-zero on win32. Skip until
-// spawn options are platform-aware.
-describe.skipIf(process.platform === 'win32')('cli non-interactive mode (story 016)', () => {
+describe('cli non-interactive mode (story 016)', () => {
   let ai;
   let web;
 
@@ -140,7 +136,7 @@ describe.skipIf(process.platform === 'win32')('cli non-interactive mode (story 0
 
 // ── Story 033 — CLI composition via stdin ────────────────────────────────────
 
-describe.skipIf(process.platform === 'win32')('cli composition via stdin (story 033)', () => {
+describe('cli composition via stdin (story 033)', () => {
   let web;
 
   beforeAll(async () => {

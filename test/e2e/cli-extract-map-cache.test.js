@@ -50,7 +50,7 @@ const COLD_EXTRACT = JSON.stringify([
   { title: 'Widget Pro', price: '$9.99', _x: { title: 5, price: 6 } },
 ]);
 
-describe.skipIf(process.platform === 'win32')('cli extract page-map cache (story 075)', () => {
+describe('cli extract page-map cache (story 075)', () => {
   let web;
   let tmp;
 
@@ -167,7 +167,7 @@ const rowsExtract = (rows) => JSON.stringify(
   rows.map(([name, price], k) => ({ name, price, _x: rowRefs(rows.length)[k] })),
 );
 
-describe.skipIf(process.platform === 'win32')('cli extract page-map cache, list pages (story 075)', () => {
+describe('cli extract page-map cache, list pages (story 075)', () => {
   const routes = { '/items/list': 'rows-list-3.html' };
   let web;
   let tmp;
@@ -296,7 +296,7 @@ const itemExtract = (title, price, px = 6) => JSON.stringify([
   { title, price, _x: { title: 5, price: px } },
 ]);
 
-describe.skipIf(process.platform === 'win32')('cli extract layout family (story 075)', () => {
+describe('cli extract layout family (story 075)', () => {
   const routes = {
     '/item/1': 'item-a.html',
     '/item/2': 'item-b.html',
@@ -421,7 +421,7 @@ const TS_EXTRACT = JSON.stringify([
   { title: 'Release notes', posted: '2026-05-01T10:00:00Z', _x: { title: 5, posted: 6 } },
 ]);
 
-describe.skipIf(process.platform === 'win32')('cli extract page-map cache, value attrs (story 075)', () => {
+describe('cli extract page-map cache, value attrs (story 075)', () => {
   let web;
   let tmp;
 

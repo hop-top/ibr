@@ -2,18 +2,21 @@
  * Story 021 — Visual Debugging (T-0013)
  * 
  * Tests:
- *  - --annotate / -a flag captures annotated PNGs in /tmp
+ *  - --annotate / -a flag captures annotated PNGs in the temp dir
  *  - ANNOTATED_SCREENSHOTS_ON_FAILURE auto-captures on failure
  */
 
 import { spawn } from 'child_process';
 import { existsSync, readdirSync, unlinkSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { resolve, dirname } from 'path';
+import { resolve, dirname, join } from 'path';
+import { tmpdir } from 'os';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
 
+// OS temp dir; src writes annotation PNGs here (os.tmpdir()), not literal /tmp.
+const TMP = tmpdir();
 const CWD = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 function runIbr(args, env = {}) {
@@ -39,32 +42,32 @@ function runIbr(args, env = {}) {
     });
 }
 
-/** Remove /tmp/ibr-annotate-step-* and /tmp/ibr-failure-step-* files. */
+/** Remove TMP/ibr-annotate-step-* and TMP/ibr-failure-step-* files. */
 function cleanTmpAnnotations() {
     try {
-        readdirSync('/tmp')
+        readdirSync(TMP)
             .filter(f => f.startsWith('ibr-annotate-step-') || f.startsWith('ibr-failure-step-'))
-            .forEach(f => { try { unlinkSync(`/tmp/${f}`); } catch { /* ignore */ } });
+            .forEach(f => { try { unlinkSync(join(TMP, f)); } catch { /* ignore */ } });
     } catch { /* ignore */ }
 }
 
-/** Return list of /tmp/ibr-annotate-step-*.png files. */
+/** Return list of TMP/ibr-annotate-step-*.png files. */
 function findAnnotateFiles() {
     try {
-        return readdirSync('/tmp')
+        return readdirSync(TMP)
             .filter(f => f.startsWith('ibr-annotate-step-') && f.endsWith('.png'))
-            .map(f => `/tmp/${f}`);
+            .map(f => join(TMP, f));
     } catch {
         return [];
     }
 }
 
-/** Return list of /tmp/ibr-failure-step-*.png files. */
+/** Return list of TMP/ibr-failure-step-*.png files. */
 function findFailureFiles() {
     try {
-        return readdirSync('/tmp')
+        return readdirSync(TMP)
             .filter(f => f.startsWith('ibr-failure-step-') && f.endsWith('.png'))
-            .map(f => `/tmp/${f}`);
+            .map(f => join(TMP, f));
     } catch {
         return [];
     }
@@ -84,10 +87,7 @@ const BASE_ENV = {
 
 // ── --annotate / -a flag ─────────────────────────────────────────────────────
 
-// TODO(pre-existing): this file hardcodes POSIX /tmp paths for
-// cleanup, listing, and file discovery of annotated screenshots.
-// Windows has no /tmp. Skip on win32 until paths use os.tmpdir().
-describe.skipIf(process.platform === 'win32')('cli --annotate flag (story 021)', () => {
+describe('cli --annotate flag (story 021)', () => {
     let ai;
     let web;
 
@@ -107,7 +107,7 @@ describe.skipIf(process.platform === 'win32')('cli --annotate flag (story 021)',
         cleanTmpAnnotations();
     });
 
-    it('--annotate creates a PNG file in /tmp after a find step', async () => {
+    it('--annotate creates a PNG file in the temp dir after a find step', async () => {
         const url = `${web.baseUrl}/search-form.html`;
         await ai.close();
         ai = await startFakeAIServerE2E([
@@ -133,7 +133,7 @@ describe.skipIf(process.platform === 'win32')('cli --annotate flag (story 021)',
         expect(pngs.length).toBeGreaterThan(pngsBefore.length);
     }, 30000);
 
-    it('-a short flag creates a PNG file in /tmp', async () => {
+    it('-a short flag creates a PNG file in the temp dir', async () => {
         const url = `${web.baseUrl}/search-form.html`;
         await ai.close();
         ai = await startFakeAIServerE2E([
@@ -162,7 +162,7 @@ describe.skipIf(process.platform === 'win32')('cli --annotate flag (story 021)',
 
 // ── ANNOTATED_SCREENSHOTS_ON_FAILURE ──────────────────────────────────────────
 
-describe.skipIf(process.platform === 'win32')('cli ANNOTATED_SCREENSHOTS_ON_FAILURE (story 021)', () => {
+describe('cli ANNOTATED_SCREENSHOTS_ON_FAILURE (story 021)', () => {
     let ai;
     let web;
 
@@ -181,7 +181,7 @@ describe.skipIf(process.platform === 'win32')('cli ANNOTATED_SCREENSHOTS_ON_FAIL
         cleanTmpAnnotations();
     });
 
-    it('captures PNG in /tmp on action failure when env var is true', async () => {
+    it('captures PNG in the temp dir on action failure when env var is true', async () => {
         const url = `${web.baseUrl}/search-form.html`;
         await ai.close();
         ai = await startFakeAIServerE2E([
