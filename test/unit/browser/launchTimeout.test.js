@@ -90,6 +90,23 @@ describe('createLaunchGuard', () => {
     delete process.env.SECRET_FOR_TEST;
   });
 
+  it('strips CRLF from the stderr tail; keeps Windows paths with spaces', async () => {
+    setPhase('launch:chromium-launch');
+    const exe = 'C:\\Program Files\\Fake Browser\\fake.exe';
+    noteTarget({ kind: 'chromium-launch', executablePath: exe }, null);
+    writeBrowserOutput('line one\r\nline two\r\n');
+    const guard = createLaunchGuard({ timeoutMs: 500 });
+    const p = guard.run('resolve-browser', never);
+    const assertion = expect(p).rejects.toSatisfy((err) => {
+      expect(err.message).not.toContain('\r');
+      expect(err.message).toContain('line one\nline two');
+      expect(err.message).toContain(`executable=${exe}`);
+      return true;
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    await assertion;
+  });
+
   it('timeoutMs 0 disables the timer', async () => {
     const guard = createLaunchGuard({ timeoutMs: 0 });
     let settled = false;
@@ -170,30 +187,31 @@ describe('killChildProcesses', () => {
     expect(killChildProcesses(7, { platform: 'darwin', exec, kill: vi.fn() })).toEqual([]);
   });
 
-  it('win32: powershell child lookup + taskkill /T /F, no pgrep', () => {
+  it('win32: single powershell call enumerates + tree-kills; no pgrep, no extra spawns', () => {
     const exec = vi.fn((cmd) => (cmd === 'powershell' ? '4242\r\n4343\r\n' : ''));
     const kill = vi.fn();
     expect(killChildProcesses(7, { platform: 'win32', exec, kill })).toEqual([4242, 4343]);
-    const cmds = exec.mock.calls.map((c) => c[0]);
-    expect(cmds).not.toContain('pgrep');
-    expect(exec).toHaveBeenCalledWith('taskkill', ['/PID', '4242', '/T', '/F'], expect.any(Object));
-    expect(exec).toHaveBeenCalledWith('taskkill', ['/PID', '4343', '/T', '/F'], expect.any(Object));
+    expect(exec.mock.calls.map((c) => c[0])).toEqual(['powershell']);
+    const script = exec.mock.calls[0][1].at(-1);
+    expect(script).toContain('ParentProcessId=7');
+    expect(script).toContain('taskkill.exe /PID $_.ProcessId /T /F');
     expect(kill).not.toHaveBeenCalled();
   });
 
-  it('win32: falls back to wmic when powershell fails', () => {
+  it('win32: falls back to wmic + taskkill when powershell fails', () => {
     const exec = vi.fn((cmd) => {
       if (cmd === 'powershell') throw new Error('ENOENT');
       if (cmd === 'wmic') return 'ProcessId=555\r\n\r\nProcessId=556\r\n';
       return '';
     });
     expect(killChildProcesses(7, { platform: 'win32', exec, kill: vi.fn() })).toEqual([555, 556]);
+    expect(exec).toHaveBeenCalledWith('taskkill', ['/PID', '555', '/T', '/F'], expect.any(Object));
   });
 
-  it('win32: taskkill failure falls back to process.kill; never throws', () => {
+  it('win32: wmic path, taskkill failure falls back to process.kill; never throws', () => {
     const exec = vi.fn((cmd) => {
-      if (cmd === 'powershell') return '900\n';
-      throw new Error('taskkill failed');
+      if (cmd === 'wmic') return 'ProcessId=900\r\n';
+      throw new Error('failed');
     });
     const kill = vi.fn();
     expect(killChildProcesses(7, { platform: 'win32', exec, kill })).toEqual([900]);

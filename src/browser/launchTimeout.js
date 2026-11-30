@@ -46,14 +46,24 @@ function parsePids(out) {
   return pids;
 }
 
-/** Direct child pids on Windows (no pgrep): PowerShell CIM, wmic fallback. */
-function windowsChildPids(pid, exec) {
+/**
+ * Windows: one PowerShell spawn (startup is ~1s) enumerates direct children
+ * and tree-kills each (`taskkill /T /F`); prints the pids it handled.
+ * Returns null when PowerShell is unusable.
+ */
+function windowsKillViaPowerShell(pid, exec) {
+  const script =
+    `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${Number(pid)}' | ForEach-Object { ` +
+    '& taskkill.exe /PID $_.ProcessId /T /F *> $null; $_.ProcessId }';
   try {
-    return parsePids(exec('powershell', [
-      '-NoProfile', '-NonInteractive', '-Command',
-      `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object { $_.ProcessId }`,
-    ], EXEC_OPTS));
-  } catch { /* powershell missing/blocked: try wmic */ }
+    return parsePids(exec('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], EXEC_OPTS));
+  } catch {
+    return null;
+  }
+}
+
+/** wmic fallback (removed from newer Windows): enumerate only. */
+function windowsChildPidsWmic(pid, exec) {
   try {
     const out = exec('wmic', ['process', 'where', `(ParentProcessId=${pid})`, 'get', 'ProcessId', '/value'], EXEC_OPTS);
     return parsePids(String(out).replace(/ProcessId=/g, ''));
@@ -65,15 +75,17 @@ function windowsChildPids(pid, exec) {
 /**
  * Kill direct children of this process (the launched browser) and, on
  * Windows, their whole tree. Best effort; never throws.
- * POSIX: pgrep -P + SIGKILL. Windows: CIM/wmic child lookup + taskkill /T /F
- * (no pgrep; SIGKILL alone would leave browser subprocesses).
+ * POSIX: pgrep -P + SIGKILL. Windows: one PowerShell call (CIM child lookup +
+ * taskkill /T /F); wmic lookup + taskkill if PowerShell is unusable.
  */
 export function killChildProcesses(pid = process.pid, {
   platform = process.platform, exec = execFileSync, kill = process.kill.bind(process),
 } = {}) {
   const killed = [];
   if (platform === 'win32') {
-    for (const child of windowsChildPids(pid, exec)) {
+    const handled = windowsKillViaPowerShell(pid, exec);
+    if (handled) return handled;
+    for (const child of windowsChildPidsWmic(pid, exec)) {
       try {
         exec('taskkill', ['/PID', String(child), '/T', '/F'], EXEC_OPTS);
         killed.push(child);
@@ -105,7 +117,7 @@ function describeTarget() {
 }
 
 function buildError(timeoutMs, step, { cause, reason } = {}) {
-  const tail = stderrTail().trim();
+  const tail = stderrTail().replace(/\r/g, '').trim(); // Windows CRLF
   const lines = [
     reason ?? `Browser launch timed out after ${timeoutMs}ms`,
     `during step "${step}" (${describeTarget()}).`,
