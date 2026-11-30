@@ -25,6 +25,7 @@ import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionIns
 import { CacheManager } from './cache/CacheManager.js';
 import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, valuesNeedingRefs, describeSkip, ATTR_ORDER, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
+import { tmpPath } from './utils/tmpPath.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
 import { AnnotationService } from './services/AnnotationService.js';
@@ -753,7 +754,7 @@ export class Operations {
 
             // --annotate mode: capture screenshot after condition evaluation
             if (this.annotateMode && elements?.length > 0) {
-                const shotPath = `/tmp/ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`;
+                const shotPath = tmpPath(`ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`);
                 await this.annotationService.captureAnnotatedScreenshot(
                     elements || [],
                     shotPath,
@@ -1046,7 +1047,7 @@ export class Operations {
 
             // --annotate mode: capture screenshot of page during extraction
             if (this.annotateMode) {
-                const shotPath = `/tmp/ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`;
+                const shotPath = tmpPath(`ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`);
                 await this.ctx.page.screenshot({ path: shotPath }).catch(() => {}); // non-fatal
                 // WSM: record artifact
                 await wsmAdapter.recordArtifact(shotPath, 'screenshot').catch(() => {});
@@ -1718,7 +1719,7 @@ export class Operations {
                             // entries and silently write nothing.
                             await this.#writeVisualAnnotateArtifact();
                         } else {
-                            const shotPath = `/tmp/ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`;
+                            const shotPath = tmpPath(`ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`);
                             await this.annotationService.captureAnnotatedScreenshot(
                                 action.elements || [],
                                 shotPath,
@@ -1794,7 +1795,7 @@ export class Operations {
         } catch (error) {
             // ANNOTATED_SCREENSHOTS_ON_FAILURE: capture screenshot on action failure
             if (process.env.ANNOTATED_SCREENSHOTS_ON_FAILURE === 'true' && action?.elements?.length) {
-                const shotPath = `/tmp/ibr-failure-step-${this.executionIndex}-${Date.now()}.png`;
+                const shotPath = tmpPath(`ibr-failure-step-${this.executionIndex}-${Date.now()}.png`);
                 await this.annotationService.captureAnnotatedScreenshot(
                     action.elements,
                     shotPath,
@@ -2070,7 +2071,7 @@ export class Operations {
      */
     async #writeVisualAnnotateArtifact() {
         if (!this._visualRepresentation?.image) return;
-        const shotPath = `/tmp/ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`;
+        const shotPath = tmpPath(`ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`);
         try {
             await fsPromises.writeFile(shotPath, this._visualRepresentation.image);
             await wsmAdapter.recordArtifact(shotPath, 'screenshot').catch(() => {});
@@ -2789,7 +2790,7 @@ export class Operations {
 
             // --annotate mode: capture screenshot of found elements
             if (this.annotateMode && elementCount > 0) {
-                const shotPath = `/tmp/ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`;
+                const shotPath = tmpPath(`ibr-annotate-step-${this.executionIndex}-${Date.now()}.png`);
                 await this.annotationService.captureAnnotatedScreenshot(
                     elements,
                     shotPath,

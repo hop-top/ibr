@@ -22,6 +22,7 @@ import { AnnotationService } from '../services/AnnotationService.js';
 import { CliError } from '../utils/cliErrors.js';
 import logger from '../utils/logger.js';
 import { navigateAndSettle } from '../utils/navigation.js';
+import { tmpPath } from '../utils/tmpPath.js';
 
 /** URL placeholder meaning "use the page already open in the browser". */
 export const CURRENT_URL = 'current';
@@ -198,7 +199,7 @@ export async function runDomCommand(args, browserConfig = {}) {
       const json = simplifier.stringifySimplifiedDom(output);
 
       if (opts.annotated) {
-        const outPath = '/tmp/ibr-dom-annotated.png';
+        const outPath = tmpPath('ibr-dom-annotated.png');
         const annotationService = new AnnotationService(page);
         await annotationService.captureOutlinedScreenshot(simplifier.xpaths, outPath);
         process.stderr.write(`Annotated screenshot: ${outPath}\n`);
