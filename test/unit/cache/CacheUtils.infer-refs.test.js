@@ -98,12 +98,24 @@ describe('inference: scalar fields', () => {
     expect(info.inferred).toEqual([{ record: 0, field: 'b' }]);
   });
 
-  it('a valid but wrong ref is not re-inferred', () => {
+  it('a valid ref whose node does not match falls back to inference (unique)', () => {
     const lv = live({ 2: 'Hello World', 3: 'Price: $5' });
-    const { map, skips, info } = build([{ a: 'Hello World' }], [{ a: 3 }], XP, lv);
-    expect(map).toBeNull();
-    expect(codes(skips)).toEqual(['value_not_found']);
-    expect(info.inferred).toEqual([]);
+    const { map, info } = build([{ a: 'Hello World' }], [{ a: 3 }], XP, lv);
+    expect(map.items[0].a).toBe('/HTML/BODY/H1');
+    expect(info.inferred).toEqual([{ record: 0, field: 'a', refMismatch: true }]);
+  });
+
+  it('a mismatching ref with several matches: ref_ambiguous; no match: value_not_found', () => {
+    const amb = build([{ a: 'Same text' }], [{ a: 4 }], XP, live({ 2: 'Same text', 3: 'Same text', 4: 'other' }));
+    expect(codes(amb.skips)).toEqual(['ref_ambiguous']);
+    const none = build([{ a: 'Nowhere' }], [{ a: 4 }], XP, live({ 2: 'Same text', 4: 'other' }));
+    expect(codes(none.skips)).toEqual(['value_not_found']);
+  });
+
+  it('list field with one mismatching element is re-inferred whole', () => {
+    const xpl = ['/HTML', '/HTML/BODY', '/HTML/BODY/UL', '/HTML/BODY/UL/LI[1]', '/HTML/BODY/UL/LI[2]'];
+    const { map } = build([{ tags: ['javascript', 'stylesheet'] }], [{ tags: [3, 3] }], xpl, live({ 3: 'javascript', 4: 'stylesheet' }));
+    expect(map.items[0].tags).toEqual(['/HTML/BODY/UL/LI[1]', '/HTML/BODY/UL/LI[2]']);
   });
 
   it('no candidates provided: legacy ref_missing', () => {
@@ -183,10 +195,39 @@ describe('inference: row-aligned pages', () => {
     expect(codes(skips)).toEqual(['ref_ambiguous']);
   });
 
-  it('generic short value in a row page stays ambiguous', () => {
+  it('short values accepted when row-aligned', () => {
     const lv = rows(['ok', 'ok', 'ok']);
     const items = [{ name: 'Alpha item', s: 'ok' }, { name: 'Beta item', s: 'ok' }, { name: 'Gamma item', s: 'ok' }];
-    const { skips } = build(items, undefined, xp, lv);
-    expect(codes(skips)).toEqual(['ref_ambiguous']);
+    const { map } = build(items, undefined, xp, lv);
+    expect(map.kind).toBe('list');
+    expect(map.fields.s).toEqual(['SPAN']);
+  });
+
+  it('short pure numbers accepted when row-aligned', () => {
+    const lv = rows(['7', '7', '7']);
+    const items = [{ name: 'Alpha item', n: '7' }, { name: 'Beta item', n: '7' }, { name: 'Gamma item', n: '7' }];
+    expect(build(items, undefined, xp, lv).map.fields.n).toEqual(['SPAN']);
+  });
+
+  it('short value that cannot be row-aligned stays ambiguous', () => {
+    const lv = rows(['ok', 'ok', 'ok']);
+    const items = [{ name: 'Alpha item', s: 'ok' }, { name: 'Beta item', s: 'ok' }];
+    expect(codes(build(items, undefined, xp, lv).skips)).toEqual(['ref_ambiguous']);
+  });
+
+  it('short list elements (tags js/go) row-aligned -> mapped', () => {
+    const xt = ['/HTML', '/HTML/BODY', '/HTML/BODY/UL'];
+    const l = {};
+    let x = 3;
+    [['Alpha item', 'js', 'go'], ['Beta item', 'js', 'py'], ['Gamma item', 'go']].forEach((r, k) => {
+      const li = `/HTML/BODY/UL/LI[${k + 1}]`;
+      xt.push(li, `${li}/A`); x++; l[x++] = r[0];
+      r.slice(1).forEach((t, j) => { xt.push(`${li}/SPAN[${j + 1}]`); l[x++] = t; });
+    });
+    const items = [{ name: 'Alpha item', tags: ['js', 'go'] }, { name: 'Beta item', tags: ['js', 'py'] }, { name: 'Gamma item', tags: ['go'] }];
+    const { map } = build(items, undefined, xt, live(l));
+    expect(map).not.toBeNull();
+    expect(map.kind).toBe('items');
+    expect(map.items[1].tags).toEqual(['/HTML/BODY/UL/LI[2]/SPAN[1]', '/HTML/BODY/UL/LI[2]/SPAN[2]']);
   });
 });

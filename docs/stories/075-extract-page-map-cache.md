@@ -109,11 +109,12 @@ call each time.
   first run with no stored map is not a skip. Codes are documented in the
   README ("Why a map was skipped").
 
-- Ref inference: a field with a missing/invalid `_x` is resolved by exact
+- Ref inference: a field with a missing, invalid or mismatching `_x` is resolved by exact
   (whitespace-collapsed) match of own text / kept attribute over the live DOM.
   Accepted: one candidate not claimed by another record, or, with several
   candidates, one same-tag row per record in record order. Values under 3
-  characters, duplicates and misaligned rows give `ref_ambiguous`.
+  characters are accepted only when row-aligned; duplicates and misaligned
+  rows give `ref_ambiguous`.
 
 ## Task Plan Cache (warm runs reach 0 LLM calls)
 
