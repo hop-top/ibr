@@ -11,6 +11,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+const tmpStartsWith = (prefix) =>
+  new RegExp('^' + join(tmpdir(), prefix).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 
 vi.mock('../../src/ai/provider.js');
 vi.mock('../../src/cache/CacheManager.js');
@@ -140,7 +145,7 @@ describe('Operations annotate-mode (T-0009)', () => {
 
             expect(mockCaptureAnnotated).toHaveBeenCalled();
             const [, shotPath] = mockCaptureAnnotated.mock.calls[0];
-            expect(shotPath).toMatch(/^\/tmp\/ibr-annotate-step-/);
+            expect(shotPath).toMatch(tmpStartsWith('ibr-annotate-step-'));
             expect(shotPath).toMatch(/\.png$/);
         });
 
@@ -201,7 +206,7 @@ describe('Operations annotate-mode (T-0009)', () => {
 
             expect(mockCaptureAnnotated).toHaveBeenCalled();
             const [, shotPath] = mockCaptureAnnotated.mock.calls[0];
-            expect(shotPath).toMatch(/^\/tmp\/ibr-failure-step-/);
+            expect(shotPath).toMatch(tmpStartsWith('ibr-failure-step-'));
             expect(shotPath).toMatch(/\.png$/);
         });
 

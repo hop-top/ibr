@@ -27,6 +27,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+const tmpStartsWith = (prefix) =>
+  new RegExp('^' + join(tmpdir(), prefix).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 
 vi.mock('../../src/ai/provider.js');
 vi.mock('../../src/cache/CacheManager.js');
@@ -677,11 +682,11 @@ describe('Operations --mode visual (explicit)', () => {
             // 0 entries and silently write nothing.
             expect(mockCaptureAnnotated).not.toHaveBeenCalled();
             expect(fsPromises.writeFile).toHaveBeenCalledWith(
-                expect.stringMatching(/^\/tmp\/ibr-annotate-step-.*\.png$/),
+                expect.stringMatching(new RegExp(tmpStartsWith('ibr-annotate-step-').source + '.*\\.png$')),
                 IMAGE_BUFFER,
             );
             expect(wsmAdapter.recordArtifact).toHaveBeenCalledWith(
-                expect.stringMatching(/^\/tmp\/ibr-annotate-step-/),
+                expect.stringMatching(tmpStartsWith('ibr-annotate-step-')),
                 'screenshot',
             );
         });
@@ -710,11 +715,11 @@ describe('Operations --mode visual (explicit)', () => {
             // at all. Now the marked grid buffer is written directly.
             expect(mockCaptureAnnotated).not.toHaveBeenCalled();
             expect(fsPromises.writeFile).toHaveBeenCalledWith(
-                expect.stringMatching(/^\/tmp\/ibr-annotate-step-.*\.png$/),
+                expect.stringMatching(new RegExp(tmpStartsWith('ibr-annotate-step-').source + '.*\\.png$')),
                 IMAGE_BUFFER,
             );
             expect(wsmAdapter.recordArtifact).toHaveBeenCalledWith(
-                expect.stringMatching(/^\/tmp\/ibr-annotate-step-/),
+                expect.stringMatching(tmpStartsWith('ibr-annotate-step-')),
                 'screenshot',
             );
         });
