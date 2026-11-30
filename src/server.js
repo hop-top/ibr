@@ -17,6 +17,7 @@ import dotenv from 'dotenv';
 
 import { validateBrowserConfig } from './utils/validation.js';
 import { resolveBrowser } from './browser/index.js';
+import { createLaunchGuard, parseLaunchTimeoutMs, playwrightLaunchTimeout } from './browser/launchTimeout.js';
 import { ContextPool, DEFAULT_MAX_CLIENTS, DEFAULT_QUEUE_TIMEOUT_MS } from './server/ContextPool.js';
 import logger from './utils/logger.js';
 import { buildCommandResult } from './server/commandResult.js';
@@ -392,7 +393,17 @@ async function main() {
   // Launch browser via the browser-manager subsystem.
   logger.info('Launching browser');
   const browserConfig = getBrowserConfig();
-  browserHandle = await resolveBrowser(process.env, browserConfig);
+  const launchTimeoutMs = parseLaunchTimeoutMs(process.env);
+  const launchGuard = createLaunchGuard({ timeoutMs: launchTimeoutMs });
+  const launchConfig = {
+    ...browserConfig,
+    timeout: playwrightLaunchTimeout(browserConfig.timeout, launchTimeoutMs),
+  };
+  try {
+    browserHandle = await launchGuard.run('resolve-browser', () => resolveBrowser(process.env, launchConfig));
+  } finally {
+    launchGuard.done();
+  }
   browser = browserHandle.browser;
 
   attachDisconnectHandler(browserConfig);
