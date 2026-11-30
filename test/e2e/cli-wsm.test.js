@@ -11,7 +11,8 @@
 import { spawn } from 'child_process';
 import { existsSync, mkdirSync, writeFileSync, chmodSync, rmSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { resolve, dirname } from 'path';
+import { resolve, dirname, join } from 'path';
+import { tmpdir } from 'os';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
@@ -85,11 +86,7 @@ describe('cli-wsm — WSM integration graceful degradation (story 023)', () => {
     });
 });
 
-// TODO(pre-existing): this describe block writes a shell script
-// (#!/bin/sh) and chmod +x's it to simulate a wsm binary. Neither
-// works on Windows. Skip on win32 until the fake binary strategy
-// is made platform-aware (e.g. a .cmd shim or a Node script).
-describe.skipIf(process.platform === 'win32')('cli-wsm — WsmAdapter.available reflects binary presence', () => {
+describe('cli-wsm — WsmAdapter.available reflects binary presence', () => {
     let tmpDir;
     let fakeBin;
     let argvFile;
@@ -97,7 +94,7 @@ describe.skipIf(process.platform === 'win32')('cli-wsm — WsmAdapter.available 
 
     beforeAll(async () => {
         // Create a tmp dir with a fake wsm script that writes its argv to a file
-        tmpDir = `/tmp/ibr-e2e-wsm-${Date.now()}`;
+        tmpDir = join(tmpdir(), `ibr-e2e-wsm-${Date.now()}`);
         mkdirSync(tmpDir, { recursive: true });
         fakeBin = resolve(tmpDir, 'wsm');
         argvFile = resolve(tmpDir, 'wsm-argv.json');
@@ -134,7 +131,10 @@ describe.skipIf(process.platform === 'win32')('cli-wsm — WsmAdapter.available 
         expect(code).toBeDefined();
     });
 
-    it('fake wsm binary — event add interaction.tool_call was invoked for navigate', async () => {
+    // The product spawns wsm via execFile (no shell), so on Windows only a
+    // real .exe can act as the fake; a #!/bin/sh script (or .cmd shim) cannot
+    // be executed there. No wsm.exe is available on Windows runners.
+    it.skipIf(process.platform === 'win32')('fake wsm binary — event add interaction.tool_call was invoked for navigate', async () => {
         const web = await startStaticServer();
         const url = `${web.baseUrl}/simple-page.html`;
         

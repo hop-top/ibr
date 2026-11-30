@@ -42,7 +42,7 @@ const BASE_ENV = {
   LOG_LEVEL: 'error',
 };
 
-describe.skipIf(process.platform === 'win32')('cli --stats-json (story 013)', () => {
+describe('cli --stats-json (story 013)', () => {
   let web;
   let cacheDir;
   let ai;
