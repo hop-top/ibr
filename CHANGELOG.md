@@ -16,8 +16,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
   dropped and re-parsed once. `--stats-json` and daemon `stats` gain `plan:
   {cached, calls, tokens}` (additive; `tokenUsage` stays the total).
 - **Extract maps no longer depend on `_x`**: when the model omits or botches a
-  field's source ref, ibr resolves it by exact value search over the live DOM
-  (unique match, or one-per-row on list pages). Ambiguous or generic values skip
+  field's source ref (including a ref to the wrong node), ibr resolves it by exact value search over the live DOM
+  (unique match, or one-per-row on list pages). Ambiguous values (and values under 3 chars unless row-aligned) skip
   with new `map_skipped` reason `ref_ambiguous`. New `map_refs_inferred` run
   stat counts inferred fields. DOM extract prompt now states `_x` is required
   for every field.

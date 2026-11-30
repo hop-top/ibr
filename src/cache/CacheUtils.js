@@ -380,7 +380,7 @@ function resolveSource(node, value) {
   return null;
 }
 
-/** Values this short (after whitespace collapse) are too generic to infer a source for. */
+/** Values this short (after whitespace collapse) are too generic to accept on a single match; only row alignment may accept them. */
 const MIN_INFER_LEN = 3;
 
 /**
@@ -461,20 +461,29 @@ function refShapeValid(x, value, count) {
     : ok(x);
 }
 
+/** Does the node behind each ref reproduce its value? (false when any element does not) */
+function refsMatchNodes(x, value, nodeOf) {
+  const els = Array.isArray(value) ? value : [value];
+  const xs = Array.isArray(value) ? x : [x];
+  return els.every((v, n) => resolveSource(nodeOf(xs[n]), v));
+}
+
 /**
- * Do any fields lack a usable ref (so inference would run)? Returns the
- * distinct non-generic values to look for, or [] when nothing to infer.
+ * Do any fields lack a usable ref, or carry one whose node does not match the
+ * value (so inference would run)? Returns the distinct non-empty values to
+ * look for, or [] when nothing to infer.
+ * @param {(x:number)=>Object} [nodeOf] node lookup used to detect mismatching refs
  * @returns {string[]} whitespace-collapsed values
  */
-export function valuesNeedingRefs(items, refs, xpathCount) {
+export function valuesNeedingRefs(items, refs, xpathCount, nodeOf) {
   const out = new Set();
   (items || []).forEach((it, i) => {
     if (!it || typeof it !== 'object' || Array.isArray(it)) return;
     for (const [f, v] of Object.entries(it)) {
       if (Array.isArray(v) && v.length === 0) continue;
-      if (refShapeValid(refs?.[i]?.[f], v, xpathCount)) continue;
+      if (refShapeValid(refs?.[i]?.[f], v, xpathCount) && (!nodeOf || refsMatchNodes(refs[i][f], v, nodeOf))) continue;
       for (const e of (Array.isArray(v) ? v : [v])) {
-        if (e !== null && typeof e !== 'object' && norm(e).length >= MIN_INFER_LEN) out.add(norm(e));
+        if (e !== null && typeof e !== 'object' && norm(e)) out.add(norm(e));
       }
     }
   });
@@ -483,55 +492,64 @@ export function valuesNeedingRefs(items, refs, xpathCount) {
 
 /**
  * Resolve missing/invalid `_x` refs by exact-equality search over live nodes.
- * Rules (see README): unique candidate, or one-per-row alignment; generic
- * values and any ambiguity are refused, never guessed.
+ * Rules (see README): unique candidate (not short), or one-per-row alignment
+ * (short values allowed); any ambiguity is refused, never guessed.
  * @returns {{refs: Array, inferred: Array<{record:number, field:string}>,
- *   blocked: Map<string,string>}} blocked: "record:field" -> skip code
+ *   blocked: Map<string,{code:string,index?:number}>}} blocked: "record:field" -> skip
  */
-function inferRefs(items, refs, xpaths, candidates) {
+function inferRefs(items, refs, xpaths, candidates, nodeOf) {
   const n = items.length;
   const outRefs = items.map((it, i) => (it && typeof it === 'object' && !Array.isArray(it)
     ? { ...(refs?.[i] && typeof refs[i] === 'object' ? refs[i] : {}) } : (refs?.[i] ?? null)));
   const inferred = [];
   const blocked = new Map();
-  const validRef = (x, v) => refShapeValid(x, v, xpaths.length);
+  const mismatched = new Set();
+  const validRef = (x, v, i, f) => {
+    if (!refShapeValid(x, v, xpaths.length)) return false;
+    if (nodeOf && !refsMatchNodes(x, v, nodeOf)) { mismatched.add(`${i}:${f}`); return false; }
+    return true;
+  };
   const elemsOf = (v) => (Array.isArray(v) ? v : [v]);
-  const generic = (v) => (v === null || v === undefined || typeof v === 'object'
-    ? true : norm(v).length < MIN_INFER_LEN);
+  const unusable = (v) => v === null || v === undefined || typeof v === 'object' || !norm(v);
+  const short = (v) => norm(v).length < MIN_INFER_LEN;
   const plain = (it) => it && typeof it === 'object' && !Array.isArray(it);
   const fieldNames = [...new Set(items.filter(plain).flatMap(it => Object.keys(it)))];
 
   for (const f of fieldNames) {
     const recs = [];
     for (let i = 0; i < n; i++) if (plain(items[i]) && f in items[i]) recs.push(i);
-    const need = recs.filter(i => !validRef(outRefs[i][f], items[i][f]) && !(Array.isArray(items[i][f]) && items[i][f].length === 0));
+    const need = recs.filter(i => !validRef(outRefs[i][f], items[i][f], i, f) && !(Array.isArray(items[i][f]) && items[i][f].length === 0));
     if (!need.length) continue;
-    const block = (i, code) => blocked.set(`${i}:${f}`, code);
+    const block = (i, code, index) => blocked.set(`${i}:${f}`, index === undefined ? { code } : { code, index });
     const per = new Map(); // record -> per-element candidates
     const todo = [];
     for (const i of need) {
       const els = elemsOf(items[i][f]);
-      if (els.some(generic)) { block(i, 'ref_ambiguous'); continue; }
+      if (els.some(unusable)) { block(i, 'ref_ambiguous'); continue; }
       const cs = els.map(v => candidatesFor(v, candidates));
-      if (cs.some(c => c.length === 0)) { block(i, 'value_not_found'); continue; }
+      if (cs.some(c => c.length === 0)) {
+        block(i, 'value_not_found', Array.isArray(items[i][f]) ? cs.findIndex(c => c.length === 0) : undefined);
+        continue;
+      }
       per.set(i, cs);
       todo.push(i);
     }
     const assign = (i, xs) => {
       outRefs[i][f] = Array.isArray(items[i][f]) ? xs : xs[0];
-      inferred.push({ record: i, field: f });
+      inferred.push({ record: i, field: f, ...(mismatched.has(`${i}:${f}`) ? { refMismatch: true } : {}) });
     };
-    const unique = todo.filter(i => per.get(i).every(c => c.length === 1));
+    const single = (i) => per.get(i).every(c => c.length === 1) && !elemsOf(items[i][f]).some(short);
+    const unique = todo.filter(single);
     const claimed = new Map();
     for (const i of unique) for (const c of per.get(i)) claimed.set(c[0], (claimed.get(c[0]) || 0) + 1);
     const clash = (i) => {
       const xs = per.get(i).map(c => c[0]);
       return new Set(xs).size !== xs.length || xs.some(x => claimed.get(x) > 1);
     };
-    const multi = todo.filter(i => !per.get(i).every(c => c.length === 1));
+    const multi = todo.filter(i => !single(i));
     let aligned = null;
     if (multi.length || unique.some(clash)) {
-      const all = recs.map(i => per.get(i) || elemsOf(items[i][f]).map(v => (generic(v) ? [] : candidatesFor(v, candidates))));
+      const all = recs.map(i => per.get(i) || elemsOf(items[i][f]).map(v => (unusable(v) ? [] : candidatesFor(v, candidates))));
       if (all.every(cs => cs.length && cs.every(c => c.length))) aligned = alignRows(all, xpaths);
     }
     for (const i of todo) {
@@ -607,14 +625,14 @@ export function buildExtractMap(items, refs, xpaths, domTree, liveNodes, skips, 
   if (!Array.isArray(items) || items.length === 0) { found.push({ code: 'no_items' }); return done(null); }
   if (!Array.isArray(xpaths)) { found.push({ code: 'no_xpaths' }); return done(null); }
   let blocked = new Map();
+  const treeNodes = domTree ? indexTree(domTree) : null;
+  const nodes = treeNodes && { get: (x) => liveNodes?.get(x) ?? treeNodes.get(x) };
   if (opts.candidates && domTree) {
-    const inf = inferRefs(items, refs, xpaths, opts.candidates);
+    const inf = inferRefs(items, refs, xpaths, opts.candidates, (x) => nodes.get(x));
     refs = inf.refs;
     blocked = inf.blocked;
     if (opts.info) opts.info.inferred = inf.inferred;
   }
-  const treeNodes = domTree ? indexTree(domTree) : null;
-  const nodes = treeNodes && { get: (x) => liveNodes?.get(x) ?? treeNodes.get(x) };
   const mapped = [];
   const attrs = [];
   const badRef = (x) => (!Number.isInteger(x) ? 'ref_not_integer' : (x < 0 || x >= xpaths.length ? 'ref_out_of_range' : null));
@@ -643,7 +661,7 @@ export function buildExtractMap(items, refs, xpaths, domTree, liveNodes, skips, 
       const value = item[f];
       const x = ref[f];
       const why = blocked.get(`${i}:${f}`);
-      if (why) { found.push({ code: why, field: f, record: i }); continue; }
+      if (why) { found.push({ code: why.code, field: f, record: i, ...(why.index !== undefined ? { index: why.index } : {}) }); continue; }
       if (Array.isArray(value)) {
         if (x === undefined) { found.push({ code: 'ref_missing', field: f, record: i }); continue; }
         if (!Array.isArray(x)) { found.push({ code: 'ref_not_array', field: f, record: i }); continue; }

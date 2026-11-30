@@ -1409,8 +1409,8 @@ for that extract, so every run calls the LLM instead of replaying and failing.
 #### When the model omits `_x`
 
 The DOM extract prompt requires `_x` for every field, but models sometimes
-skip it. For each field whose ref is missing or invalid (not an integer, out of
-range, wrong array shape), ibr searches the live DOM for the extracted value
+skip it. For each field whose ref is missing, invalid (not an integer, out of
+range, wrong array shape) or points at a node that does not reproduce the value, ibr searches the live DOM for the extracted value
 instead of giving up. Rules, all exact (no fuzzy, partial or case-insensitive
 matching):
 
@@ -1424,12 +1424,17 @@ matching):
 - Several matches on a list page: accepted only when all candidates group into
   exactly one same-tag row per record, in record order, with exactly one match
   per value inside its record's row.
-- Empty values and values under 3 characters are always ambiguous. Anything
-  else ambiguous skips with `ref_ambiguous`; no match is `value_not_found`.
-- Fields that do carry a valid ref keep it (mixed output is fine). A valid ref
-  pointing at the wrong node is still `value_not_found`; it is not re-guessed.
+- Values under 3 characters (and pure numbers likewise) are accepted only
+  through that row alignment, never on a single match; a short scalar or an
+  unaligned short list element is `ref_ambiguous`. Empty values are always
+  ambiguous. Anything else ambiguous skips with `ref_ambiguous`; no match is
+  `value_not_found`.
+- Fields whose ref is valid and matches keep it (mixed output is fine). A
+  valid ref whose node does not match the value falls back to the same search;
+  if that also fails the skip is `value_not_found` (no match) or
+  `ref_ambiguous` (several).
 
-Inferred fields are logged at debug and counted in `map_refs_inferred`. The
+Inferred fields are logged at debug (naming refs that mismatched) and counted in `map_refs_inferred`. The
 stored map replays like any other, and strict replay still guards correctness.
 
 #### Why a map was skipped
@@ -1446,7 +1451,7 @@ the lines go to stderr. A plain first run (no stored map yet) is not a skip.
 | `no_items` | the extraction returned no records |
 | `ref_missing` | record has no `_x`, or a field has no ref |
 | `ref_not_integer` / `ref_out_of_range` | ref is not an integer / not a valid x index |
-| `ref_ambiguous` | ref missing/invalid and the value cannot be pinned to one node: generic (empty or under 3 chars), several nodes match, or no consistent one-per-row alignment |
+| `ref_ambiguous` | ref missing/invalid and the value cannot be pinned to one node: short (under 3 chars) or empty without row alignment, several nodes match, or no consistent one-per-row alignment |
 | `ref_not_array` / `ref_array_for_scalar` / `ref_count_mismatch` / `empty_list` | list-field ref shape wrong: array value needs an array ref of equal length; scalar needs a single integer; empty arrays cannot be mapped |
 | `value_not_found` | value matches neither the node's text nor any attribute |
 | `signature_unavailable` | no structural signature for the page |

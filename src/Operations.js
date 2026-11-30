@@ -1349,14 +1349,14 @@ export class Operations {
         const live = await this.#readLiveNodes(refs, this.domSimplifier.xpaths);
         const skips = [];
         const xpaths = this.domSimplifier.xpaths;
-        const wanted = valuesNeedingRefs(items, refs, xpaths.length);
+        const wanted = valuesNeedingRefs(items, refs, xpaths.length, live ? (x) => live.get(x) : undefined);
         const candidates = wanted.length ? await this.#findLiveCandidates(wanted, xpaths) : null;
         const info = {};
         const schema = buildExtractMap(items, refs, xpaths, domTree, live, skips, { candidates, info });
         if (!schema) { this.#skipStore(skips); return null; }
         if (info.inferred?.length) {
             this.mapStats.refsInferred += info.inferred.length;
-            logger.debug(`extract map (step ${this._extractStep ?? 0}): ${info.inferred.length} source ref(s) inferred from live DOM: ${info.inferred.map(r => `${r.field}@${r.record}`).join(', ')}`);
+            logger.debug(`extract map (step ${this._extractStep ?? 0}): ${info.inferred.length} source ref(s) inferred from live DOM: ${info.inferred.map(r => `${r.field}@${r.record}${r.refMismatch ? ' (original ref mismatched)' : ''}`).join(', ')}`);
         }
         const useSig = schema.kind === 'list' ? sigRows : sig;
         if (!useSig) { this.#skipMap('signature_unavailable', 'no structural signature for this page'); return null; }

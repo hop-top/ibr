@@ -96,7 +96,7 @@ describe.skipIf(process.platform === 'win32')('cli extract ref inference (story 
       expect(cold.stats.map_skipped).toEqual([]);
 
       routes['/items/tags'] = 'rows-tags-b.html';
-      const warm = await run('warm', [plan('/items/tags')], '/items/tags');
+      const warm = await run('warm', [], '/items/tags');
       expect(warm.stats.map_reused).toBe(1);
       expect(warm.stats.map_created).toBe(0);
       expect(warm.stats.map_refs_inferred).toBe(0);
