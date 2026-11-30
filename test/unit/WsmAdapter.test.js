@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import os from 'os';
+import pathMod from 'path';
 
 vi.mock('../../src/utils/logger.js');
 
@@ -71,17 +72,16 @@ function stubFsAccess(availablePaths = new Set()) {
 
 // ── findWsmBin ────────────────────────────────────────────────────────────────
 
-// TODO(pre-existing): findWsmBin assumes POSIX home paths
-// (`~/.local/bin/wsm`, `/usr/local/bin/wsm`). Tests hardcode these
-// expectations and fail on Windows runners. Skip on win32 until the
-// adapter is made platform-aware in a follow-up.
-describe.skipIf(process.platform === 'win32')('findWsmBin', () => {
+describe('findWsmBin', () => {
     let savedEnv;
+    const dirA = pathMod.join(os.tmpdir(), 'wsm-a');
+    const dirB = pathMod.join(os.tmpdir(), 'wsm-b');
+    const exe = process.platform === 'win32' ? 'wsm.exe' : 'wsm';
 
     beforeEach(() => {
         savedEnv = { ...process.env };
         delete process.env.WSM_BIN;
-        process.env.PATH = '/usr/bin:/usr/local/bin';
+        process.env.PATH = [dirA, dirB].join(pathMod.delimiter);
         fsModule.accessSync.mockReset();
     });
 
@@ -93,32 +93,56 @@ describe.skipIf(process.platform === 'win32')('findWsmBin', () => {
     });
 
     it('returns WSM_BIN when set and executable', () => {
-        process.env.WSM_BIN = '/custom/wsm';
-        stubFsAccess(new Set(['/custom/wsm']));
-        expect(findWsmBin()).toBe('/custom/wsm');
+        const custom = pathMod.join(os.tmpdir(), 'custom', 'wsm');
+        process.env.WSM_BIN = custom;
+        stubFsAccess(new Set([custom]));
+        expect(findWsmBin()).toBe(custom);
     });
 
     it('returns null when WSM_BIN set but not executable', () => {
-        process.env.WSM_BIN = '/missing/wsm';
+        process.env.WSM_BIN = pathMod.join(os.tmpdir(), 'missing', 'wsm');
         stubFsAccess(new Set());
         expect(findWsmBin()).toBeNull();
     });
 
     it('returns ~/.local/bin/wsm when present', () => {
-        const localBin = `${os.homedir()}/.local/bin/wsm`;
+        const localBin = pathMod.join(os.homedir(), '.local', 'bin', exe);
         stubFsAccess(new Set([localBin]));
         expect(findWsmBin()).toBe(localBin);
     });
 
     it('scans PATH dirs and returns first match', () => {
-        process.env.PATH = '/usr/bin:/usr/local/bin';
-        stubFsAccess(new Set(['/usr/local/bin/wsm']));
-        expect(findWsmBin()).toBe('/usr/local/bin/wsm');
+        const hit = pathMod.join(dirB, exe);
+        stubFsAccess(new Set([hit]));
+        expect(findWsmBin()).toBe(hit);
     });
 
     it('returns null when wsm not found anywhere', () => {
         stubFsAccess(new Set());
         expect(findWsmBin()).toBeNull();
+    });
+
+    describe('win32 executable lookup', () => {
+        let platformDesc;
+        beforeEach(() => {
+            platformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
+            Object.defineProperty(process, 'platform', { value: 'win32' });
+        });
+        afterEach(() => {
+            Object.defineProperty(process, 'platform', platformDesc);
+        });
+
+        it('finds wsm.exe on PATH', () => {
+            const hit = pathMod.join(dirB, 'wsm.exe');
+            stubFsAccess(new Set([hit]));
+            expect(findWsmBin()).toBe(hit);
+        });
+
+        it('finds wsm.exe under ~/.local/bin', () => {
+            const localBin = pathMod.join(os.homedir(), '.local', 'bin', 'wsm.exe');
+            stubFsAccess(new Set([localBin]));
+            expect(findWsmBin()).toBe(localBin);
+        });
     });
 });
 
