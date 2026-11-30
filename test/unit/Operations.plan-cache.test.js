@@ -5,7 +5,6 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 
 const { dir } = vi.hoisted(() => {
