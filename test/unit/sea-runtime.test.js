@@ -111,24 +111,31 @@ describe('verifyTarball', () => {
   const good = createHash('sha256').update(bytes).digest('hex');
   const name = 'node-v1.0.0-darwin-arm64.tar.gz';
   const fetchOk = (body, ok = true) => vi.fn(async () => ({ ok, status: ok ? 200 : 404, text: async () => body }));
-  const args = (fetchFn) => ({ tarPath, tarName: name, version: 'v1.0.0', fetchFn });
+  const verified = (text) => vi.fn(() => ({ text, fingerprint: 'AB'.repeat(20) }));
+  const args = (fetchFn, verify = verified(`${good}  ${name}\n`)) => ({ tarPath, tarName: name, version: 'v1.0.0', fetchFn, verify, log: () => {} });
 
   it('sha256File streams correct digest', async () => {
     expect(await sha256File(tarPath)).toBe(good);
   });
   it('match resolves, fetches SHASUMS256.txt for the version', async () => {
-    const f = fetchOk(`${good}  ${name}\n`);
-    await expect(verifyTarball(args(f))).resolves.toBe(good);
-    expect(f).toHaveBeenCalledWith('https://nodejs.org/dist/v1.0.0/SHASUMS256.txt');
+    const f = fetchOk('ASC');
+    const v = verified(`${good}  ${name}\n`);
+    await expect(verifyTarball(args(f, v))).resolves.toBe(good);
+    expect(f).toHaveBeenCalledWith('https://nodejs.org/dist/v1.0.0/SHASUMS256.txt.asc');
+    expect(v).toHaveBeenCalledWith('ASC');
   });
   it('mismatch throws', async () => {
-    await expect(verifyTarball(args(fetchOk(`${'0'.repeat(64)}  ${name}\n`)))).rejects.toThrow(/checksum mismatch/);
+    await expect(verifyTarball(args(fetchOk('x'), verified(`${'0'.repeat(64)}  ${name}\n`)))).rejects.toThrow(/checksum mismatch/);
   });
   it('missing entry throws', async () => {
-    await expect(verifyTarball(args(fetchOk(`${good}  other.tar.gz\n`)))).rejects.toThrow(/no SHASUMS256 entry/);
+    await expect(verifyTarball(args(fetchOk('x'), verified(`${good}  other.tar.gz\n`)))).rejects.toThrow(/no SHASUMS256 entry/);
   });
   it('fetch http failure throws', async () => {
     await expect(verifyTarball(args(fetchOk('', false)))).rejects.toThrow(/SHASUMS256\.txt/);
+  });
+  it('verification failure propagates; digest never computed from unsigned text', async () => {
+    const v = vi.fn(() => { throw new Error('signature check failed: BADSIG'); });
+    await expect(verifyTarball(args(fetchOk('x'), v))).rejects.toThrow(/BADSIG/);
   });
   it('fetch rejection throws', async () => {
     const f = vi.fn(async () => { throw new Error('ENOTFOUND'); });

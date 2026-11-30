@@ -1617,6 +1617,14 @@ On Homebrew (split-build) Node, the build downloads and caches a self-contained
 runtime in `dist/.node-sea-bin`; it is re-downloaded when its version or
 platform/arch no longer matches the local `node`.
 
+That download is verified: `SHASUMS256.txt.asc` is checked with system `gpg`
+against vendored Node.js release keys (`scripts/node-release-keys/`), then the
+tarball sha256 is checked against the verified text. `gpg` is needed only in
+this case (`brew install gnupg`); builds on a regular Node never need it. A
+missing `gpg`, bad signature, or signer outside the allowlist fails the build.
+Refresh the keys with `node scripts/refresh-node-release-keys.mjs` and review
+the diff.
+
 ## Version & Upgrade
 
 ```bash
