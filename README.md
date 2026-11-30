@@ -1309,6 +1309,7 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
   "schemaVersion": 1,
   "tokenUsage": { "prompt": 1250, "completion": 450, "total": 1700 },
   "cache": { "hits": 2, "misses": 1, "created": 1 },
+  "plan": { "cached": false, "calls": 1, "tokens": { "prompt": 1000, "completion": 210, "total": 1210 } },
   "map_created": 0,
   "map_reused": 0,
   "map_family_reused": 0,
@@ -1322,6 +1323,7 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
 | `cache.hits` | action/find lookups served from cache (no AI call) |
 | `cache.misses` | lookups that fell through to the AI (absent, DOM-incompatible, or failed) |
 | `cache.created` | cache entries written this run |
+| `plan.{cached,calls,tokens}` | task-parse LLM call: `cached` true when the plan came from the plan cache (then `calls` 0, tokens 0); `tokens` is the parse call's share of `tokenUsage` (which stays the run total). Plan lookups are not counted in `cache.*` (see [Task Plan Cache](#task-plan-cache)) |
 | `map_created` / `map_reused` | extract page-maps built fresh vs replayed from cache this run (see [Extract Page-Map Cache](#extract-page-map-cache)) |
 | `map_family_reused` | subset of `map_reused`: replays served by a verified layout-family map from another URL (opt-in, see [Layout families](#layout-families-opt-in)) |
 | `map_skipped` | `[{ "step": 0, "reason": "value_not_found" }]`: one entry per extract step and reason where a map was not stored or not replayed. `step` = 0-based extract ordinal. Codes are stable, see [Why a map was skipped](#why-a-map-was-skipped). Empty on a clean run |
@@ -1331,6 +1333,21 @@ With `--stats-json -`, all logger output is routed to stderr so stdout is the st
 The daemon `/run` response carries the same object (minus `schemaVersion`) under `stats`;
 its top-level `tokenUsage` is unchanged. Existing fields are never removed or renamed within a
 `schemaVersion`; new fields are additive.
+
+### Task Plan Cache
+
+The prompt is parsed into `{url, instructions}` by one LLM call per run (~1.2k
+tokens). ibr caches that result, so a repeated task makes no parse call; with
+extract maps replaying too, a fully warm run makes 0 LLM calls. Key = your exact
+task text (only trimmed and whitespace-collapsed; case and punctuation kept) +
+provider and model + a hash of the parser prompt + ibr version. Changing any of
+them is a miss. `--param` / `ibr tool` params and stdin prompts are interpolated
+into the text before parsing, so they are part of the key. Entries expire after
+`CACHE_PLAN_TTL_DAYS` (default 7; `<=0` never). A cached plan that fails shape
+validation or names an unknown instruction type is deleted and re-parsed once;
+ordinary page/extract failures never touch it. `CACHE_ENABLED=false` disables it
+(every run parses). Stats: `plan` in `--stats-json` / daemon `stats`; plan
+lookups are not counted in `cache.hits/misses/created`.
 
 ### Extract Page-Map Cache
 
@@ -1473,6 +1490,7 @@ one layout family share a map: `/item/123` builds it, `/item/456` replays it.
 | `CACHE_ENABLED` | true/false | true | Master cache switch |
 | `CACHE_DIR` | path | XDG/OS cache dir | Cache location |
 | `CACHE_EXTRACT_TTL_DAYS` | number | 7 | Extract-map lifetime; `<=0` never expires extract maps (find/action entries never expire) |
+| `CACHE_PLAN_TTL_DAYS` | number | 7 | Task-plan lifetime; `<=0` never expires plans |
 | `DOM_VALUE_ATTRS` | bool | off | `1`/`true`: keep `datetime`, `value`, `aria-valuenow/text` and capped `data-*` in the DOM view (`--value-attrs` / `--no-value-attrs` override) |
 | `CACHE_EXTRACT_FAMILY` | bool | off | `1`/`true`: share extract maps across URLs of one layout family (`--extract-family` / `--no-extract-family` override) |
 

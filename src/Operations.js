@@ -35,6 +35,8 @@ import { HealingService } from './services/HealingService.js';
 import { infraManager } from './browser/resolvers/InfraManager.js';
 import { noteIsolatedRuleScripts } from './browser/rule-script-notice.js';
 import { CliError, ensureCliError } from './utils/cliErrors.js';
+import { createRequire } from 'module';
+import crypto from 'crypto';
 
 /**
  * Action types the visual (Set-of-Marks) path can actually perform against a
@@ -54,6 +56,35 @@ const VISUAL_ACTION_TYPES = new Set(['click', 'fill', 'type', 'press']);
  * find miss (covers an element still being rendered).
  */
 const ZERO_MATCH_SETTLE_MS = 1000;
+
+const IBR_VERSION = createRequire(import.meta.url)('../package.json').version || 'dev';
+
+/** Instruction names executeInstruction handles; a cached plan with others is stale. */
+const KNOWN_INSTRUCTIONS = new Set([
+    'loop', 'condition', 'extract', 'click', 'fill', 'type', 'press', 'scroll', 'wait', 'wait_for_human',
+]);
+
+function assertKnownInstructions(list) {
+    for (const instr of list || []) {
+        if (!KNOWN_INSTRUCTIONS.has(instr.name)) {
+            throw new Error(`Unknown instruction type: "${instr.name}"`);
+        }
+        assertKnownInstructions(instr.instructions);
+        assertKnownInstructions(instr.success_instructions);
+        assertKnownInstructions(instr.failure_instructions);
+    }
+}
+
+let _promptVersion;
+/** Hash of the task-parse prompt template: prompt edits invalidate cached plans. */
+function taskParsePromptVersion() {
+    if (!_promptVersion) {
+        _promptVersion = crypto.createHash('sha256')
+            .update(JSON.stringify(makeTaskDescriptionMessage('\u0000')))
+            .digest('hex').slice(0, 16);
+    }
+    return _promptVersion;
+}
 
 /**
  * Instructions that may change the page (or let it change). Counted on
@@ -192,6 +223,8 @@ export class Operations {
 
         // Run stats (surfaced via getRunStats / --stats-json / daemon result)
         this.cacheStats = { hits: 0, misses: 0, created: 0 };
+        // Task-plan (parse) cost, separate from the total in tokenUsage.
+        this.planStats = { cached: false, calls: 0, tokens: { prompt: 0, completion: 0, total: 0 } };
         this.mapStats = { created: 0, reused: 0, familyReused: 0 };
         // Why a map was not stored / not replayed: [{step, reason}] (stable codes, see README)
         this.mapSkips = [];
@@ -261,6 +294,8 @@ export class Operations {
     /**
      * Machine-readable run stats. Stable shape (schemaVersion 1 in CLI output):
      * { tokenUsage:{prompt,completion,total}, cache:{hits,misses,created},
+     *   plan:{cached,calls,tokens:{prompt,completion,total}} (task-parse call;
+     *   already included in tokenUsage),
      *   map_created, map_reused, map_family_reused, map_skipped:[{step,reason}] }.
      *   Returns a copy. map_family_reused is a subset of map_reused.
      */
@@ -268,6 +303,7 @@ export class Operations {
         return {
             tokenUsage: { ...this.tokenUsage },
             cache: { ...this.cacheStats },
+            plan: { ...this.planStats, tokens: { ...this.planStats.tokens } },
             map_created: this.mapStats.created,
             map_reused: this.mapStats.reused,
             map_family_reused: this.mapStats.familyReused,
@@ -598,6 +634,38 @@ export class Operations {
         // prompts are LLM-rewritten and drift). Basis of extract cache keys.
         this.taskText = text;
 
+        // Plan cache: same text + model + parser prompt + ibr version replays
+        // the parse result with no LLM call. --param / tool params / stdin are
+        // already interpolated into `text`, so they are part of the key.
+        await this.cacheManager.init();
+        const planKey = this.cacheManager.generatePlanKey({
+            text,
+            provider: this.ctx.aiProvider.provider,
+            model: this.ctx.aiProvider.model,
+            promptVersion: taskParsePromptVersion(),
+            version: IBR_VERSION,
+        });
+        const entry = await this.cacheManager.get('plan', planKey);
+        if (entry?.plan) {
+            try {
+                validateTaskDescription(entry.plan);
+                assertKnownInstructions(entry.plan.instructions);
+                this.planStats.cached = true;
+                logger.info('Task plan served from cache', { url: entry.plan.url });
+                return structuredClone(entry.plan);
+            } catch (err) {
+                logger.warn('Cached task plan invalid; re-parsing', { error: err.message });
+                await this.cacheManager.invalidate('plan', planKey);
+            }
+        }
+
+        const taskDescription = await this.#parseTaskViaLlm(text);
+        try { assertKnownInstructions(taskDescription.instructions); } catch { return taskDescription; } // never cache a plan we cannot run
+        await this.cacheManager.set('plan', planKey, { plan: taskDescription, metadata: { ibrVersion: IBR_VERSION } });
+        return taskDescription;
+    }
+
+    async #parseTaskViaLlm(text) {
         logger.info('Parsing task description', {
             inputLength: text.length,
             preview: text.substring(0, 100)
@@ -613,6 +681,10 @@ export class Operations {
             );
 
             this.#updateTokenUsage(response.usage);
+            this.planStats.calls += 1;
+            this.planStats.tokens.prompt += response.usage?.promptTokens || 0;
+            this.planStats.tokens.completion += response.usage?.completionTokens || 0;
+            this.planStats.tokens.total += (response.usage?.promptTokens || 0) + (response.usage?.completionTokens || 0);
 
             const output = response.content?.trim();
             if (!output) {

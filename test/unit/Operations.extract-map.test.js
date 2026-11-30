@@ -46,8 +46,10 @@ function setupCache(initial = null) {
     enabled: true,
     init: vi.fn().mockResolvedValue(undefined),
     generateKey: vi.fn().mockReturnValue('k'),
-    get: vi.fn().mockImplementation(async () => store.entry),
-    set: vi.fn().mockImplementation(async (t, k, e) => { store.entry = { ...e, metadata: { failureCount: 0, ...e.metadata } }; }),
+    generatePlanKey: vi.fn().mockReturnValue('pk'),
+    invalidate: vi.fn().mockResolvedValue(undefined),
+    get: vi.fn().mockImplementation(async (t) => (t === 'plan' ? null : store.entry)),
+    set: vi.fn().mockImplementation(async (t, k, e) => { if (t === 'plan') return; store.entry = { ...e, metadata: { failureCount: 0, ...e.metadata } }; }),
     recordSuccess: vi.fn().mockResolvedValue(undefined),
     recordFailure: vi.fn().mockResolvedValue(undefined),
   };

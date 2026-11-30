@@ -45,6 +45,8 @@ function mockCache(getResult) {
     return {
       init: vi.fn().mockResolvedValue(undefined),
       generateKey: vi.fn().mockReturnValue('k'),
+      generatePlanKey: vi.fn().mockReturnValue('pk'),
+      invalidate: vi.fn().mockResolvedValue(undefined),
       get: vi.fn().mockResolvedValue(getResult),
       set: vi.fn().mockResolvedValue(undefined),
       recordSuccess: vi.fn().mockResolvedValue(undefined),
@@ -62,6 +64,7 @@ describe('Operations.getRunStats', () => {
     expect(ops.getRunStats()).toEqual({
       tokenUsage: { prompt: 0, completion: 0, total: 0 },
       cache: { hits: 0, misses: 0, created: 0 },
+      plan: { cached: false, calls: 0, tokens: { prompt: 0, completion: 0, total: 0 } },
       map_created: 0,
       map_reused: 0,
       map_family_reused: 0,
