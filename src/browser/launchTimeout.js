@@ -35,22 +35,62 @@ export function parseLaunchTimeoutMs(env = process.env) {
   return Number.parseInt(text, 10);
 }
 
-/** SIGKILL direct children of this process (the launched browser). Best effort. */
-export function killChildProcesses(pid = process.pid) {
-  if (process.platform === 'win32') return [];
+const EXEC_OPTS = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, windowsHide: true };
+
+function parsePids(out) {
+  const pids = [];
+  for (const line of String(out).split(/\r?\n/)) {
+    const n = Number.parseInt(line.trim(), 10);
+    if (Number.isInteger(n) && n > 0) pids.push(n);
+  }
+  return pids;
+}
+
+/** Direct child pids on Windows (no pgrep): PowerShell CIM, wmic fallback. */
+function windowsChildPids(pid, exec) {
+  try {
+    return parsePids(exec('powershell', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object { $_.ProcessId }`,
+    ], EXEC_OPTS));
+  } catch { /* powershell missing/blocked: try wmic */ }
+  try {
+    const out = exec('wmic', ['process', 'where', `(ParentProcessId=${pid})`, 'get', 'ProcessId', '/value'], EXEC_OPTS);
+    return parsePids(String(out).replace(/ProcessId=/g, ''));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Kill direct children of this process (the launched browser) and, on
+ * Windows, their whole tree. Best effort; never throws.
+ * POSIX: pgrep -P + SIGKILL. Windows: CIM/wmic child lookup + taskkill /T /F
+ * (no pgrep; SIGKILL alone would leave browser subprocesses).
+ */
+export function killChildProcesses(pid = process.pid, {
+  platform = process.platform, exec = execFileSync, kill = process.kill.bind(process),
+} = {}) {
+  const killed = [];
+  if (platform === 'win32') {
+    for (const child of windowsChildPids(pid, exec)) {
+      try {
+        exec('taskkill', ['/PID', String(child), '/T', '/F'], EXEC_OPTS);
+        killed.push(child);
+      } catch {
+        try { kill(child, 'SIGKILL'); killed.push(child); } catch { /* already gone */ }
+      }
+    }
+    return killed;
+  }
   let out = '';
   try {
-    out = execFileSync('pgrep', ['-P', String(pid)], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000,
-    });
+    out = exec('pgrep', ['-P', String(pid)], EXEC_OPTS);
   } catch {
     return []; // pgrep exits 1 on no match
   }
-  const killed = [];
-  for (const line of out.split('\n')) {
-    const child = Number.parseInt(line, 10);
-    if (!Number.isInteger(child) || child <= 0) continue;
-    try { process.kill(child, 'SIGKILL'); killed.push(child); } catch { /* already gone */ }
+  for (const child of parsePids(out)) {
+    try { kill(child, 'SIGKILL'); killed.push(child); } catch { /* already gone */ }
   }
   return killed;
 }

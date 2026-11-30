@@ -51,10 +51,18 @@ describe('browser launch timeout', () => {
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ibr-fake-browser-'));
     pidFile = path.join(dir, 'pid');
+    // Node script = never-ready browser (portable body); thin sh shim execs it.
+    const body = path.join(dir, 'fake-browser.cjs');
+    fs.writeFileSync(
+      body,
+      `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\n` +
+      "process.stderr.write('fake-browser: waiting for display\\n');\n" +
+      'setInterval(() => {}, 60000);\n',
+    );
     fake = path.join(dir, 'fake-browser.sh');
     fs.writeFileSync(
       fake,
-      `#!/bin/sh\necho $$ > "${pidFile}"\necho "fake-browser: waiting for display" >&2\nexec sleep 300\n`,
+      `#!/bin/sh\nexec "${process.execPath}" "${body}"\n`,
       { mode: 0o755 },
     );
   });
@@ -67,7 +75,12 @@ describe('browser launch timeout', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('fails fast with BROWSER_LAUNCH_TIMEOUT, stderr tail, and no orphan', async () => {
+  // Windows: Playwright spawns executablePath with shell:false, so a script
+  // shim (.sh/.cmd/.bat) cannot be the browser (EINVAL/ENOENT before any hang)
+  // and node.exe rejects Chromium's flags. No portable never-ready fake
+  // executable exists there; the win32 cleanup logic is unit-tested instead
+  // (killChildProcesses in test/unit/browser/launchTimeout.test.js).
+  it.skipIf(process.platform === 'win32')('fails fast with BROWSER_LAUNCH_TIMEOUT, stderr tail, and no orphan', async () => {
     const started = Date.now();
     const result = await runIbr([PROMPT], {
       ...BASE_ENV,
