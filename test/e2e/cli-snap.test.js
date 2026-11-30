@@ -6,7 +6,8 @@
 import { spawn } from 'child_process';
 import { existsSync, unlinkSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { resolve, dirname } from 'path';
+import { resolve, dirname, join } from 'path';
+import { tmpdir } from 'os';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startStaticServer } from '../helpers/staticServer.js';
 import { expectExitOk } from '../helpers/expectExitOk.js';
@@ -118,7 +119,7 @@ describe('cli snap (story 027)', () => {
   }, 30000);
 
   it('snap -a writes annotated screenshot and prints path to stderr', async () => {
-    const annotatedPath = '/tmp/ibr-dom-annotated.png';
+    const annotatedPath = join(tmpdir(), 'ibr-dom-annotated.png');
     // Clean up before test
     try { unlinkSync(annotatedPath); } catch { /* ignore */ }
 

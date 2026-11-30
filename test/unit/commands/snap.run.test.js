@@ -4,7 +4,8 @@
  * and plain aria output.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-
+import { join } from 'path';
+import { tmpdir } from 'os';
 const resolveBrowser = vi.fn();
 vi.mock('../../../src/browser/index.js', () => ({ resolveBrowser }));
 vi.mock('../../../src/utils/logger.js', () => ({
@@ -239,10 +240,10 @@ describe('runDomCommand — DOM output', () => {
 
     expect(AnnotationService).toHaveBeenCalledWith(page);
     const [xpaths, outPath] = captureOutlinedScreenshot.mock.calls[0];
-    expect(outPath).toBe('/tmp/ibr-dom-annotated.png');
+    expect(outPath).toBe(join(tmpdir(), 'ibr-dom-annotated.png'));
     expect(xpaths[0]).toMatch(/^\/HTML/);
     expect(xpaths.length).toBeGreaterThan(5);
-    expect(stderr).toHaveBeenCalledWith('Annotated screenshot: /tmp/ibr-dom-annotated.png\n');
+    expect(stderr).toHaveBeenCalledWith(`Annotated screenshot: ${join(tmpdir(), 'ibr-dom-annotated.png')}\n`);
   });
 });
 
