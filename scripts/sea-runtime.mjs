@@ -1,6 +1,7 @@
 import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
+import { verifyClearsigned } from './sea-gpg.mjs';
 
 /** Run `<bin> --version`; return trimmed output or null if unrunnable/timeout. */
 export function probeNodeVersion(bin, exec = execFileSync, timeoutMs = 5000) {
@@ -70,19 +71,24 @@ export function sha256File(path) {
 }
 
 /**
- * Verify a downloaded Node tarball against nodejs.org SHASUMS256.txt.
- * Throws on fetch failure, missing entry, or mismatch. Resolves to the digest.
+ * Verify a downloaded Node tarball against nodejs.org SHASUMS256.txt.asc.
+ * The clearsigned file is verified with system gpg against vendored Node.js
+ * release keys; only the verified text is parsed. Throws on fetch failure,
+ * signature failure, missing entry, or mismatch. Resolves to the digest.
+ * `verify` is injectable for tests; `log` receives the signer fingerprint.
  */
-export async function verifyTarball({ tarPath, tarName, version, fetchFn = globalThis.fetch }) {
-  const url = `https://nodejs.org/dist/${version}/SHASUMS256.txt`;
-  let text;
+export async function verifyTarball({ tarPath, tarName, version, fetchFn = globalThis.fetch, verify = verifyClearsigned, log = console.log }) {
+  const url = `https://nodejs.org/dist/${version}/SHASUMS256.txt.asc`;
+  let asc;
   try {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    text = await res.text();
+    asc = await res.text();
   } catch (e) {
     throw new Error(`cannot fetch ${url}: ${e.message}`);
   }
+  const { text, fingerprint } = verify(asc);
+  log(`[sea] SHASUMS256.txt signed by ${fingerprint}`);
   const expected = parseShasums(text, tarName);
   if (!expected) throw new Error(`no SHASUMS256 entry for ${tarName} in ${url}`);
   const actual = await sha256File(tarPath);

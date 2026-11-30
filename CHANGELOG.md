@@ -121,9 +121,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 ### Security
 
 - **SEA build: Node tarball integrity**: the downloaded self-contained Node
-  tarball is verified against nodejs.org `SHASUMS256.txt` (sha256, computed in
-  Node). Fetch failure, missing entry, or mismatch fails the build and deletes
-  the tarball. GPG signature verification is not done.
+  tarball is verified against nodejs.org `SHASUMS256.txt.asc`, a clearsigned
+  file checked with system `gpg` against vendored active Node.js release keys
+  (fingerprint allowlist; signer logged). Only gpg-verified text is parsed,
+  then the tarball sha256 is compared. Missing `gpg`, fetch failure, bad
+  signature, or an unlisted signer fails the build and deletes the tarball.
+  `scripts/refresh-node-release-keys.mjs` updates the keys.
 
 ### Fixed
 
