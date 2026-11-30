@@ -118,8 +118,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 - `src/server.js`, `src/index.js`, `src/commands/snap.js` direct
   `chromium.launch()` call sites migrated to `resolveBrowser(env)`.
 
+### Security
+
+- **SEA build: Node tarball integrity**: the downloaded self-contained Node
+  tarball is verified against nodejs.org `SHASUMS256.txt` (sha256, computed in
+  Node). Fetch failure, missing entry, or mismatch fails the build and deletes
+  the tarball. GPG signature verification is not done.
+
 ### Fixed
 
+- **SEA build: cached-runtime log reason**: a rejected cached Node runtime now
+  logs the real cause (`missing sidecar`, `version mismatch (cached vX, want
+  vY)`, `platform/arch mismatch`, `not runnable`) from the same logic that
+  decides reuse; a missing sidecar no longer reads as a version mismatch.
 - **SEA build runtime cache**: `scripts/sea.mjs` reused `dist/.node-sea-bin` without checking its version, embedding a stale Node. Cache now verified (`--version` probe + version/platform/arch sidecar); mismatch or unrunnable re-downloads. Build logs the embedded runtime.
 
 - **Indefinite hang after `Launching browser`**: only Playwright's process-start

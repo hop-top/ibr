@@ -1,6 +1,6 @@
 import { execSync } from 'child_process';
 import { writeFileSync, readFileSync, copyFileSync, mkdirSync, chmodSync, existsSync, symlinkSync, rmSync } from 'fs';
-import { probeNodeVersion, parseCacheMeta, shouldReuseCachedRuntime } from './sea-runtime.mjs';
+import { probeNodeVersion, parseCacheMeta, shouldReuseCachedRuntime, cacheRejectReason, verifyTarball } from './sea-runtime.mjs';
 
 const platform = process.platform;
 const arch = process.arch;
@@ -11,7 +11,7 @@ mkdirSync('dist', { recursive: true });
  * Detect split build by checking for @rpath in linked libs (otool -L).
  * If split, download the official self-contained binary and cache it.
  */
-function getSeaNodeBin() {
+async function getSeaNodeBin() {
   const current = process.execPath;
   if (platform !== 'darwin') {
     console.log(`[sea] embedding node ${process.version} (system)`);
@@ -30,11 +30,13 @@ function getSeaNodeBin() {
     let meta = null;
     try { meta = parseCacheMeta(readFileSync(metaPath, 'utf8')); } catch (_) {}
     const cachedVersion = probeNodeVersion(cachePath);
-    if (shouldReuseCachedRuntime({ cachedVersion, wanted: version, meta, platform, arch })) {
+    const reuse = { cachedVersion, wanted: version, meta, platform, arch };
+    const reason = cacheRejectReason(reuse);
+    if (shouldReuseCachedRuntime(reuse)) {
       console.log(`[sea] embedding node ${version} (cached)`);
       return cachePath;
     }
-    console.log(`[sea] cached runtime stale (${cachedVersion ?? 'unrunnable'}, want ${version} ${platform}-${arch}); re-downloading`);
+    console.log(`[sea] cached runtime rejected: ${reason}; re-downloading`);
     rmSync(cachePath, { force: true });
     rmSync(metaPath, { force: true });
   }
@@ -47,6 +49,14 @@ function getSeaNodeBin() {
 
   console.log(`[sea] homebrew node is split-build; downloading self-contained ${version}...`);
   execSync(`curl -fsSL "${url}" -o "${tarPath}"`, { stdio: 'inherit' });
+  try {
+    await verifyTarball({ tarPath, tarName, version });
+  } catch (e) {
+    rmSync(tarPath, { force: true });
+    console.error(`[sea] integrity check failed: ${e.message}`);
+    process.exit(1);
+  }
+  console.log(`[sea] sha256 verified (${tarName})`);
   execSync(`tar -xzf "${tarPath}" -C dist/ --strip-components=2 node-${version}-${plat}-${archStr}/bin/node`, { stdio: 'inherit' });
   execSync(`mv dist/node "${cachePath}"`, { stdio: 'inherit' });
   execSync(`rm -f "${tarPath}"`, { stdio: 'inherit' });
@@ -91,7 +101,7 @@ function makeSeaBinary({ name, entry, nodeBin }) {
   console.log(`[${name}] done: ${outBin}`);
 }
 
-const nodeBin = getSeaNodeBin();
+const nodeBin = await getSeaNodeBin();
 makeSeaBinary({ name: 'ibr',        entry: 'dist/ibr-sea.cjs',        nodeBin });
 makeSeaBinary({ name: 'ibr-server', entry: 'dist/ibr-server-sea.cjs', nodeBin });
 
