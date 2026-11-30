@@ -2,7 +2,7 @@ import { spawnSync } from 'child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { parseAllowlist, evaluateGpgStatus, verifyClearsigned } from '../../scripts/sea-gpg.mjs';
 import { parseActiveFingerprints } from '../../scripts/refresh-node-release-keys.mjs';
 
@@ -75,12 +75,13 @@ const hasGpg = spawnSync('gpg', ['--version']).status === 0;
 const skipRealGpg = !hasGpg || process.platform === 'win32';
 
 describe.skipIf(skipRealGpg)('verifyClearsigned (real gpg, ephemeral keys)', () => {
-  // short root: gpg-agent unix socket paths are limited to ~104 chars on macOS
-  const root = mkdtempSync(join('/tmp', 'sgt-'));
+  // Setup lives in beforeAll: a describe body runs at collection time even
+  // when the suite is skipped, so gpg/filesystem work there would still run.
+  let root;
   const homes = [];
   afterAll(() => {
     for (const h of homes) spawnSync('gpgconf', ['--homedir', h, '--kill', 'all']);
-    rmSync(root, { recursive: true, force: true });
+    if (root) rmSync(root, { recursive: true, force: true });
   });
   const gpg = (home, args, input) => spawnSync('gpg', ['--batch', '--homedir', home, ...args], { encoding: 'utf8', input, env: { ...process.env, GNUPGHOME: home } });
 
@@ -95,13 +96,18 @@ describe.skipIf(skipRealGpg)('verifyClearsigned (real gpg, ephemeral keys)', () 
     return { fpr, pub, sign };
   }
 
-  const releaser = makeSigner('releaser');
-  const stranger = makeSigner('stranger');
-  const keysDir = join(root, 'keys');
-  mkdirSync(keysDir);
-  writeFileSync(join(keysDir, `${releaser.fpr}.asc`), releaser.pub);
   const sums = `${'1'.repeat(64)}  node-v1.0.0-darwin-arm64.tar.gz\n`;
-  const opts = { keysDir, allowlist: [releaser.fpr] };
+  let releaser, stranger, keysDir, opts;
+  beforeAll(() => {
+    // short root: gpg-agent unix socket paths are limited to ~104 chars on macOS
+    root = mkdtempSync(join('/tmp', 'sgt-'));
+    releaser = makeSigner('releaser');
+    stranger = makeSigner('stranger');
+    keysDir = join(root, 'keys');
+    mkdirSync(keysDir);
+    writeFileSync(join(keysDir, `${releaser.fpr}.asc`), releaser.pub);
+    opts = { keysDir, allowlist: [releaser.fpr] };
+  }, 60000);
 
   it('accepts good signature, returns verified text + signer', () => {
     const r = verifyClearsigned(releaser.sign(sums), opts);
