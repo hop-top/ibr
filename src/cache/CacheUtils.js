@@ -380,6 +380,169 @@ function resolveSource(node, value) {
   return null;
 }
 
+/** Values this short (after whitespace collapse) are too generic to infer a source for. */
+const MIN_INFER_LEN = 3;
+
+/**
+ * How node `v` yields `value`: 'src' (own text or a kept attribute) or 'text'
+ * (textContent of a node with no own text), else null. Same exact-equality
+ * rules as resolveSource; the split only ranks candidates.
+ */
+function matchTier(node, value) {
+  const want = norm(value);
+  if (!want || !node) return null;
+  const src = resolveSource(node, value);
+  if (!src) return null;
+  return src.attr || node.own ? 'src' : 'text';
+}
+
+/**
+ * Per-element candidate x indexes for `value`: nodes with own text / a kept
+ * attribute equal to it; only when none, text-only wrappers.
+ */
+function candidatesFor(value, candidates) {
+  const src = [];
+  const text = [];
+  for (const [x, node] of candidates) {
+    const t = matchTier(node, value);
+    if (t === 'src') src.push(x); else if (t === 'text') text.push(x);
+  }
+  const out = src.length ? src : text;
+  return out.sort((a, b) => a - b);
+}
+
+/**
+ * Row alignment: `perRecord[i][e]` = candidate xs of element e of record i.
+ * Succeeds when all candidates group, at one xpath depth, into exactly N
+ * same-tag row segments (document order = record order) and record i has
+ * exactly one candidate per element inside group i. Returns xs per record per
+ * element, or null.
+ */
+function alignRows(perRecord, xpaths) {
+  const n = perRecord.length;
+  if (n < 2) return null;
+  const U = [...new Set(perRecord.flat(2))].sort((a, b) => a - b);
+  if (!U.length) return null;
+  const paths = U.map(x => splitXPath(xpaths[x]));
+  const minLen = Math.min(...paths.map(p => p.length));
+  for (let r = 0; r < minLen; r++) {
+    const groups = new Map();
+    U.forEach((x, k) => {
+      const key = paths[k].slice(0, r + 1).join('/');
+      if (!groups.has(key)) groups.set(key, new Set());
+      groups.get(key).add(x);
+    });
+    if (groups.size < n) continue;
+    if (groups.size > n) return null;
+    const keys = [...groups.keys()];
+    if (new Set(keys.map(k => tagOf(k.split('/')[r]))).size !== 1) return null;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const g = groups.get(keys[i]);
+      const picks = [];
+      for (const cs of perRecord[i]) {
+        const inRow = cs.filter(x => g.has(x));
+        if (inRow.length !== 1) return null;
+        picks.push(inRow[0]);
+      }
+      if (new Set(picks).size !== picks.length) return null;
+      out.push(picks);
+    }
+    return out;
+  }
+  return null;
+}
+
+/** Is `x` a usable ref for `value` (integer in range; array of them, one per element, for lists)? */
+function refShapeValid(x, value, count) {
+  const ok = (r) => Number.isInteger(r) && r >= 0 && r < count;
+  return Array.isArray(value)
+    ? Array.isArray(x) && value.length > 0 && x.length === value.length && x.every(ok)
+    : ok(x);
+}
+
+/**
+ * Do any fields lack a usable ref (so inference would run)? Returns the
+ * distinct non-generic values to look for, or [] when nothing to infer.
+ * @returns {string[]} whitespace-collapsed values
+ */
+export function valuesNeedingRefs(items, refs, xpathCount) {
+  const out = new Set();
+  (items || []).forEach((it, i) => {
+    if (!it || typeof it !== 'object' || Array.isArray(it)) return;
+    for (const [f, v] of Object.entries(it)) {
+      if (Array.isArray(v) && v.length === 0) continue;
+      if (refShapeValid(refs?.[i]?.[f], v, xpathCount)) continue;
+      for (const e of (Array.isArray(v) ? v : [v])) {
+        if (e !== null && typeof e !== 'object' && norm(e).length >= MIN_INFER_LEN) out.add(norm(e));
+      }
+    }
+  });
+  return [...out];
+}
+
+/**
+ * Resolve missing/invalid `_x` refs by exact-equality search over live nodes.
+ * Rules (see README): unique candidate, or one-per-row alignment; generic
+ * values and any ambiguity are refused, never guessed.
+ * @returns {{refs: Array, inferred: Array<{record:number, field:string}>,
+ *   blocked: Map<string,string>}} blocked: "record:field" -> skip code
+ */
+function inferRefs(items, refs, xpaths, candidates) {
+  const n = items.length;
+  const outRefs = items.map((it, i) => (it && typeof it === 'object' && !Array.isArray(it)
+    ? { ...(refs?.[i] && typeof refs[i] === 'object' ? refs[i] : {}) } : (refs?.[i] ?? null)));
+  const inferred = [];
+  const blocked = new Map();
+  const validRef = (x, v) => refShapeValid(x, v, xpaths.length);
+  const elemsOf = (v) => (Array.isArray(v) ? v : [v]);
+  const generic = (v) => (v === null || v === undefined || typeof v === 'object'
+    ? true : norm(v).length < MIN_INFER_LEN);
+  const plain = (it) => it && typeof it === 'object' && !Array.isArray(it);
+  const fieldNames = [...new Set(items.filter(plain).flatMap(it => Object.keys(it)))];
+
+  for (const f of fieldNames) {
+    const recs = [];
+    for (let i = 0; i < n; i++) if (plain(items[i]) && f in items[i]) recs.push(i);
+    const need = recs.filter(i => !validRef(outRefs[i][f], items[i][f]) && !(Array.isArray(items[i][f]) && items[i][f].length === 0));
+    if (!need.length) continue;
+    const block = (i, code) => blocked.set(`${i}:${f}`, code);
+    const per = new Map(); // record -> per-element candidates
+    const todo = [];
+    for (const i of need) {
+      const els = elemsOf(items[i][f]);
+      if (els.some(generic)) { block(i, 'ref_ambiguous'); continue; }
+      const cs = els.map(v => candidatesFor(v, candidates));
+      if (cs.some(c => c.length === 0)) { block(i, 'value_not_found'); continue; }
+      per.set(i, cs);
+      todo.push(i);
+    }
+    const assign = (i, xs) => {
+      outRefs[i][f] = Array.isArray(items[i][f]) ? xs : xs[0];
+      inferred.push({ record: i, field: f });
+    };
+    const unique = todo.filter(i => per.get(i).every(c => c.length === 1));
+    const claimed = new Map();
+    for (const i of unique) for (const c of per.get(i)) claimed.set(c[0], (claimed.get(c[0]) || 0) + 1);
+    const clash = (i) => {
+      const xs = per.get(i).map(c => c[0]);
+      return new Set(xs).size !== xs.length || xs.some(x => claimed.get(x) > 1);
+    };
+    const multi = todo.filter(i => !per.get(i).every(c => c.length === 1));
+    let aligned = null;
+    if (multi.length || unique.some(clash)) {
+      const all = recs.map(i => per.get(i) || elemsOf(items[i][f]).map(v => (generic(v) ? [] : candidatesFor(v, candidates))));
+      if (all.every(cs => cs.length && cs.every(c => c.length))) aligned = alignRows(all, xpaths);
+    }
+    for (const i of todo) {
+      if (aligned) { assign(i, aligned[recs.indexOf(i)]); continue; }
+      if (multi.includes(i) || clash(i)) { block(i, 'ref_ambiguous'); continue; }
+      assign(i, per.get(i).map(c => c[0]));
+    }
+  }
+  return { refs: outRefs, inferred, blocked };
+}
+
 /**
  * Human-readable text for a skip record (info/debug log lines).
  * @param {{code:string, field?:string, record?:number, index?:number, xpath?:string, detail?:string}} skip
@@ -401,6 +564,7 @@ export function describeSkip(skip) {
     ref_array_for_scalar: `${where} value is scalar but its ref is an array`,
     ref_count_mismatch: `${where} ref count differs from value count`,
     empty_list: `${where} list value is empty`,
+    ref_ambiguous: `${where} has no usable _x ref and its value matches no single node (generic or ambiguous)`,
     value_not_found: `${where} value not found in node text/attributes${xp}`,
   };
   const msg = msgs[skip.code] || skip.detail || skip.code;
@@ -429,8 +593,12 @@ export function describeSkip(skip) {
  * @param {Array<Object>} [skips] - receives one {code, field?, record?, index?,
  *   xpath?} per reason the map cannot be built (all failing fields, not only
  *   the first). Empty when a map is returned.
+ * @param {{candidates?: Map<number,{own:string,text:string,attrs:Object}>, info?: Object}} [opts]
+ *   candidates: live nodes to search (all indexed x); when given, fields whose
+ *   ref is missing/invalid are inferred by exact value match (unique, or one
+ *   per aligned row). info.inferred receives [{record, field}] on success.
  */
-export function buildExtractMap(items, refs, xpaths, domTree, liveNodes, skips) {
+export function buildExtractMap(items, refs, xpaths, domTree, liveNodes, skips, opts = {}) {
   const found = [];
   const done = (map) => {
     if (Array.isArray(skips)) skips.push(...found);
@@ -438,6 +606,13 @@ export function buildExtractMap(items, refs, xpaths, domTree, liveNodes, skips) 
   };
   if (!Array.isArray(items) || items.length === 0) { found.push({ code: 'no_items' }); return done(null); }
   if (!Array.isArray(xpaths)) { found.push({ code: 'no_xpaths' }); return done(null); }
+  let blocked = new Map();
+  if (opts.candidates && domTree) {
+    const inf = inferRefs(items, refs, xpaths, opts.candidates);
+    refs = inf.refs;
+    blocked = inf.blocked;
+    if (opts.info) opts.info.inferred = inf.inferred;
+  }
   const treeNodes = domTree ? indexTree(domTree) : null;
   const nodes = treeNodes && { get: (x) => liveNodes?.get(x) ?? treeNodes.get(x) };
   const mapped = [];
@@ -467,6 +642,8 @@ export function buildExtractMap(items, refs, xpaths, domTree, liveNodes, skips) 
     for (const f of fields) {
       const value = item[f];
       const x = ref[f];
+      const why = blocked.get(`${i}:${f}`);
+      if (why) { found.push({ code: why, field: f, record: i }); continue; }
       if (Array.isArray(value)) {
         if (x === undefined) { found.push({ code: 'ref_missing', field: f, record: i }); continue; }
         if (!Array.isArray(x)) { found.push({ code: 'ref_not_array', field: f, record: i }); continue; }
@@ -632,5 +809,6 @@ export default {
   createRowTolerantSignature,
   stripExtractRefs,
   buildExtractMap,
+  valuesNeedingRefs,
   describeSkip
 };

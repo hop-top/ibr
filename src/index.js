@@ -488,7 +488,7 @@ function printUsage(stream = process.stdout) {
     '  --raw, --ignore-augmentations   Skip domain-specific augmentations',
     '  --output <path>, -o <path>   Write the extraction to <path> (parent dirs auto-created)',
     '  --output-format json|markdown   Output file format [default: json]',
-    '  --stats-json <path>          Write run stats JSON (tokenUsage, cache, map_created/map_reused/map_family_reused) to <path>; "-" = stdout',
+    '  --stats-json <path>          Write run stats JSON (tokenUsage, cache, map_created/map_reused/map_family_reused/map_refs_inferred) to <path>; "-" = stdout',
     '  --extract-family             Share extract page-maps across URLs of one layout family (/item/123 ~ /item/456); overrides CACHE_EXTRACT_FAMILY',
     '  --no-extract-family          Disable layout families even if CACHE_EXTRACT_FAMILY=1 [default: off]',
     '  CACHE_EXTRACT_FAMILY=1       Enable layout families via env (daemon: set in the daemon env)',

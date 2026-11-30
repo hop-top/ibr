@@ -23,7 +23,7 @@ import { generateAIResponse } from './ai/provider.js';
 import { validateTaskDescription, validateAndParseJSON, createParseErrorMessage, createErrorContext } from './utils/validation.js';
 import { parseTaskDescriptionResponse, parseFindElementsResponse, parseActionInstructionResponse, parseExtractionResponse } from './ai/baml-parser.js';
 import { CacheManager } from './cache/CacheManager.js';
-import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, describeSkip, ATTR_ORDER, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
+import { createDomSignature, isDomCompatible, extractSchema, createStructuralSignature, createRowTolerantSignature, stripExtractRefs, buildExtractMap, valuesNeedingRefs, describeSkip, ATTR_ORDER, extractsMatch, alignToStoredNames, EXTRACT_MAP_VERSION } from './cache/CacheUtils.js';
 import logger from './utils/logger.js';
 import { ObservabilityBuffer } from './observability/ObservabilityBuffer.js';
 import { ProgressFeedback } from './observability/ProgressFeedback.js';
@@ -225,7 +225,7 @@ export class Operations {
         this.cacheStats = { hits: 0, misses: 0, created: 0 };
         // Task-plan (parse) cost, separate from the total in tokenUsage.
         this.planStats = { cached: false, calls: 0, tokens: { prompt: 0, completion: 0, total: 0 } };
-        this.mapStats = { created: 0, reused: 0, familyReused: 0 };
+        this.mapStats = { created: 0, reused: 0, familyReused: 0, refsInferred: 0 };
         // Why a map was not stored / not replayed: [{step, reason}] (stable codes, see README)
         this.mapSkips = [];
 
@@ -296,7 +296,7 @@ export class Operations {
      * { tokenUsage:{prompt,completion,total}, cache:{hits,misses,created},
      *   plan:{cached,calls,tokens:{prompt,completion,total}} (task-parse call;
      *   already included in tokenUsage),
-     *   map_created, map_reused, map_family_reused, map_skipped:[{step,reason}] }.
+     *   map_created, map_reused, map_family_reused, map_refs_inferred, map_skipped:[{step,reason}] }.
      *   Returns a copy. map_family_reused is a subset of map_reused.
      */
     getRunStats() {
@@ -307,6 +307,7 @@ export class Operations {
             map_created: this.mapStats.created,
             map_reused: this.mapStats.reused,
             map_family_reused: this.mapStats.familyReused,
+            map_refs_inferred: this.mapStats.refsInferred,
             map_skipped: this.mapSkips.map(s => ({ ...s }))
         };
     }
@@ -1309,12 +1310,54 @@ export class Operations {
         }
     }
 
+    /**
+     * Live nodes whose own text / kept attribute / textContent equals one of
+     * `wanted` (whitespace-collapsed), keyed by x. Candidate pool for
+     * inferring missing `_x` refs. Null when no live page is usable.
+     */
+    async #findLiveCandidates(wanted, xpaths) {
+        try {
+            if (typeof this.ctx.page?.evaluate !== 'function') throw new Error('page.evaluate unavailable');
+            const rows = await this.ctx.page.evaluate(({ list, names, want }) => {
+                const norm = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+                const set = new Set(want);
+                const out = [];
+                list.forEach((xp, x) => {
+                    const node = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                    if (!node || node.nodeType !== 1) return;
+                    const attrs = {};
+                    for (const a of node.attributes) {
+                        if (names.includes(a.name) || (a.name.startsWith('data-') && a.name !== 'data-ibr-ref')) attrs[a.name] = a.value;
+                    }
+                    const own = Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+                    const text = node.textContent || '';
+                    const hit = set.has(norm(own || text)) || Object.values(attrs).some(v => set.has(norm(v)));
+                    if (hit) out.push([x, { own, text, attrs }]);
+                });
+                return out;
+            }, { list: xpaths, names: [...ATTR_ORDER, ...VALUE_ATTRS], want: wanted });
+            if (!Array.isArray(rows)) throw new Error('live DOM search returned no rows');
+            return new Map(rows);
+        } catch (error) {
+            logger.debug(`extract map ref inference unavailable (step ${this._extractStep ?? 0}): ${error.message}`);
+            return null;
+        }
+    }
+
     /** Store the exact-URL map; returns the schema stored, or null. */
     async #storeExtractMap({ key, sig, sigRows }, items, refs, domTree) {
         const live = await this.#readLiveNodes(refs, this.domSimplifier.xpaths);
         const skips = [];
-        const schema = buildExtractMap(items, refs, this.domSimplifier.xpaths, domTree, live, skips);
+        const xpaths = this.domSimplifier.xpaths;
+        const wanted = valuesNeedingRefs(items, refs, xpaths.length);
+        const candidates = wanted.length ? await this.#findLiveCandidates(wanted, xpaths) : null;
+        const info = {};
+        const schema = buildExtractMap(items, refs, xpaths, domTree, live, skips, { candidates, info });
         if (!schema) { this.#skipStore(skips); return null; }
+        if (info.inferred?.length) {
+            this.mapStats.refsInferred += info.inferred.length;
+            logger.debug(`extract map (step ${this._extractStep ?? 0}): ${info.inferred.length} source ref(s) inferred from live DOM: ${info.inferred.map(r => `${r.field}@${r.record}`).join(', ')}`);
+        }
         const useSig = schema.kind === 'list' ? sigRows : sig;
         if (!useSig) { this.#skipMap('signature_unavailable', 'no structural signature for this page'); return null; }
         await this.cacheManager.set('extract', key, {

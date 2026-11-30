@@ -1313,6 +1313,7 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
   "map_created": 0,
   "map_reused": 0,
   "map_family_reused": 0,
+  "map_refs_inferred": 0,
   "map_skipped": []
 }
 ```
@@ -1326,6 +1327,7 @@ logs are unchanged. Intended for benchmark adapters (cold/warm/repeat-n).
 | `plan.{cached,calls,tokens}` | task-parse LLM call: `cached` true when the plan came from the plan cache (then `calls` 0, tokens 0); `tokens` is the parse call's share of `tokenUsage` (which stays the run total). Plan lookups are not counted in `cache.*` (see [Task Plan Cache](#task-plan-cache)) |
 | `map_created` / `map_reused` | extract page-maps built fresh vs replayed from cache this run (see [Extract Page-Map Cache](#extract-page-map-cache)) |
 | `map_family_reused` | subset of `map_reused`: replays served by a verified layout-family map from another URL (opt-in, see [Layout families](#layout-families-opt-in)) |
+| `map_refs_inferred` | fields whose `_x` ref was missing/invalid and was resolved by [exact value search](#when-the-model-omits-_x) in maps stored this run |
 | `map_skipped` | `[{ "step": 0, "reason": "value_not_found" }]`: one entry per extract step and reason where a map was not stored or not replayed. `step` = 0-based extract ordinal. Codes are stable, see [Why a map was skipped](#why-a-map-was-skipped). Empty on a clean run |
 
 With `--stats-json -`, all logger output is routed to stderr so stdout is the stats JSON alone. Limitation: the interactive wait-for-human prompt still writes to stdout.
@@ -1404,6 +1406,32 @@ attribute source is stored with the field (`{xpath, attr}`; in row templates
 attribute. If a value matches neither text nor any attribute, no map is stored
 for that extract, so every run calls the LLM instead of replaying and failing.
 
+#### When the model omits `_x`
+
+The DOM extract prompt requires `_x` for every field, but models sometimes
+skip it. For each field whose ref is missing or invalid (not an integer, out of
+range, wrong array shape), ibr searches the live DOM for the extracted value
+instead of giving up. Rules, all exact (no fuzzy, partial or case-insensitive
+matching):
+
+- A node matches when its own text (else textContent) or a kept attribute
+  equals the value after whitespace collapse (same sources and order as above).
+  Nodes with own text or a matching attribute win; wrapper nodes matching only
+  through textContent count when nothing else matches.
+- Scalar: exactly one matching node, not claimed by another record's value
+  for that field. List-valued field: each element resolves the same way, to
+  distinct nodes.
+- Several matches on a list page: accepted only when all candidates group into
+  exactly one same-tag row per record, in record order, with exactly one match
+  per value inside its record's row.
+- Empty values and values under 3 characters are always ambiguous. Anything
+  else ambiguous skips with `ref_ambiguous`; no match is `value_not_found`.
+- Fields that do carry a valid ref keep it (mixed output is fine). A valid ref
+  pointing at the wrong node is still `value_not_found`; it is not re-guessed.
+
+Inferred fields are logged at debug and counted in `map_refs_inferred`. The
+stored map replays like any other, and strict replay still guards correctness.
+
 #### Why a map was skipped
 
 Whenever a map is not stored or not replayed, ibr logs one info line per reason,
@@ -1418,6 +1446,7 @@ the lines go to stderr. A plain first run (no stored map yet) is not a skip.
 | `no_items` | the extraction returned no records |
 | `ref_missing` | record has no `_x`, or a field has no ref |
 | `ref_not_integer` / `ref_out_of_range` | ref is not an integer / not a valid x index |
+| `ref_ambiguous` | ref missing/invalid and the value cannot be pinned to one node: generic (empty or under 3 chars), several nodes match, or no consistent one-per-row alignment |
 | `ref_not_array` / `ref_array_for_scalar` / `ref_count_mismatch` / `empty_list` | list-field ref shape wrong: array value needs an array ref of equal length; scalar needs a single integer; empty arrays cannot be mapped |
 | `value_not_found` | value matches neither the node's text nor any attribute |
 | `signature_unavailable` | no structural signature for the page |
