@@ -67,10 +67,16 @@ describe('parseActiveFingerprints', () => {
 });
 
 const hasGpg = spawnSync('gpg', ['--version']).status === 0;
+// The signature check only runs on the darwin download path (scripts/sea.mjs
+// returns early on other platforms), so real-gpg tests don't run on win32.
+// There, the gpg on PATH is typically the MSYS build from Git for Windows,
+// which treats native C:\ paths as relative POSIX paths and can't use a
+// native temp GNUPGHOME.
+const skipRealGpg = !hasGpg || process.platform === 'win32';
 
-describe.skipIf(!hasGpg)('verifyClearsigned (real gpg, ephemeral keys)', () => {
+describe.skipIf(skipRealGpg)('verifyClearsigned (real gpg, ephemeral keys)', () => {
   // short root: gpg-agent unix socket paths are limited to ~104 chars on macOS
-  const root = mkdtempSync(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'sgt-'));
+  const root = mkdtempSync(join('/tmp', 'sgt-'));
   const homes = [];
   afterAll(() => {
     for (const h of homes) spawnSync('gpgconf', ['--homedir', h, '--kill', 'all']);
