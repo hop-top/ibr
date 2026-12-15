@@ -188,6 +188,8 @@ describe('dispatch — cdp-server connect-only (BROWSER_CDP_URL)', () => {
     expect(resolved.kind).toBe('cdp-server');
     expect(resolved.source).toBe('cdp-url');
     expect(resolved.wsEndpoint).toBe('ws://127.0.0.1:9222');
+    // A bare CDP endpoint is not known to be a lightpanda.
+    expect(resolved.channel).toBe('cdp');
   });
 
   it('LIGHTPANDA_WS alone emits deprecation event and connects', async () => {
@@ -211,6 +213,7 @@ describe('dispatch — cdp-server connect-only (BROWSER_CDP_URL)', () => {
       env: 'LIGHTPANDA_WS',
       use: 'BROWSER_CDP_URL',
     });
+    expect(evts.find((e) => e.event === 'browser.resolved').channel).toBe('cdp');
   });
 
   it('BROWSER_CDP_URL wins over LIGHTPANDA_WS, no deprecation emitted', async () => {

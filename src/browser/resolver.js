@@ -79,7 +79,7 @@ function stepCdpUrl(env) {
       source: 'cdp-url',
       version: null,
       wsEndpoint: cdpUrl,
-      channel: 'lightpanda',
+      channel: 'cdp', // any CDP browser: nothing says which
     };
   }
   const legacy = env.LIGHTPANDA_WS;
@@ -90,7 +90,7 @@ function stepCdpUrl(env) {
       source: 'cdp-url',
       version: null,
       wsEndpoint: legacy,
-      channel: 'lightpanda',
+      channel: 'cdp',
     };
   }
   return null;
