@@ -12,8 +12,8 @@
  *      center (bbox.x + width/2, bbox.y + height/2).
  *  (c) extract-from-image: model reply lands in ops.extracts (verdict
  *      handling unaffected — same sink as text extract).
- *  (d) unknown label {mark:"@e99"} not in markMap -> treated as a visual-find
- *      failure (no matching elements, no crash).
+ *  (d) unknown label {mark:"@e99"} not in markMap -> a visual acting miss:
+ *      one re-ask on a fresh capture, one heal, then ELEMENT_NOT_FOUND.
  *  (e) --mode visual + --annotate, ELEMENT path: the marked screenshot
  *      buffer VisualRepresenter already captured is written to disk as the
  *      annotate artifact (fs.promises.writeFile) and recorded via
@@ -65,6 +65,7 @@ import { wsmAdapter } from '../../src/services/WsmAdapter.js';
 import { streamer } from '../../src/observability/NdjsonStreamer.js';
 import { promises as fsPromises } from 'fs';
 import { Operations } from '../../src/Operations.js';
+import { HealingService } from '../../src/services/HealingService.js';
 
 // ── stubs ────────────────────────────────────────────────────────────────
 
@@ -255,31 +256,61 @@ describe('Operations --mode visual (explicit)', () => {
         });
     });
 
-    describe('(d) unknown label not in markMap -> visual-find failure, no crash', () => {
-        it('does not throw uncaught and does not click anything', async () => {
+    describe('(d) unknown label not in markMap -> visual acting miss re-asks, heals, then fails loudly', () => {
+        const setup = () => {
             const targetLocator = makeLocator();
             page.locator.mockReturnValue(targetLocator);
-
             mockRepresent.mockResolvedValue({
                 image: IMAGE_BUFFER,
                 mime: 'image/png',
                 markMap: elementMarkMap('@e2', targetLocator),
                 strategy: 'elements',
             });
+            return targetLocator;
+        };
+        const missTask = { ...TASK, instructions: [{ name: 'click', prompt: 'something not on screen' }] };
 
-            generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e99' }])));
+        it('never skips silently: one re-ask, one heal, then ELEMENT_NOT_FOUND; nothing clicked', async () => {
+            const targetLocator = setup();
+            generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ mark: '@e99' }])));
+            const healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
 
-            const ops = new Operations(makeCtx(page), { mode: 'visual' });
-            // Unresolvable mark -> treated as no matching element: action step
-            // skips (mirrors "no matching elements found" text-mode behavior),
-            // it must not crash the whole run with an uncaught exception.
-            await ops.executeTask({
-                ...TASK,
-                instructions: [{ name: 'click', prompt: 'something not on screen' }],
-            });
+            const err = await new Operations(makeCtx(page), { mode: 'visual' }).executeTask(missTask).catch((e) => e);
 
+            expect(err.code).toBe('ELEMENT_NOT_FOUND');
+            expect(generateAIResponse).toHaveBeenCalledTimes(2); // first find + the single re-ask
+            expect(healSpy).toHaveBeenCalledTimes(1);
             expect(targetLocator.click).not.toHaveBeenCalled();
             expect(page.mouse.click).not.toHaveBeenCalled();
+            healSpy.mockRestore();
+        });
+
+        it('acts when the re-ask on a fresh capture resolves a mark', async () => {
+            const targetLocator = setup();
+            generateAIResponse
+                .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e99' }])))
+                .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e2' }])));
+            const healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+
+            await new Operations(makeCtx(page), { mode: 'visual' }).executeTask(missTask);
+
+            expect(targetLocator.click).toHaveBeenCalledTimes(1);
+            expect(healSpy).not.toHaveBeenCalled();
+            healSpy.mockRestore();
+        });
+
+        it('a healing relocate after the re-ask also fails to find acts on the relocated element', async () => {
+            setup();
+            generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ mark: '@e99' }])));
+            const relocated = makeLocator();
+            page.getByRole = vi.fn().mockReturnValue(relocated);
+            const healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal')
+                .mockResolvedValue({ action: 'relocate', descriptor: { role: 'button', name: 'Elsewhere' }, locator: relocated });
+
+            await new Operations(makeCtx(page), { mode: 'visual' }).executeTask(missTask);
+
+            expect(relocated.click).toHaveBeenCalledTimes(1);
+            healSpy.mockRestore();
         });
     });
 
