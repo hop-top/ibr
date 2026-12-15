@@ -78,8 +78,8 @@ function makeLocator({ clickFails = false } = {}) {
         type: vi.fn().mockResolvedValue(undefined),
         press: vi.fn().mockResolvedValue(undefined),
         count: vi.fn().mockResolvedValue(1),
-        isVisible: vi.fn().mockResolvedValue(false),
-        isEnabled: vi.fn().mockResolvedValue(false),
+        isVisible: vi.fn().mockResolvedValue(true),
+        isEnabled: vi.fn().mockResolvedValue(true),
         ariaSnapshot: vi.fn().mockResolvedValue('- button "Submit"'),
     };
 }

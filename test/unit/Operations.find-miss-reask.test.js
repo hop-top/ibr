@@ -70,8 +70,9 @@ function makeLocator(count, { clickFails = false } = {}) {
         fill: vi.fn().mockResolvedValue(undefined),
         type: vi.fn().mockResolvedValue(undefined),
         press: vi.fn().mockResolvedValue(undefined),
-        isVisible: vi.fn().mockResolvedValue(false),
-        isEnabled: vi.fn().mockResolvedValue(false),
+        isVisible: vi.fn().mockResolvedValue(true),
+        isEnabled: vi.fn().mockResolvedValue(true),
+        isEditable: vi.fn().mockResolvedValue(true),
     };
     // Settle wait on a zero-match locator: nothing attaches.
     loc.first = vi.fn().mockReturnValue({

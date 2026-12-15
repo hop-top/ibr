@@ -37,6 +37,7 @@ import { infraManager } from './browser/resolvers/InfraManager.js';
 import { noteIsolatedRuleScripts } from './browser/rule-script-notice.js';
 import { CliError, ensureCliError } from './utils/cliErrors.js';
 import { createRequire } from 'module';
+import { waitActionable, narrowToActionable, firstActionable, describeCandidates, exactNameLocator } from './utils/actionable.js';
 import crypto from 'crypto';
 import { collectHead } from './utils/headMetadata.js';
 import { assertSecretsAvailable, substituteSecrets, findSecretNames, createSecretScope, redact, redactDeep, scrubError } from './utils/secrets.js';
@@ -416,7 +417,7 @@ export class Operations {
      * → finds row containing "jad+rami@ideacrafters.com"
      * → scopes getByRole('link', { name: 'delete' }) to that row
      */
-    async #scopeByPromptContext(descriptor, prompt) {
+    async #scopeByPromptContext(descriptor, prompt, actionType) {
         // Extract potential scoping text: email addresses, quoted
         // strings, or text after "next to" / "near" / "for" / "of"
         const patterns = [
@@ -444,10 +445,12 @@ export class Operations {
         for (const ancestor of ancestors) {
             // [1] = nearest ancestor of this type (not the outermost)
             const parent = textLocator.locator(`xpath=ancestor::${ancestor}[1]`);
-            const scoped = parent.getByRole(role, { name }).first();
             try {
-                const count = await scoped.count();
-                if (count > 0) return scoped;
+                const all = parent.getByRole(role, { name });
+                const count = await all.count();
+                // Only a usable match counts; never an unfiltered .first().
+                const scoped = count > 0 ? await firstActionable(all, count, actionType) : null;
+                if (scoped) return scoped;
             } catch {
                 continue;
             }
@@ -457,10 +460,11 @@ export class Operations {
         let walker = textLocator;
         for (let i = 0; i < 6; i++) {
             walker = walker.locator('..');
-            const scoped = walker.getByRole(role, { name }).first();
             try {
-                const count = await scoped.count();
-                if (count > 0) return scoped;
+                const all = walker.getByRole(role, { name });
+                const count = await all.count();
+                const scoped = count > 0 ? await firstActionable(all, count, actionType) : null;
+                if (scoped) return scoped;
             } catch {
                 continue;
             }
@@ -1695,20 +1699,19 @@ export class Operations {
                     ({ action, isAria, descriptor, locator, locatorDesc } = found);
                 }
 
-                try {
-                    // Strict mode pre-check: if locator resolves to
-                    // multiple elements, scope using prompt context
-                    // before attempting scroll or action.
-                    const count = await locator.count();
-                    if (count > 1 && instruction.prompt) {
-                        const scoped = await this.#scopeByPromptContext(descriptor, instruction.prompt);
-                        if (scoped) {
-                            logger.info(`${context}: Multiple matches (${count}), scoped to prompt context`);
-                            locator = scoped;
-                            locatorDesc = `scoped(${JSON.stringify(descriptor)})`;
-                        }
+                // Ambiguous target (count > 1): exact accessible name first,
+                // then prompt scope, then the single usable candidate, then a
+                // re-ask listing the candidates, then healing relocate. Never
+                // acts on a multi-match locator (strict-mode violation).
+                if (!action.visual) {
+                    const resolved = await this.#resolveAmbiguous(context, instruction, action, descriptor, locator, locatorDesc, isAria);
+                    if (resolved) {
+                        ({ action, isAria, descriptor, locator, locatorDesc } = resolved);
+                        if (resolved.relocation) relocation = resolved.relocation;
                     }
+                }
 
+                try {
                     const actionType = action.type?.toLowerCase();
                     const performAction = async () => {
                         switch (actionType) {
@@ -1747,6 +1750,10 @@ export class Operations {
                         // Scroll inside the recovery try: a stale locator
                         // times out here first, and that failure needs the
                         // same escalation/healing as a failed action.
+                        // Never act on a hidden, disabled, read-only or inert
+                        // target (any mode): an unusable target is a failure
+                        // that enters healing, not a silent no-op.
+                        if (ACTING_TYPES.has(actionType)) await waitActionable(locator, actionType);
                         logger.debug(`Scrolling element into view`, { locator: locatorDesc });
                         await locator.scrollIntoViewIfNeeded();
                         await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
@@ -1934,6 +1941,14 @@ export class Operations {
                     // Secret errors keep their own code and message: "element
                     // hidden or disabled" would mislead.
                     if (typeof actionError?.code === 'string' && actionError.code.startsWith('SECRET_')) throw actionError;
+                    if (/strict mode violation/i.test(actionError?.message ?? '')) {
+                        throw new CliError(
+                            'ELEMENT_AMBIGUOUS',
+                            `Element ${locatorDesc} matched several elements and none could be chosen. ` +
+                            `Run "ibr snap <url> -i" to inspect the page, then retry with a more specific prompt.`,
+                            { step: this.executionIndex, action: action.type?.toLowerCase() || instruction.name }
+                        );
+                    }
                     throw new CliError(
                         'RUNTIME_ERROR',
                         `Failed to execute "${action.type}" action on element ${locatorDesc}: ${actionError.message}. ` +
@@ -2041,6 +2056,85 @@ export class Operations {
     }
 
     /**
+     * Resolve a multi-match target to exactly one element, or return null
+     * when the locator is not ambiguous (count <= 1) or counting fails.
+     * Order: exact accessible name, prompt scope, the single usable
+     * candidate, one model re-ask listing the candidates, healing relocate.
+     * @throws {CliError} ELEMENT_AMBIGUOUS when nothing resolves it
+     */
+    async #resolveAmbiguous(context, instruction, action, descriptor, locator, locatorDesc, isAria) {
+        let count;
+        try { count = await locator.count(); } catch { return null; }
+        if (count <= 1) return null;
+
+        const kind = String(action.type ?? instruction.name).toLowerCase();
+        const pick = (loc, desc, why) => {
+            logger.info(`${context}: Multiple matches (${count}), ${why}`);
+            return { action, isAria, descriptor, locator: loc, locatorDesc: desc };
+        };
+
+        const exact = await exactNameLocator(this.ctx.page, descriptor);
+        if (exact) {
+            const n = await exact.count();
+            if (n === 1) return pick(exact, `exact(${JSON.stringify(descriptor)})`, 'exact accessible name');
+            if (n > 1) { locator = exact; count = n; }
+        }
+        if (instruction.prompt) {
+            const scoped = await this.#scopeByPromptContext(descriptor, instruction.prompt, kind);
+            if (scoped) return pick(scoped, `scoped(${JSON.stringify(descriptor)})`, 'scoped to prompt context');
+        }
+        const narrowed = await narrowToActionable(locator, count, kind);
+        if (narrowed) return pick(narrowed, `narrowed(${JSON.stringify(descriptor)})`, 'narrowed to the one usable candidate');
+
+        // Re-ask once with the candidates listed.
+        const list = await describeCandidates(locator, count, kind);
+        const note = redact(`Note: the element chosen previously, ${locatorDesc}, matched ${count} elements:\n${list}\n` +
+            `Choose the element that fulfils the instruction, with a descriptor that matches exactly ONE usable element.`);
+        const { action: reAction, isAria: reAria } = await this.#resolveTextAction(instruction, context, { note, useCache: false });
+        const reDescriptor = reAction?.elements?.[0];
+        if (reDescriptor) {
+            const { locator: reLoc, locatorDesc: reDesc } = this.#locatorForDescriptor(reDescriptor, reAria);
+            const n = reLoc ? await this.#settledCount(reLoc) : 0;
+            let one = n === 1 ? reLoc : null;
+            if (!one && n > 1) one = await narrowToActionable(reLoc, n, kind);
+            if (one) {
+                return {
+                    action: reAction, isAria: reAria, descriptor: reDescriptor, locator: one, locatorDesc: reDesc,
+                    relocation: { from: locatorDesc, to: reDesc, via: 'reask' },
+                };
+            }
+        }
+
+        const ambiguous = new CliError(
+            'ELEMENT_AMBIGUOUS',
+            `Element ${locatorDesc} matched ${count} elements and none could be chosen. ` +
+            `Run "ibr snap <url> -i" to inspect the page, then retry with a more specific prompt.`,
+            { step: this.executionIndex, action: kind }
+        );
+        if (!this.ignoreAugmentations) {
+            const fix = await this.#healCall(instruction, locator, ambiguous);
+            if (fix?.action === 'relocate' && fix.locator) {
+                const to = JSON.stringify(fix.descriptor);
+                return {
+                    action, isAria, descriptor: fix.descriptor, locator: fix.locator, locatorDesc: to,
+                    relocation: { from: locatorDesc, to, via: 'healing' },
+                };
+            }
+        }
+        throw ambiguous;
+    }
+
+    /** attemptHeal, passing the cached visual frame when one exists. */
+    async #healCall(instruction, locator, error) {
+        const visual = this._visualRepresentation;
+        return visual
+            ? await this.healingService.attemptHeal(this.ctx.page, instruction, locator, error, {
+                image: visual.image, mime: visual.mime, markMap: visual.markMap,
+            })
+            : await this.healingService.attemptHeal(this.ctx.page, instruction, locator, error);
+    }
+
+    /**
      * The planned target matched nothing: re-ask the action model ONCE with
      * a fresh snapshot and a note naming the stale descriptor. Accept the
      * answer only when it matches exactly one element (or is scoped to one
@@ -2067,7 +2161,7 @@ export class Operations {
             reDesc = locatorDesc;
             const count = locator ? await this.#settledCount(locator) : 0;
             if (count > 1 && instruction.prompt) {
-                const scoped = await this.#scopeByPromptContext(reDescriptor, instruction.prompt);
+                const scoped = await this.#scopeByPromptContext(reDescriptor, instruction.prompt, String(reAction?.type ?? instruction.name).toLowerCase());
                 if (scoped) {
                     return { action: reAction, isAria, descriptor: reDescriptor, locator: scoped, locatorDesc: `scoped(${JSON.stringify(reDescriptor)})`, via: 'reask' };
                 }
