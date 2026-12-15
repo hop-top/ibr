@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head><title>Dialog modal</title></head>
+<body>
+  <!-- A form behind an open modal <dialog>: the page does not mark it [inert]. -->
+  <input id="email" type="text" aria-label="Email"
+         oninput="document.title = 'behind:' + this.value; outcome(document.title);">
+  <dialog id="d">
+    <p>Cookies?</p>
+    <button id="ok" onclick="document.getElementById('d').close(); outcome('closed');">OK</button>
+  </dialog>
+  <script>
+    function outcome(v) { fetch('/outcome.html?v=' + encodeURIComponent(v), { keepalive: true }).catch(function () {}); }
+    document.getElementById('d').showModal();
+  </script>
+</body>
+</html>

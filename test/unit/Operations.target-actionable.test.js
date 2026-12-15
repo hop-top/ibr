@@ -62,6 +62,7 @@ function makeEl({ visible = true, enabled = true, editable = true, inert = false
         isEditable: vi.fn().mockResolvedValue(editable),
         evaluate: vi.fn().mockImplementation(async (fn) => {
             const probe = fn.toString();
+            if (probe.includes(':modal')) return false;
             return probe.includes('inert') ? inert : { tag: 'input' };
         }),
         scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
@@ -574,5 +575,74 @@ describe('Operations: narrowing an ambiguous target is reported', () => {
         await run(makePage()).catch(() => {});
 
         expect(relocatedSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('Operations: a fill the page swallowed is a failure', () => {
+    let healSpy;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        process.env.IBR_ACTIONABLE_TIMEOUT_MS = '50';
+        generateAIResponse.mockReset();
+        healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+    });
+    afterEach(() => {
+        healSpy.mockRestore();
+        delete process.env.IBR_ACTIONABLE_TIMEOUT_MS;
+    });
+
+    const fillWith = (echo, value = 'hello world') => {
+        const el = makeEl();
+        el.inputValue = vi.fn().mockResolvedValue(echo);
+        resolveElement.mockReturnValue(el);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Q' }, value));
+        return el;
+    };
+
+    it('an empty field after fill enters healing and fails, without echoing either value', async () => {
+        fillWith('');
+        const err = await run(makePage()).catch((e) => e);
+        expect(err).toBeInstanceOf(Error);
+        expect(healSpy).toHaveBeenCalledTimes(1);
+        expect(err.message).not.toContain('hello world');
+        expect(err.message).toMatch(/fill did not take/);
+    });
+
+    it('a matching field passes', async () => {
+        fillWith('hello world');
+        await expect(run(makePage())).resolves.toBeUndefined();
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('a masked or truncated echo still passes', async () => {
+        fillWith('(555) 123-4567', '5551234567');
+        await expect(run(makePage())).resolves.toBeUndefined();
+        generateAIResponse.mockReset();
+        fillWith('hello wo', 'hello world');
+        await expect(run(makePage())).resolves.toBeUndefined();
+    });
+
+    it('a field that is not an input (no value to read) is not judged', async () => {
+        const el = makeEl();
+        el.inputValue = vi.fn().mockRejectedValue(new Error('Node is not an <input>'));
+        resolveElement.mockReturnValue(el);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Q' }));
+        await expect(run(makePage())).resolves.toBeUndefined();
+    });
+
+    it('a secret fill that did not take fails without leaking the secret', async () => {
+        process.env.IBR_SECRET_PW = 'S3cretValue!x';
+        try {
+            const el = fillWith('', '{{secret:PW}}');
+            const ops = new Operations({ aiProvider: { modelInstance: {} }, page: makePage() }, { mode: 'aria', secretEnv: true });
+            ops.secretEnv = true;
+            const err = await ops.executeTask({ url: 'https://example.com/', instructions: [{ name: 'fill', prompt: 'enter {{secret:PW}} in the field' }] }).catch((e) => e);
+            expect(err).toBeInstanceOf(Error);
+            expect(String(err.message)).not.toContain('S3cretValue');
+            expect(String(err.message)).toMatch(/fill did not take/);
+            expect(el.fill).toHaveBeenCalledTimes(1);
+        } finally {
+            delete process.env.IBR_SECRET_PW;
+        }
     });
 });

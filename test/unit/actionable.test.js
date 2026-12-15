@@ -23,7 +23,11 @@ function loc(s = {}) {
             if (l.s.editableThrows) throw new Error('Error: Element is not an <input>, <textarea>, <select> or [contenteditable]');
             return l.s.editable;
         }),
-        evaluate: vi.fn(async (fn) => (fn.toString().includes('inert') ? l.s.inert : { tag: 'div' })),
+        evaluate: vi.fn(async (fn) => {
+            const src = fn.toString();
+            if (src.includes(':modal')) return !!l.s.outsideModal;
+            return src.includes('inert') ? l.s.inert : { tag: 'div' };
+        }),
     };
     return l;
 }
@@ -79,6 +83,14 @@ describe('waitActionable budget', () => {
         setTimeout(() => { b.s.enabled = true; b.s.editable = true; }, 5000);
         const r = await settle(waitActionable(b, 'fill').then(() => 'ok'), 6000);
         expect(r.out).toBe('ok');
+    });
+});
+
+describe('open modal', () => {
+    it('a target outside an open modal is a hard "not actionable" state', async () => {
+        const behind = loc({ outsideModal: true });
+        expect(await actionableState(behind, 'fill')).toMatchObject({ ok: false, hard: true, reasons: ['outside the open modal'] });
+        expect(await actionableState(loc(), 'fill')).toMatchObject({ ok: true });
     });
 });
 

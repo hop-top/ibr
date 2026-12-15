@@ -32,7 +32,7 @@ async function probe(check) {
 
 /**
  * Bounded actionability probe of ONE element: visible, enabled, not inside
- * an [inert] subtree, and editable for fill. A check the locator does not
+ * an [inert] subtree or outside an open modal, and editable for fill. A check the locator does not
  * offer, or that errors (other than timing out), is skipped as unknown;
  * this never throws.
  * `hard` marks states that waiting rarely changes (inert, read-only fill).
@@ -60,6 +60,17 @@ export async function actionableState(locator, actionType) {
     if (typeof locator.evaluate === 'function'
         && await probe((o) => locator.evaluate((el) => !!el.closest('[inert]'), undefined, o)) === true) {
         reasons.push('inert');
+        hard = true;
+    }
+    // An open modal (<dialog>.showModal(), fullscreen) makes everything
+    // outside it unreachable; the page does not mark that as [inert].
+    if (typeof locator.evaluate === 'function'
+        && await probe((o) => locator.evaluate((el) => {
+            let modal = null;
+            try { modal = [...document.querySelectorAll(':modal')].pop() ?? null; } catch { return false; }
+            return !!modal && !modal.contains(el);
+        }, undefined, o)) === true) {
+        reasons.push('outside the open modal');
         hard = true;
     }
     return { ok: reasons.length === 0, hard, reasons };
