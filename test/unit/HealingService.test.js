@@ -35,7 +35,8 @@ function makePage({ url = 'https://example.com' } = {}) {
   return {
     url: vi.fn().mockReturnValue(url),
     content: vi.fn().mockResolvedValue('<html><body><button id="target">Click me</button></body></html>'),
-    evaluate: vi.fn().mockResolvedValue(undefined),
+    // One element removed by the hypothesised rule (a rule matching nothing removes 0).
+    evaluate: vi.fn().mockResolvedValue(1),
   };
 }
 
@@ -288,6 +289,60 @@ describe('HealingService', () => {
       expect(page.evaluate).toHaveBeenCalled();
       expect(target.isVisible).toHaveBeenCalled();
       expect(page.getByRole).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a removal rule that matches nothing is never a fix', () => {
+    const rule = { id: 'noop-1', urlPattern: 'example\\.com', domMutations: { remove: ['.not-on-page'] } };
+    const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
+
+    it('scores 0 and persists nothing even when the target is already usable', async () => {
+      generateAIResponse.mockResolvedValue({
+        content: JSON.stringify(rule),
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      });
+      const service = new HealingService(mockOps);
+      await service.init();
+      const record = vi.spyOn(service.learningsStore, 'recordSuccess');
+      const page = makePage();
+      page.evaluate = vi.fn().mockResolvedValue(0); // selectors matched 0 elements
+
+      const fix = await service.attemptHeal(page, { prompt: 'click' }, makeLocator(true), new Error('x'));
+
+      expect(fix).toBeNull();
+      expect(record).not.toHaveBeenCalled();
+      const scorer = Session.mock.calls.at(-1)[2];
+      const reward = await scorer.score(JSON.stringify(rule), {});
+      expect(reward.score).toBe(0);
+    });
+
+    it('scores 0 for a removal when the target stays inert (same gate as the action)', async () => {
+      generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+      const service = new HealingService(mockOps);
+      await service.init();
+      const record = vi.spyOn(service.learningsStore, 'recordSuccess');
+      const target = makeLocator(true);
+      target.evaluate = vi.fn().mockResolvedValue(true); // closest('[inert]')
+      const page = makePage(); // one element removed
+
+      const fix = await service.attemptHeal(page, { name: 'fill', prompt: 'fill' }, target, new Error('x'));
+
+      expect(fix).toBeNull();
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('rejects a no-op rule on the outcome-verified path too', async () => {
+      const scorer = (await (async () => {
+        generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+        const service = new HealingService(mockOps);
+        await service.init();
+        const page = makePage();
+        page.evaluate = vi.fn().mockResolvedValue(0);
+        await service.attemptHeal(page, { prompt: 'wait' }, null, new Error('x'), null, { verify: async () => true });
+        return Session.mock.calls.at(-1)[2];
+      })());
+      const reward = await scorer.score(JSON.stringify(rule), {});
+      expect(reward.score).toBe(0);
     });
   });
 

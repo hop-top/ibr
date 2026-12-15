@@ -38,6 +38,7 @@ import { generateAIResponse } from '../../src/ai/provider.js';
 import { CacheManager } from '../../src/cache/CacheManager.js';
 import { resolveElement, selectMode } from '../../src/utils/ariaSimplifier.js';
 import { HealingService } from '../../src/services/HealingService.js';
+import { augmentationEngine } from '../../src/services/AugmentationEngine.js';
 import { Operations } from '../../src/Operations.js';
 
 CacheManager.mockImplementation(function () { return ({
@@ -352,5 +353,127 @@ describe('Operations: visibility guard covers --mode dom', () => {
         selectMode.mockReturnValue({ mode: 'aria', reason: 'test' });
         healSpy.mockRestore();
         delete process.env.IBR_ACTIONABLE_TIMEOUT_MS;
+    });
+});
+
+describe('Operations: the gate also guards the retry after a heal', () => {
+    let page;
+    let healSpy;
+    let upsert;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        process.env.IBR_ACTIONABLE_TIMEOUT_MS = '50';
+        generateAIResponse.mockReset();
+        page = makePage();
+        healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal');
+        upsert = vi.spyOn(augmentationEngine, 'upsertRule').mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+        healSpy.mockRestore();
+        upsert.mockRestore();
+        delete process.env.IBR_ACTIONABLE_TIMEOUT_MS;
+    });
+
+    const removalRule = { id: 'remove-overlay', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+
+    it('never fills an inert single match after a removal heal, and persists no rule', async () => {
+        const el = makeEl({ inert: true });
+        resolveElement.mockReturnValue(el);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Email' }));
+        healSpy.mockResolvedValue(removalRule);
+
+        const err = await run(page).catch((e) => e);
+
+        expect(err).toBeInstanceOf(Error);
+        expect(healSpy).toHaveBeenCalledTimes(1);
+        expect(el.fill).not.toHaveBeenCalled();
+        expect(upsert).not.toHaveBeenCalled();
+    });
+
+    it('fills after a removal heal that really made the target usable, then persists the rule', async () => {
+        const el = makeEl({ visible: false });
+        resolveElement.mockReturnValue(el);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Email' }));
+        healSpy.mockImplementation(async () => { el.isVisible.mockResolvedValue(true); return removalRule; });
+
+        await expect(run(page)).resolves.toBeUndefined();
+
+        expect(el.fill).toHaveBeenCalledTimes(1);
+        expect(upsert).toHaveBeenCalledWith(removalRule);
+    });
+
+    it('never fills a read-only relocated target', async () => {
+        const stale = makeEl({ visible: false });
+        const ro = makeEl({ editable: false });
+        resolveElement.mockReturnValue(stale);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Email' }));
+        healSpy.mockResolvedValue({ action: 'relocate', descriptor: { role: 'textbox', name: 'Other' }, locator: ro });
+
+        const err = await run(page).catch((e) => e);
+
+        expect(err).toBeInstanceOf(Error);
+        expect(ro.fill).not.toHaveBeenCalled();
+    });
+});
+
+describe('Operations: key-driven widget (focusable, not editable)', () => {
+    let page;
+    let healSpy;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        process.env.IBR_ACTIONABLE_TIMEOUT_MS = '50';
+        generateAIResponse.mockReset();
+        page = makePage();
+        healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+    });
+
+    afterEach(() => {
+        healSpy.mockRestore();
+        delete process.env.IBR_ACTIONABLE_TIMEOUT_MS;
+    });
+
+    const NOT_INPUT = () => Promise.reject(new Error('Element is not an <input>, <textarea>, <select> or [contenteditable]'));
+    const widget = (opts) => {
+        const w = makeEl(opts);
+        w.isEditable = vi.fn(NOT_INPUT);
+        return w;
+    };
+    const typeOn = (d) => aiResp(JSON.stringify({ elements: [d], type: 'type', value: 'abc' }));
+    const typeTask = { url: 'https://example.com/', instructions: [{ name: 'type', prompt: 'type abc into the widget' }] };
+
+    it('types into a single <div tabindex=0> widget', async () => {
+        const w = widget();
+        resolveElement.mockReturnValue(w);
+        generateAIResponse.mockResolvedValueOnce(typeOn({ role: 'application', name: 'Pad' }));
+
+        await expect(run(page, typeTask)).resolves.toBeUndefined();
+
+        expect(w.type).toHaveBeenCalledTimes(1);
+        expect(w.isEditable).not.toHaveBeenCalled();
+    });
+
+    it('ambiguous key-driven widgets narrow to the usable one without throwing', async () => {
+        const [hidden, usable] = [widget({ visible: false }), widget()];
+        resolveElement.mockReturnValue(makeMulti([hidden, usable]));
+        generateAIResponse.mockResolvedValueOnce(typeOn({ role: 'application' }));
+
+        await expect(run(page, typeTask)).resolves.toBeUndefined();
+
+        expect(usable.type).toHaveBeenCalledTimes(1);
+        expect(hidden.type).not.toHaveBeenCalled();
+    });
+
+    it('ambiguous widgets all unusable reach the re-ask and ELEMENT_AMBIGUOUS, not a raw error', async () => {
+        const [a, b] = [widget({ visible: false }), widget({ visible: false })];
+        resolveElement.mockReturnValue(makeMulti([a, b]));
+        generateAIResponse.mockResolvedValue(typeOn({ role: 'application' }));
+
+        const err = await run(page, typeTask).catch((e) => e);
+
+        expect(err.code).toBe('ELEMENT_AMBIGUOUS');
+        expect(healSpy).toHaveBeenCalledTimes(1);
     });
 });
