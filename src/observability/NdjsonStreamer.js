@@ -123,7 +123,7 @@ export class NdjsonStreamer {
      * @param {number} p.step - instruction index
      * @param {string} p.from - the descriptor that matched nothing
      * @param {string} p.to - the target the action ran on
-     * @param {'reask'|'visual'|'healing'} p.via - which recovery rung found it
+     * @param {'reask'|'visual'|'healing'|'narrowing'} p.via - which recovery rung found it
      */
     elementRelocated({ step, from, to, via }) {
         this.emit({ event: 'element.relocated', timestamp: iso(), step, from, to, via });

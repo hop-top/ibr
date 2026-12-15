@@ -78,6 +78,7 @@ function makeScopingPage() {
     ambiguous,
     scoped,
     textLocator,
+    parentLocator,
   };
 }
 
@@ -99,7 +100,7 @@ describe('Operations strict-mode scoping – actionInstruction', () => {
   });
 
   it('scopes to prompt context and clicks the scoped element when locator matches multiple', async () => {
-    const { page, ambiguous, scoped, textLocator } = makeScopingPage();
+    const { page, ambiguous, scoped, textLocator, parentLocator } = makeScopingPage();
     const ops = new Operations(makeCtx(page));
     generateAIResponse.mockResolvedValue(aiResp(CLICK_DELETE));
 
@@ -116,6 +117,9 @@ describe('Operations strict-mode scoping – actionInstruction', () => {
       'jad+rami@ideacrafters.com',
       { exact: false },
     );
+    // Several elements carry the exact name: the scope searches among those
+    // (exact), not among every substring match.
+    expect(parentLocator.getByRole).toHaveBeenCalledWith('button', { name: 'Delete', exact: true });
     // Nearest-ancestor scoping walked from the text locator
     expect(textLocator.locator).toHaveBeenCalledWith('xpath=ancestor::tr[1]');
     // The SCOPED locator received the click — not the ambiguous one

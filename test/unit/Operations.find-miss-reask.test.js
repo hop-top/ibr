@@ -340,6 +340,33 @@ describe('Operations: healing relocate rung', () => {
         });
     });
 
+    it('a reported not_found keeps the healed locator instead of recomputing (and re-asking) it', async () => {
+        const miss = aiResp(JSON.stringify({ elements: [], type: 'click', outcome: 'not_found' }));
+        generateAIResponse.mockResolvedValueOnce(miss).mockResolvedValueOnce(miss);
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+
+        await expect(ops.executeTask(TASK)).resolves.toBeUndefined();
+
+        expect(healedLocator.click).toHaveBeenCalledTimes(1);
+        expect(generateAIResponse).toHaveBeenCalledTimes(2); // plan + one re-ask, no second re-ask
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('a reported not_found keeps the re-asked locator that matched one element', async () => {
+        const miss = aiResp(JSON.stringify({ elements: [], type: 'click', outcome: 'not_found' }));
+        const asked = makeLocator(1);
+        resolveElement.mockReset();
+        resolveElement.mockImplementationOnce(() => asked).mockImplementation(() => makeLocator(3));
+        generateAIResponse.mockResolvedValueOnce(miss).mockResolvedValueOnce(clickOn(RENAMED));
+        const ops = new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+
+        await expect(ops.executeTask(TASK)).resolves.toBeUndefined();
+
+        expect(asked.click).toHaveBeenCalledTimes(1);
+        expect(generateAIResponse).toHaveBeenCalledTimes(2);
+        expect(attemptHealSpy).not.toHaveBeenCalled();
+    });
+
     it('runs healing after the visual rung in --mode auto', async () => {
         generateAIResponse
             .mockResolvedValueOnce(clickOn(STALE))
