@@ -182,6 +182,7 @@ export function parseCliFlags() {
   // --output-format fails fast with a CONFIG_ERROR before browser launch.
   const output = parseOutputFlags(argv);
   const stats = parseStatsFlag(argv);
+  const head = parseHeadFlag(argv);
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--quiet' || argv[i] === '-q') {
@@ -207,6 +208,11 @@ export function parseCliFlags() {
       i++;
     } else if (argv[i].startsWith('--stats-json=')) {
       // --stats-json=<path> form: single token, already parsed above.
+    } else if (argv[i] === '--head-json' && argv[i + 1]) {
+      // Consume the flag + its path value (already validated above).
+      i++;
+    } else if (argv[i].startsWith('--head-json=')) {
+      // --head-json=<path> form: single token, already parsed above.
     } else if (argv[i] === '--annotate' || argv[i] === '-a') {
       annotate = true;
     } else if (argv[i] === '--interactive' || argv[i] === '-i') {
@@ -228,7 +234,7 @@ export function parseCliFlags() {
     }
   }
 
-  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily, valueAttrs };
+  return { args: remaining, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, head, extractFamily, valueAttrs };
 }
 
 /**
@@ -238,7 +244,7 @@ export function parseCliFlags() {
  * @param {boolean} ignoreAugmentations - ignore augmentations from CLI flags
  * @returns {Object} Operation options
  */
-export function getOperationOptions(mode, annotate = false, ignoreAugmentations = false, quiet = false, extractFamily = undefined, valueAttrs = undefined) {
+export function getOperationOptions(mode, annotate = false, ignoreAugmentations = false, quiet = false, extractFamily = undefined, valueAttrs = undefined, head = false) {
   const temperature = parseFloat(process.env.AI_TEMPERATURE || '0');
 
   if (isNaN(temperature) || temperature < 0 || temperature > 2) {
@@ -252,6 +258,7 @@ export function getOperationOptions(mode, annotate = false, ignoreAugmentations 
   const options = { temperature, mode, annotate, ignoreAugmentations, quiet };
   if (extractFamily !== undefined) options.extractFamily = extractFamily;
   if (valueAttrs !== undefined) options.valueAttrs = valueAttrs;
+  if (head) options.head = true;
   return options;
 }
 
@@ -353,6 +360,70 @@ function statsFlagError() {
     '--stats-json flag requires a path value. ' +
     'Usage: --stats-json <path> (or "-" for stdout). Example: --stats-json /tmp/run-stats.json.'
   );
+}
+
+/**
+ * Parse --head-json from an argv slice.
+ *
+ * Forms: `--head-json <path>`, `--head-json=<path>`. Path `-` = stdout (one
+ * JSON document; pair with -o/--quiet so stdout stays machine-readable).
+ * Returns null when absent; throws CONFIG_ERROR on a missing value.
+ *
+ * @param {string[]} argv
+ * @returns {{ path: string } | null}
+ */
+export function parseHeadFlag(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--head-json=')) {
+      const val = a.slice('--head-json='.length);
+      if (!val) throw headFlagError();
+      return { path: val };
+    }
+    if (a === '--head-json') {
+      const val = argv[i + 1];
+      if (!val || (val !== '-' && val.startsWith('-'))) throw headFlagError();
+      return { path: val };
+    }
+  }
+  return null;
+}
+
+function headFlagError() {
+  return new CliError(
+    'CONFIG_ERROR',
+    '--head-json flag requires a path value. ' +
+    'Usage: --head-json <path> (or "-" for stdout). Example: --head-json /tmp/head.json.'
+  );
+}
+
+/** argv without the --head-json flag and its value. */
+export function stripHeadFlag(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith('--head-json=')) continue;
+    if (argv[i] === '--head-json') { i++; continue; }
+    out.push(argv[i]);
+  }
+  return out;
+}
+
+/**
+ * Write the raw head metadata (shape: README "Head metadata") to cfg.path, or
+ * to stdout when cfg.path is "-".
+ *
+ * @param {{ path: string }} cfg
+ * @param {object|null} head  Operations#head
+ */
+export function writeHead(cfg, head) {
+  const body = JSON.stringify(head ?? null, null, 2) + '\n';
+  if (cfg.path === '-') {
+    process.stdout.write(body);
+    return { path: '-' };
+  }
+  fs.mkdirSync(path.dirname(cfg.path), { recursive: true });
+  fs.writeFileSync(cfg.path, body, 'utf8');
+  return { path: cfg.path };
 }
 
 /**
@@ -488,6 +559,7 @@ function printUsage(stream = process.stdout) {
     '  --raw, --ignore-augmentations   Skip domain-specific augmentations',
     '  --output <path>, -o <path>   Write the extraction to <path> (parent dirs auto-created)',
     '  --output-format json|markdown   Output file format [default: json]',
+    '  --head-json <path>           Write the loaded page\'s raw head metadata (meta, link, JSON-LD) to <path>; "-" = stdout',
     '  --stats-json <path>          Write run stats JSON (tokenUsage, cache, map_created/map_reused/map_family_reused/map_refs_inferred) to <path>; "-" = stdout',
     '  --extract-family             Share extract page-maps across URLs of one layout family (/item/123 ~ /item/456); overrides CACHE_EXTRACT_FAMILY',
     '  --no-extract-family          Disable layout families even if CACHE_EXTRACT_FAMILY=1 [default: off]',
@@ -551,6 +623,7 @@ function printUsage(stream = process.stdout) {
     '  # DOM inspection (no AI, no browser session)',
     '  ibr snap https://example.com -i -d 5',
     '  ibr snap --aria https://example.com',
+    '  ibr snap --head https://example.com     # raw <meta>, <link>, JSON-LD',
     '',
     'Configuration:',
     '  AI_PROVIDER           - AI provider: openai, anthropic, google [default: openai]',
@@ -605,7 +678,7 @@ async function run() {
   } else {
     // `--stats-json -` owns stdout: route logs (incl. the banner) first.
     try {
-      if (parseStatsFlag(rawArgs)?.path === '-') routeLogsToStderr();
+      if (parseStatsFlag(rawArgs)?.path === '-' || parseHeadFlag(rawArgs)?.path === '-') routeLogsToStderr();
     } catch { /* invalid flag: reported by parseCliFlags below */ }
     logger.info('Starting ibr (Intent Browser Runtime)');
   }
@@ -616,7 +689,8 @@ async function run() {
       process.env.IBR_DAEMON === 'true' || rawArgs.includes('--daemon');
 
     if (daemonMode) {
-      const filteredArgs = rawArgs.filter(a => a !== '--daemon');
+      const headCfg = parseHeadFlag(rawArgs);
+      const filteredArgs = stripHeadFlag(rawArgs).filter(a => a !== '--daemon');
       const prompt = filteredArgs[0];
 
       if (!prompt || prompt === '--help' || prompt === '-h') {
@@ -626,7 +700,7 @@ async function run() {
 
       const { ensureServer, sendCommand } = await import('./daemon.js');
       const { port, token } = await ensureServer();
-      await sendCommand(prompt, port, token);
+      await sendCommand(prompt, port, token, 0, { headPath: headCfg?.path });
       return; // sendCommand calls process.exit internally
     }
 
@@ -654,9 +728,9 @@ async function run() {
     // it. An invalid --output-format surfaces here as a CONFIG_ERROR.
     const savedArgv = process.argv;
     process.argv = ['node', 'src/index.js', ...effectiveArgv.slice(2)];
-    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily, valueAttrs;
+    let args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, head, extractFamily, valueAttrs;
     try {
-      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, extractFamily, valueAttrs } = parseCliFlags());
+      ({ args, mode, annotate, obeyRobots, ignoreAugmentations, interactive, quiet, output, stats, head, extractFamily, valueAttrs } = parseCliFlags());
     } catch (err) {
       process.argv = savedArgv;
       const cliError = ensureCliError(err, 'CONFIG_ERROR');
@@ -665,7 +739,7 @@ async function run() {
       process.exit(1);
     }
     process.argv = savedArgv;
-    if (stats && stats.path === '-') routeLogsToStderr();
+    if ((stats && stats.path === '-') || (head && head.path === '-')) routeLogsToStderr();
 
     // The prompt is the first remaining positional argument
     let prompt = args[0];
@@ -856,7 +930,7 @@ async function run() {
     let operationOptions;
     try {
       browserConfig = getBrowserConfig(interactive);
-      operationOptions = getOperationOptions(mode, annotate, ignoreAugmentations, quiet, extractFamily, valueAttrs);
+      operationOptions = getOperationOptions(mode, annotate, ignoreAugmentations, quiet, extractFamily, valueAttrs, !!head);
     } catch (err) {
       logger.error(err.message);
       emitStructuredError(ensureCliError(err, 'CONFIG_ERROR'));
@@ -1072,6 +1146,21 @@ async function run() {
             throw new CliError(
               'RUNTIME_ERROR',
               `Failed to write run stats to ${stats.path}: ${writeErr.message} ` +
+              'Check the path is writable and its parent is a directory, not a file.',
+              { cause: writeErr }
+            );
+          }
+        }
+
+        // Raw head metadata (additive; independent of --output).
+        if (head) {
+          try {
+            writeHead(head, ops.head);
+            if (head.path !== '-') logger.info(`Wrote head metadata to ${head.path}`);
+          } catch (writeErr) {
+            throw new CliError(
+              'RUNTIME_ERROR',
+              `Failed to write head metadata to ${head.path}: ${writeErr.message} ` +
               'Check the path is writable and its parent is a directory, not a file.',
               { cause: writeErr }
             );

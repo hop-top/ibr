@@ -9,14 +9,18 @@
  *   -a               annotated screenshot → /tmp/ibr-dom-annotated.png (dom mode only)
  *   -d <N>           depth limit: truncate DOM tree at depth N (dom mode only)
  *   -s <selector>    scope to CSS selector subtree (dom mode only)
+ *   --head           print the page's raw head metadata (all <meta>, <link>,
+ *                    JSON-LD bodies) as JSON instead of the DOM/ARIA tree
  *
  * Output:
  *   dom mode  → simplified DOM JSON to stdout, header: === DOM Tree ===
  *   aria mode → ariaSnapshot YAML to stdout,  header: === ARIA Snapshot ===
+ *   --head    → JSON to stdout, header: === Head ===
  * With -a (dom): writes PNG and prints path to stderr.
  */
 
 import { DomSimplifier } from '../DomSimplifier.js';
+import { collectHead } from '../utils/headMetadata.js';
 import { resolveBrowser } from '../browser/index.js';
 import { AnnotationService } from '../services/AnnotationService.js';
 import { CliError } from '../utils/cliErrors.js';
@@ -58,6 +62,7 @@ export function assertReusablePage({ url, reusePage, openPages, tabIndex }) {
  *   annotated: boolean,
  *   depth: number|null,
  *   selector: string|null,
+ *   head: boolean,
  * }}
  */
 export function parseDomArgs(args) {
@@ -68,6 +73,7 @@ export function parseDomArgs(args) {
     annotated: false,
     depth: null,
     selector: null,
+    head: false,
     valueAttrs: /^(1|true|yes|on)$/i.test(process.env.DOM_VALUE_ATTRS || ''),
   };
 
@@ -76,6 +82,8 @@ export function parseDomArgs(args) {
     const arg = args[i];
     if (arg === '--aria') {
       opts.aria = true;
+    } else if (arg === '--head') {
+      opts.head = true;
     } else if (arg === '-i') {
       opts.interactive = true;
     } else if (arg === '-a') {
@@ -169,7 +177,11 @@ export async function runDomCommand(args, browserConfig = {}) {
       await navigateAndSettle(page, opts.url);
     }
 
-    if (opts.aria) {
+    if (opts.head) {
+      // ── Head metadata mode ────────────────────────────────────────────────
+      process.stdout.write('=== Head ===\n');
+      process.stdout.write(JSON.stringify(await collectHead(page), null, 2) + '\n');
+    } else if (opts.aria) {
       // ── ARIA mode ──────────────────────────────────────────────────────────
       process.stdout.write('=== ARIA Snapshot ===\n');
       let ariaYaml = await page.locator('body').ariaSnapshot();

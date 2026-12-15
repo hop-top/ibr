@@ -4,6 +4,7 @@
  * No new dependencies — uses built-in http, child_process, fs, path, crypto.
  */
 
+import fs from 'fs';
 import { readFile } from 'fs/promises';
 import { spawn } from 'child_process';
 import os from 'os';
@@ -163,12 +164,13 @@ export async function ensureServer() {
 // ---------------------------------------------------------------------------
 
 /**
- * Extra /command body fields: the values of any
+ * Extra /command body fields: `head` when requested, and the values of any
  * {{secret:NAME}} placeholders in the prompt taken from THIS process's
  * environment (a running daemon has its own, older environment).
  */
 function requestExtras(prompt, opts) {
   const extras = {};
+  if (opts.head || opts.headPath) extras.head = true;
   const secrets = {};
   for (const name of findSecretNames(prompt)) {
     if (typeof process.env[name] === 'string' && process.env[name] !== '') secrets[name] = process.env[name];
@@ -242,6 +244,17 @@ export async function sendCommand(prompt, port, token, retries = 0, opts = {}) {
       process.stderr.write(`ibr: server error ${res.status}: ${text}\n`);
     }
     process.exit(1);
+  }
+
+  if (opts.headPath && opts.headPath !== '-') {
+    try {
+      const { head } = JSON.parse(text);
+      fs.mkdirSync(path.dirname(opts.headPath), { recursive: true });
+      fs.writeFileSync(opts.headPath, JSON.stringify(head ?? null, null, 2) + '\n', 'utf8');
+    } catch (err) {
+      process.stderr.write(`ibr: failed to write head metadata to ${opts.headPath}: ${err.message}\n`);
+      process.exit(1);
+    }
   }
 
   process.stdout.write(text);

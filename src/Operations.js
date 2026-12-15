@@ -38,6 +38,7 @@ import { noteIsolatedRuleScripts } from './browser/rule-script-notice.js';
 import { CliError, ensureCliError } from './utils/cliErrors.js';
 import { createRequire } from 'module';
 import crypto from 'crypto';
+import { collectHead } from './utils/headMetadata.js';
 import { assertSecretsAvailable, substituteSecrets, redactDeep, scrubError } from './utils/secrets.js';
 
 /**
@@ -168,6 +169,11 @@ export class Operations {
         // task (the only ones that may be resolved), and an optional
         // per-request value map that wins over the environment.
         this.secretNames = new Set();
+        // Raw head metadata (meta / link / JSON-LD) of the loaded target page,
+        // collected after navigation when `options.head` is set; null when not
+        // requested. See utils/headMetadata.js.
+        this.captureHead = !!options.head;
+        this.head = null;
         this.secrets = options.secrets && typeof options.secrets === 'object' ? options.secrets : undefined;
         this.cacheManager = new CacheManager();
         this.pseudoButtonRefs = {};
@@ -635,6 +641,8 @@ export class Operations {
             logger.debug('Preparing page');
             await this.#preparePage();
 
+            if (this.captureHead) await this.#captureHead();
+
             logger.info('Starting instruction execution', {
                 count: taskDescription.instructions.length
             });
@@ -662,6 +670,19 @@ export class Operations {
                 page.off('request', this._onRequest);
                 page.off('response', this._onResponse);
             }
+        }
+    }
+
+    /**
+     * Read the loaded page's head metadata. A failure never fails the task:
+     * the caller gets `head: {error}` and still gets its extracts.
+     */
+    async #captureHead() {
+        try {
+            this.head = await collectHead(this.ctx.page);
+        } catch (err) {
+            logger.warn('Head metadata capture failed', { error: err.message });
+            this.head = { error: err.message };
         }
     }
 
