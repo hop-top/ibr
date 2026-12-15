@@ -435,4 +435,18 @@ describe('renderInstructions with {{secret:NAME}}', () => {
     expect(() => interpolate('type {{q}}', { q: '{{secret:OPENAI_API_KEY}}' })).toThrow(/secret/);
     expect(interpolate('type {{q}} {{secret:SITE_PW}}', { q: 'hi' })).toBe('type hi {{secret:SITE_PW}}');
   });
+
+  it('adjacent param values cannot assemble a placeholder', async () => {
+    const { interpolate } = await import('../../../src/commands/tool.js');
+    expect(() => interpolate('fill {{a}}{{b}}', { a: '{{secr', b: 'et:ADMIN}}' })).toThrow(/assemble/);
+    expect(() => interpolate('fill {{a}}secret:ADMIN}}', { a: '{{' })).toThrow(/assemble/);
+    // the template's own placeholder next to a param stays fine
+    expect(interpolate('{{a}} {{secret:ADMIN}}', { a: 'x' })).toBe('x {{secret:ADMIN}}');
+  });
+
+  it('a param default cannot name a secret either', async () => {
+    const { resolveParams, interpolate } = await import('../../../src/commands/tool.js');
+    const params = resolveParams([{ name: 'q', default: '{{secret:ADMIN}}' }], {});
+    expect(() => interpolate('type {{q}}', params)).toThrow(/secret/);
+  });
 });

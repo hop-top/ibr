@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { resolve, dirname } from 'path';
 import { tmpdir } from 'os';
 import { mkdtemp, rm, readdir, readFile } from 'fs/promises';
+import { existsSync } from 'fs';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
@@ -130,5 +131,23 @@ describe('cli secret placeholders', () => {
     } finally {
       await ai.close();
     }
+  }, 60000);
+
+  it('--daemon: unset IBR_SECRET_<NAME> fails locally with the export hint, before any daemon starts', async () => {
+    const stateFile = resolve(tmp, 'never-created-server.json');
+    const res = await new Promise((done) => {
+      const proc = spawn('node', ['src/index.js', '--daemon', prompt], {
+        env: { ...process.env, ...BASE_ENV, IBR_STATE_FILE: stateFile, IBR_SECRET_SITE_PASSWORD: '' },
+        cwd: CWD, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      proc.stdout.on('data', d => { out += d; });
+      proc.stderr.on('data', d => { out += d; });
+      proc.on('close', code => done({ code, out }));
+    });
+    expect(res.code).not.toBe(0);
+    expect(res.out).toContain('SECRET_MISSING');
+    expect(res.out).toContain('IBR_SECRET_SITE_PASSWORD');
+    expect(existsSync(stateFile)).toBe(false);
   }, 60000);
 });

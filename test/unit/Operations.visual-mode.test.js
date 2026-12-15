@@ -444,6 +444,44 @@ describe('Operations --mode visual (explicit)', () => {
             }
         });
 
+        it('grid typing reads the focused field back and redacts a masked/truncated echo', async () => {
+            process.env.IBR_SECRET_GRID_PW2 = 'grid-secret-value-2';
+            try {
+                gridSetup('{{secret:GRID_PW2}}');
+                // the focused field kept a reformatted/truncated form of what was typed
+                page.evaluate.mockImplementation(async (fn) => (String(fn).includes('activeElement') ? 'grid-secr' : 0));
+                const ops = new Operations(makeCtx(page), { mode: 'visual' });
+                await ops.executeTask({
+                    ...TASK,
+                    instructions: [{ name: 'fill', prompt: 'type {{secret:GRID_PW2}} in the canvas field' }],
+                });
+                const { redact } = await import('../../src/utils/secrets.js');
+                expect(redact('page shows grid-secr here')).toBe('page shows {{secret:GRID_PW2}} here');
+            } finally {
+                delete process.env.IBR_SECRET_GRID_PW2;
+            }
+        });
+
+        it('a field that kept only 1-3 chars of the secret is still redacted (prefix readback)', async () => {
+            process.env.IBR_SECRET_GRID_PW3 = 'zq9-secret-value-3';
+            try {
+                gridSetup('{{secret:GRID_PW3}}');
+                page.evaluate.mockImplementation(async (fn) => (String(fn).includes('activeElement') ? 'zq9' : 0));
+                const ops = new Operations(makeCtx(page), { mode: 'visual' });
+                await ops.executeTask({
+                    ...TASK,
+                    instructions: [{ name: 'fill', prompt: 'type {{secret:GRID_PW3}} in the canvas field' }],
+                });
+                const { redact } = await import('../../src/utils/secrets.js');
+                expect(redact('field zq9')).toBe('field {{secret:GRID_PW3}}');
+                // an unrelated short echo (not a prefix) would NOT be registered
+                const { clearSecretRegistry } = await import('../../src/utils/secrets.js');
+                clearSecretRegistry();
+            } finally {
+                delete process.env.IBR_SECRET_GRID_PW3;
+            }
+        });
+
         it('a secret placeholder is resolved when filling a visual element mark', async () => {
             process.env.IBR_SECRET_MARK_PW = 'mark-secret-value-1';
             try {

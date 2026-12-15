@@ -61,6 +61,9 @@ describe('daemon: secret placeholders + head metadata', () => {
       // 4-5: second request, head only (extract)
       JSON.stringify({ url: `${web.baseUrl}/head-metadata.html`, instructions: [{ name: 'extract', prompt: 'get the heading' }] }),
       JSON.stringify([{ h: 'Head metadata fixture' }]),
+      // 6-7: third request, no secrets; the model double reports the earlier request's value
+      JSON.stringify({ url: `${web.baseUrl}/head-metadata.html`, instructions: [{ name: 'extract', prompt: 'get the heading' }] }),
+      JSON.stringify([{ h: SECRET }]),
     ]);
     daemon = await startDaemon(stateFile, {
       OPENAI_API_KEY: 'test-key',
@@ -138,5 +141,14 @@ describe('daemon: secret placeholders + head metadata', () => {
     expect(body.head.link).toContainEqual({ rel: 'canonical', href: 'https://example.com/posts/1' });
     expect(body.head.meta).toContainEqual({ property: 'og:title', content: 'Fixture OG title' });
     expect(JSON.parse(body.head.jsonld[0].text)['@type']).toBe('Article');
+  }, 60000);
+
+  it('a request\'s secret is released when it ends: a later request no longer redacts that value', async () => {
+    // Earlier requests held SECRET and had it redacted. This request holds nothing,
+    // so the same text must come back verbatim (the registry did not leak across requests).
+    const res = await post({ command: 'task', args: ['url: head\ninstructions:\n  - get the heading'] });
+    const text = await res.text();
+    expect(res.status, text).toBe(200);
+    expect(JSON.parse(text).extracts[0][0].h).toBe(SECRET);
   }, 60000);
 });

@@ -599,10 +599,31 @@ export class Operations {
             await locator[method](resolved);
             if (resolved === value) return;
             try {
-                const echoed = await locator.inputValue({ timeout: 1000 });
-                if (echoed && echoed !== resolved) this.secretScope.register(findSecretNames(value)[0], echoed);
+                this.#registerEcho(value, resolved, await locator.inputValue({ timeout: 1000 }));
             } catch { /* not an input element: nothing to read back */ }
         });
+    }
+
+    /**
+     * Register what a field kept of a secret (truncated by maxlength, reformatted
+     * by a mask) so it is redacted wherever the page echoes it. An echo of 4+
+     * chars is always registered. A shorter one (maxlength <= 3) is registered
+     * only if it is a prefix of the secret ignoring separators, and the global
+     * redaction of that 1-3 char string over-matches elsewhere in prompts and
+     * logs: the deliberate trade-off versus leaking part of the secret.
+     */
+    #registerEcho(placeholderValue, resolved, echoed) {
+        if (typeof echoed !== 'string' || !echoed || echoed === resolved) return;
+        const name = findSecretNames(placeholderValue)[0];
+        if (!name) return;
+        if (echoed.length >= 4) {
+            this.secretScope.register(name, echoed);
+            return;
+        }
+        const alnum = (x) => x.replace(/[^\p{L}\p{N}]/gu, '');
+        if (alnum(echoed) && alnum(resolved).startsWith(alnum(echoed))) {
+            this.secretScope.register(name, echoed, { min: 1 });
+        }
     }
 
     /** Forget every value this run resolved (call when the run's output has been delivered). */
@@ -2619,7 +2640,17 @@ export class Operations {
                 break;
             case 'fill':
             case 'type':
-                await this.#secretAct(() => this.ctx.page.keyboard.type(this.#secretText(action.value)));
+                {
+                    const resolved = this.#secretText(action.value);
+                    await this.#secretAct(async () => {
+                        await this.ctx.page.keyboard.type(resolved);
+                        if (resolved === action.value) return;
+                        try {
+                            const echoed = await this.ctx.page.evaluate(() => document.activeElement?.value ?? '');
+                            this.#registerEcho(action.value, resolved, echoed);
+                        } catch { /* focus is not a text field */ }
+                    });
+                }
                 break;
             case 'press':
                 await this.#secretAct(() => this.ctx.page.keyboard.press(this.#secretText(action.value)));

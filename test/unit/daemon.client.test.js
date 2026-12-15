@@ -58,32 +58,41 @@ describe('sendCommand --head-json', () => {
 
   async function run(opts) {
     const out = [];
+    const err = [];
+    let code;
     const write = vi.spyOn(process.stdout, 'write').mockImplementation((c) => { out.push(String(c)); return true; });
-    const exit = vi.spyOn(process, 'exit').mockImplementation((code) => { throw Object.assign(new Error('exit'), { exitCode: code }); });
+    const ewrite = vi.spyOn(process.stderr, 'write').mockImplementation((c) => { err.push(String(c)); return true; });
+    const exit = vi.spyOn(process, 'exit').mockImplementation((c) => { code = c; throw Object.assign(new Error('exit'), { exitCode: c }); });
     try {
       await sendCommand('url: x', port, 'tok', 0, opts).catch(e => { if (e.message !== 'exit') throw e; });
     } finally {
       write.mockRestore();
+      ewrite.mockRestore();
       exit.mockRestore();
     }
-    return out.join('');
+    return { stdout: out.join(''), stderr: err.join(''), code };
   }
 
   it('<path>: writes the head document, stdout keeps the full result, request asks for head', async () => {
     const file = path.join(tmp, 'sub', 'head.json');
-    const stdout = await run({ headPath: file });
+    const { stdout, stderr, code } = await run({ headPath: file });
+    expect(code).toBe(0);
+    expect(stderr).toBe('');
     expect(lastBody.head).toBe(true);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(RESULT.head);
     expect(JSON.parse(stdout)).toEqual(RESULT);
   });
 
   it('"-": stdout is exactly the head document, same as the non-daemon CLI', async () => {
-    const stdout = await run({ headPath: '-' });
+    const { stdout, stderr, code } = await run({ headPath: '-' });
+    expect(code).toBe(0);
+    expect(stderr).toBe('');
     expect(JSON.parse(stdout)).toEqual(RESULT.head);
   });
 
   it('no head option: full result, no head requested', async () => {
-    const stdout = await run({});
+    const { stdout, code } = await run({});
+    expect(code).toBe(0);
     expect(lastBody.head).toBeUndefined();
     expect(JSON.parse(stdout)).toEqual(RESULT);
   });
