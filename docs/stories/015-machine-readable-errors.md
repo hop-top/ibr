@@ -19,7 +19,8 @@ screen-scraping free-form text.
 - On failure: `{ "error": { "code": string, "message": string, "step"?: number,
   "action"?: string } }` written to stderr as valid JSON.
 - Distinct codes for: `CONFIG_ERROR`, `ELEMENT_NOT_FOUND`, `TIMEOUT`,
-  `AI_PARSE_ERROR`, `LOOP_CAP_REACHED`.
+  `AI_PARSE_ERROR`, `LOOP_CAP_REACHED`, `ELEMENT_AMBIGUOUS`,
+  `WAIT_CONDITION_TIMEOUT`, `EXTRACT_EMPTY`.
 - stdout remains clean (extracted data only) regardless of errors.
 
 ### Extended (T-0013 — high-precision AI-actionable messages)

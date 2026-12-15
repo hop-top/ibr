@@ -659,10 +659,19 @@ params:
     description: "Number of results"
     default: "5"
 url: "https://www.google.com"
+fields:                      # optional: names the extract must return
+  - title
+  - url
 instructions:
   - type {{query}} into the search box and press Enter
   - extract the top {{count}} results with titles and URLs
 ```
+
+`fields:` declares what the single `extract` step must return; when every one of
+them comes back empty the step is re-asked, healed, then fails with
+`EXTRACT_EMPTY` (see the [always-heal contract](#always-heal-contract)). Without
+`fields` an empty extract is not an error. It is applied only to a plan with
+exactly one extract step.
 
 `{{param}}` placeholders are interpolated in both `url` and `instructions`.
 An instruction step whose placeholders all resolve to an empty or unset value is
@@ -1046,10 +1055,11 @@ same page, cheapest first:
 
 If every rung fails the run stops with `ELEMENT_NOT_FOUND`, naming both the
 original and the re-asked descriptor. Each instruction gets at most one re-ask
-and one heal, with no loop. When the action on the new target succeeds, an
+and a heal budget of 3 healer calls across every rung (`IBR_HEAL_BUDGET`, `0`
+disables healing), with no loop. When the action on the new target succeeds, an
 `element.relocated` NDJSON event records `step`, `from`, `to` and `via`
-(`reask`, `visual` or `healing`); it is never emitted for a relocation whose
-action then failed. Healing's checks on a target are bounded to 2 s each, so a
+(`reask`, `visual`, `healing` or `narrowing`); it is never emitted for a
+relocation whose action then failed. Healing's checks on a target are bounded to 2 s each, so a
 doomed heal no longer waits the 30 s Playwright default.
 
 Relocation works on the current page only: if the target moved to another
@@ -1065,16 +1075,46 @@ distinct code:
 |---------|----------|-------------|
 | Model answers `not_found` for a click/fill/type/press (any mode) | re-ask, visual (`--mode auto`), healing relocate | `ELEMENT_NOT_FOUND` |
 | Descriptor matches several elements | exact accessible name, prompt scope, the one visible/enabled/editable candidate, re-ask listing the candidates, healing relocate | `ELEMENT_AMBIGUOUS` |
-| Target hidden, disabled, read-only (fill/type) or inside `[inert]` | healing (overlay removal or relocate); never acted on | `RUNTIME_ERROR` |
-| `wait` with a non-numeric prompt (a condition) | polled until true; on timeout, healing verified against the condition | `WAIT_CONDITION_TIMEOUT` |
+| Target hidden, disabled, read-only (fill) or inside `[inert]` | healing (overlay removal or relocate); never acted on, also after a heal | `RUNTIME_ERROR` |
+| `wait` with a non-duration prompt (a condition, positive or negative) | polled with a yes/no verdict until true; on timeout, healing accepted only if the condition flips from false to true | `WAIT_CONDITION_TIMEOUT` |
 | `extract` declaring `fields`, every field empty | re-ask once, heal once | `EXTRACT_EMPTY` |
+| Visual mode (`--mode visual`) finds no mark | one re-ask on a fresh capture, healing relocate | `ELEMENT_NOT_FOUND` |
 
 A skip remains only for `no_element_needed`, an undefined outcome, and
 page-level scrolls. Accessible names match exactly first; substring matching
-applies only when nothing matches exactly. A numeric `wait` ("5", "2 seconds")
-still sleeps. Condition waits use `IBR_WAIT_TIMEOUT_MS` (default 30000) and
-`IBR_WAIT_POLL_MS` (default 1000); the actionability wait is
-`IBR_ACTIONABLE_TIMEOUT_MS` (default 3000).
+applies only when nothing matches exactly. A `wait` whose prompt starts with a
+number is a timed wait ("5", "500ms", "2 seconds", "1 minute") and sleeps; a
+step planned as `click` whose prompt is "wait ..." runs as a wait. Anything else
+is a condition: the model is asked for a yes/no verdict, only after the page
+changed, at most 6 times with a growing gap between asks, the last kept for the
+deadline. Condition waits use `IBR_WAIT_TIMEOUT_MS` (default 30000, `0` = one
+check) and `IBR_WAIT_POLL_MS` (default 1000); invalid or negative values fall
+back to the default.
+
+Actionability: a hidden or disabled target is waited for up to the normal
+action budget (`BROWSER_TIMEOUT`, 30000 by default; `IBR_ACTIONABLE_TIMEOUT_MS`
+overrides, `0` = check once). A target inside `[inert]`, or read-only for
+`fill`, fails after 3 s: waiting rarely changes it.
+
+In a loop body, a step whose target is gone after the re-ask and healing (for
+example "click Load more" on the last page) ends the loop and is logged; it
+does not fail the run.
+
+A healed rule that is checked by outcome (a wait condition, an empty extract)
+is accepted only when its selectors matched something and the outcome flipped
+from false to true after it was applied; a rule matching nothing is never
+accepted or saved.
+
+**`EXTRACT_EMPTY` needs declared fields.** The gate only runs for an extract
+that names its fields: in a tool YAML as a top-level `fields:` list (applied
+when the plan has exactly one extract step), or as `fields: [...]` on the
+extract instruction when using the SDK. An extract with no declared fields is
+never gated.
+
+Page preparation and head capture are bounded, so a page that never settles
+(an endless feed) cannot hold a run: scrolling it into view stops after 40
+steps or 15 s (`IBR_PREPARE_MAX_SCROLLS`, `IBR_PREPARE_MAX_MS`; `0` skips it),
+and `--head-json` capture stops after 10 s (`IBR_HEAD_TIMEOUT_MS`).
 
 ### Run Recording (`xrr` SDK)
 
