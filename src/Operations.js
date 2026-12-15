@@ -38,6 +38,7 @@ import { noteIsolatedRuleScripts } from './browser/rule-script-notice.js';
 import { CliError, ensureCliError } from './utils/cliErrors.js';
 import { createRequire } from 'module';
 import crypto from 'crypto';
+import { assertSecretsAvailable, substituteSecrets, redactDeep, scrubError } from './utils/secrets.js';
 
 /**
  * Action types the visual (Set-of-Marks) path can actually perform against a
@@ -163,6 +164,11 @@ export class Operations {
             ?? /^(1|true|yes|on)$/i.test(process.env.DOM_VALUE_ATTRS || '');
         this.domSimplifier = new DomSimplifier(ctx.page, { valueAttrs: this.valueAttrs });
         this.extracts = [];
+        // Secret placeholders ({{secret:NAME}}): names the caller wrote in the
+        // task (the only ones that may be resolved), and an optional
+        // per-request value map that wins over the environment.
+        this.secretNames = new Set();
+        this.secrets = options.secrets && typeof options.secrets === 'object' ? options.secrets : undefined;
         this.cacheManager = new CacheManager();
         this.pseudoButtonRefs = {};
         this.snapshotDiffer = new SnapshotDiffer();
@@ -507,7 +513,42 @@ export class Operations {
         }
     }
 
+    /**
+     * Adopt the secret placeholders found in `text`; fail fast (naming the
+     * placeholder, never a value) when one has no value.
+     * @param {string} text
+     */
+    #adoptSecrets(text) {
+        for (const name of assertSecretsAvailable(text, { secrets: this.secrets })) {
+            this.secretNames.add(name);
+        }
+    }
+
+    /**
+     * Resolve {{secret:NAME}} in an action value at the moment it is handed to
+     * Playwright. The result must go straight into the browser call: never
+     * log it, store it, or put it in AI context.
+     * @param {string|undefined} value
+     * @returns {string|undefined}
+     */
+    #secretText(value) {
+        return substituteSecrets(value, { allowed: this.secretNames, secrets: this.secrets });
+    }
+
+    /**
+     * Run a browser call that carries a resolved secret; scrub the error
+     * (Playwright echoes `fill("value")` in its call log) before it escapes.
+     */
+    async #secretAct(fn) {
+        try {
+            return await fn();
+        } catch (err) {
+            throw scrubError(err);
+        }
+    }
+
     async executeTask(taskDescription) {
+        this.#adoptSecrets(JSON.stringify(taskDescription));
         this.executionIndex = 0;
         this.extractOrdinal = 0;
         logger.info('Executing task', {
@@ -635,6 +676,7 @@ export class Operations {
         // Original user text: stable across runs (the parsed instruction
         // prompts are LLM-rewritten and drift). Basis of extract cache keys.
         this.taskText = text;
+        this.#adoptSecrets(text);
 
         // Plan cache: same text + model + parser prompt + ibr version replays
         // the parse result with no LLM call. --param / tool params / stdin are
@@ -1010,7 +1052,7 @@ export class Operations {
 
             this.#updateTokenUsage(response.usage);
 
-            this.extracts.push(extract);
+            this.extracts.push(redactDeep(extract));
 
             // Emit one NDJSON event per extracted field
             // extract is already an array (parseExtractionResponse normalises it above)
@@ -1539,15 +1581,15 @@ export class Operations {
                                 break;
                             case 'fill':
                                 logger.info(`${context}: Filling element with text`, { locator: locatorDesc, valueLength: action.value?.length || 0 });
-                                await locator.fill(action.value);
+                                await this.#secretAct(() => locator.fill(this.#secretText(action.value)));
                                 break;
                             case 'type':
                                 logger.info(`${context}: Typing into element`, { locator: locatorDesc, valueLength: action.value?.length || 0 });
-                                await locator.type(action.value);
+                                await this.#secretAct(() => locator.type(this.#secretText(action.value)));
                                 break;
                             case 'press':
                                 logger.info(`${context}: Pressing key`, { locator: locatorDesc, key: action.value });
-                                await locator.press(action.value);
+                                await this.#secretAct(() => locator.press(this.#secretText(action.value)));
                                 break;
                             default:
                                 // No fallthrough to click: performing SOME
@@ -1573,6 +1615,9 @@ export class Operations {
                         await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
                         await performAction();
                     } catch (actionError) {
+                        // A missing / disallowed secret is not a page problem:
+                        // no escalation, no healing, no AI context.
+                        if (typeof actionError?.code === 'string' && actionError.code.startsWith('SECRET_')) throw actionError;
                         // A target relocated by healing has already been
                         // through every rung for this instruction: no loop.
                         if (relocation?.via === 'healing') throw actionError;
@@ -1749,6 +1794,9 @@ export class Operations {
                         { status: 'error', error: actionError.message },
                         Date.now() - actionStartMs,
                     );
+                    // Secret errors keep their own code and message: "element
+                    // hidden or disabled" would mislead.
+                    if (typeof actionError?.code === 'string' && actionError.code.startsWith('SECRET_')) throw actionError;
                     throw new CliError(
                         'RUNTIME_ERROR',
                         `Failed to execute "${action.type}" action on element ${locatorDesc}: ${actionError.message}. ` +
@@ -2408,13 +2456,13 @@ export class Operations {
                 await locator.click();
                 break;
             case 'fill':
-                await locator.fill(action.value);
+                await this.#secretAct(() => locator.fill(this.#secretText(action.value)));
                 break;
             case 'type':
-                await locator.type(action.value);
+                await this.#secretAct(() => locator.type(this.#secretText(action.value)));
                 break;
             case 'press':
-                await locator.press(action.value);
+                await this.#secretAct(() => locator.press(this.#secretText(action.value)));
                 break;
             default:
                 // Never fall through to a click: performing SOME other
@@ -2474,10 +2522,10 @@ export class Operations {
                 break;
             case 'fill':
             case 'type':
-                await this.ctx.page.keyboard.type(action.value);
+                await this.#secretAct(() => this.ctx.page.keyboard.type(this.#secretText(action.value)));
                 break;
             case 'press':
-                await this.ctx.page.keyboard.press(action.value);
+                await this.#secretAct(() => this.ctx.page.keyboard.press(this.#secretText(action.value)));
                 break;
         }
     }

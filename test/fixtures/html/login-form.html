@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Sign in</title></head>
+<body>
+  <form onsubmit="return false">
+    <label>Username <input id="user" aria-label="Username" type="text"></label>
+    <label>Password <input id="pw" aria-label="Password" type="text"></label>
+    <button type="button" id="go">Sign in</button>
+    <input id="locked" aria-label="Locked" type="text" disabled>
+  </form>
+  <p id="echo"></p>
+  <script>
+    // The page itself echoes what is typed: into its text, the console and a
+    // network request URL. Each is a place a secret value could leak from.
+    const pw = document.getElementById('pw');
+    pw.addEventListener('input', () => {
+      document.getElementById('echo').textContent = 'typed ' + pw.value;
+      console.log('pw changed: ' + pw.value);
+      new Image().src = '/pixel.png?pw=' + encodeURIComponent(pw.value);
+    });
+  </script>
+</body>
+</html>

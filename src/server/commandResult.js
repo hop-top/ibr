@@ -4,13 +4,15 @@
  * `tokenUsage` stays top-level (compat); `stats` is Operations#getRunStats()
  * (same object as CLI --stats-json minus schemaVersion).
  */
+import { redactedJson } from '../utils/secrets.js';
+
 export function buildCommandResult(ops) {
-  return JSON.stringify({
+  return redactedJson({
     extracts: ops.extracts,
     tokenUsage: ops.tokenUsage,
     stats: ops.getRunStats(),
     // Additive, always present (empty on a clean run): absorbed auto-escalation
     // faults are only visible here.
     visualEscalationFailures: ops.visualEscalationFailures,
-  }, null, 2);
+  }, 2);
 }

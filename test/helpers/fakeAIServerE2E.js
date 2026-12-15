@@ -10,6 +10,9 @@ import http from 'node:http';
 
 export function startFakeAIServerE2E(responses) {
   const queue = [...responses];
+  // Raw request bodies, in arrival order: lets a test assert what the model
+  // was (and was not) sent.
+  const requests = [];
 
   const server = http.createServer((req, res) => {
     // @ai-sdk/openai v3+ uses /responses endpoint (OpenAI Responses API)
@@ -17,6 +20,7 @@ export function startFakeAIServerE2E(responses) {
       let body = '';
       req.on('data', chunk => { body += chunk; });
       req.on('end', () => {
+        requests.push(body);
         if (queue.length === 0) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: { message: 'no more responses', type: 'server_error',
@@ -63,6 +67,7 @@ export function startFakeAIServerE2E(responses) {
       let body = '';
       req.on('data', chunk => { body += chunk; });
       req.on('end', () => {
+        requests.push(body);
         if (queue.length === 0) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'no more responses' }));
@@ -90,6 +95,7 @@ export function startFakeAIServerE2E(responses) {
       const { port } = server.address();
       resolve({
         baseUrl: `http://127.0.0.1:${port}`,
+        requests,
         close: () => new Promise(r => server.close(r)),
       });
     });

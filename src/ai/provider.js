@@ -5,6 +5,7 @@ import { generateText } from 'ai';
 import { xrrService } from '../services/XrrService.js';
 import logger from '../utils/logger.js';
 import { CliError } from '../utils/cliErrors.js';
+import { redactDeep } from '../utils/secrets.js';
 
 /**
  * Default models for each provider
@@ -319,7 +320,10 @@ export async function generateAIResponse(modelInstance, messages, options = {}) 
   const resolvedModel = options.image
     ? resolveVisualModelInstance(modelInstance, options)
     : modelInstance;
-  const resolvedMessages = withImagePart(messages, options);
+  // Last line of defence: a secret value that reached page context (e.g. the
+  // filled field echoed by a snapshot) is swapped back to its placeholder
+  // before the model, the xrr cassette, or any retry log sees it.
+  const resolvedMessages = withImagePart(redactDeep(messages), options);
   return xrrService.recordAiCall(resolvedMessages, options, () => _generateAIResponse(resolvedModel, resolvedMessages, options));
 }
 

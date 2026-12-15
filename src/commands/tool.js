@@ -291,7 +291,10 @@ export function renderInstructions(steps, params) {
   return steps
     .map(String)
     .filter(step => {
-      const keys = [...step.matchAll(PLACEHOLDER)].map(m => m[1].trim());
+      // {{secret:NAME}} is resolved locally at fill time, not a tool param:
+      // it must neither keep nor drop a step.
+      const keys = [...step.matchAll(PLACEHOLDER)].map(m => m[1].trim())
+        .filter(k => !k.startsWith('secret:'));
       return keys.length === 0 || keys.some(k => params[k] != null && params[k] !== '');
     })
     .map(step => interpolate(step, params));
