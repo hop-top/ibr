@@ -10,11 +10,19 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { Writable } from 'node:stream';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import winston from 'winston';
 
 const SECRET = 'Tr0ub4dor&3-never-in-prompts';
+
+// ESM imports hoist: CacheManager reads CACHE_DIR at module load, so isolate
+// the cache dir here (never the developer's real cache) and remove it after.
+const CACHE_DIR = vi.hoisted(() => {
+  const dir = `${process.env.TMPDIR || '/tmp'}/ibr-secret-int-${process.pid}-${Date.now()}`;
+  process.env.CACHE_DIR = dir;
+  process.env.CACHE_ENABLED = 'true'; // the suite default is off; this test asserts on real cache files
+  return dir;
+});
 
 vi.mock('ai', () => ({ generateText: vi.fn() }));
 
@@ -49,26 +57,26 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  fs.rmSync(CACHE_DIR, { recursive: true, force: true });
   logger.remove(logSink);
   await server.close();
 });
 
 beforeEach(async () => {
+  fs.rmSync(CACHE_DIR, { recursive: true, force: true }); // each test starts cold
   clearSecretRegistry();
   vi.clearAllMocks();
   generateText.mockReset();
   logChunks.length = 0;
-  process.env.SITE_PASSWORD = SECRET;
-  process.env.CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ibr-secret-cache-'));
+  process.env.IBR_SECRET_SITE_PASSWORD = SECRET;
   ({ operations: ops, page, cleanup } = await buildOperations(`${server.baseUrl}/login-form.html`, { mode: 'aria' }));
   ops.ignoreAugmentations = true; // no healing round-trips
   page.setDefaultTimeout(1500);
 });
 
 afterEach(async () => {
-  delete process.env.SITE_PASSWORD;
-  delete process.env.OTHER_SECRET;
-  delete process.env.CACHE_DIR;
+  delete process.env.IBR_SECRET_SITE_PASSWORD;
+  delete process.env.IBR_SECRET_OTHER_SECRET;
   await cleanup();
 });
 
@@ -108,11 +116,12 @@ describe('secret placeholders', () => {
     expect(logChunks.join('')).not.toContain(encodeURIComponent(SECRET));
 
     // cache files
-    const cacheDir = process.env.CACHE_DIR;
-    for (const f of fs.readdirSync(cacheDir, { recursive: true })) {
-      const full = path.join(cacheDir, String(f));
-      if (fs.statSync(full).isFile()) expect(fs.readFileSync(full, 'utf8')).not.toContain(SECRET);
-    }
+    // cache files: the action cache entry must exist (so this checks something) and hold the placeholder only
+    const files = fs.readdirSync(CACHE_DIR, { recursive: true })
+      .map(f => path.join(CACHE_DIR, String(f))).filter(f => fs.statSync(f).isFile());
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect(fs.readFileSync(f, 'utf8')).not.toContain(SECRET);
+    expect(files.map(f => fs.readFileSync(f, 'utf8')).join('\n')).toContain('{{secret:SITE_PASSWORD}}');
   });
 
   it('a Playwright failure while filling does not leak the value in the error', async () => {
@@ -132,7 +141,7 @@ describe('secret placeholders', () => {
   });
 
   it('missing secret: clear error naming the placeholder, before any AI call', async () => {
-    delete process.env.SITE_PASSWORD;
+    delete process.env.IBR_SECRET_SITE_PASSWORD;
     let err;
     try { await ops.parseTaskDescription('url: x\ninstructions:\n  - fill with {{secret:SITE_PASSWORD}}'); } catch (e) { err = e; }
     expect(err.code).toBe('SECRET_MISSING');
@@ -141,7 +150,7 @@ describe('secret placeholders', () => {
   });
 
   it('refuses a placeholder the caller never wrote (prompt-injected / invented by the model)', async () => {
-    process.env.OTHER_SECRET = 'other-secret-value';
+    process.env.IBR_SECRET_OTHER_SECRET = 'other-secret-value';
     generateText.mockResolvedValueOnce(reply({ elements: [passwordBox], type: 'fill', value: '{{secret:OTHER_SECRET}}', outcome: 'found' }));
 
     let err;
@@ -154,10 +163,76 @@ describe('secret placeholders', () => {
   });
 
   it('the per-request secrets map wins over the environment', async () => {
-    delete process.env.SITE_PASSWORD;
+    delete process.env.IBR_SECRET_SITE_PASSWORD;
     ops.secrets = { SITE_PASSWORD: 'from-request-map' };
     generateText.mockResolvedValueOnce(reply({ elements: [passwordBox], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }));
     await ops.executeTask(task([{ name: 'fill', prompt: 'fill the password field with {{secret:SITE_PASSWORD}}' }]));
     expect(await page.inputValue('#pw')).toBe('from-request-map');
+  });
+
+  it('a planner-invented placeholder never resolves (plan comes from the model, not the caller)', async () => {
+    process.env.IBR_SECRET_OTHER_SECRET = 'other-secret-value';
+    const prompt = `url: ${server.baseUrl}/login-form.html\ninstructions:\n  - fill the password field with my name`;
+    generateText.mockResolvedValueOnce(reply({
+      url: `${server.baseUrl}/login-form.html`,
+      instructions: [{ name: 'fill', prompt: 'fill the password field with {{secret:OTHER_SECRET}}' }],
+    }));
+    const plan = await ops.parseTaskDescription(prompt);
+
+    let err;
+    try { await ops.executeTask(plan); } catch (e) { err = e; }
+    expect(err.code).toBe('SECRET_NOT_ALLOWED');
+    expect(err.message).toContain('{{secret:OTHER_SECRET}}');
+    expect(await page.inputValue('#pw')).toBe('');
+    expect(JSON.stringify(generateText.mock.calls)).not.toContain('other-secret-value');
+  });
+
+  it('a placeholder resolves only in the instruction that wrote it (hostile page during an unrelated step)', async () => {
+    const prompt = `url: ${server.baseUrl}/login-form.html\ninstructions:\n  - fill the password field with {{secret:SITE_PASSWORD}}\n  - click the sign in button`;
+    generateText.mockResolvedValueOnce(reply({
+      url: `${server.baseUrl}/login-form.html`,
+      instructions: [
+        { name: 'fill', prompt: 'fill the password field with {{secret:SITE_PASSWORD}}' },
+        { name: 'click', prompt: 'click the sign in button' },
+      ],
+    }));
+    const plan = await ops.parseTaskDescription(prompt);
+    generateText
+      .mockResolvedValueOnce(reply({ elements: [passwordBox], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }))
+      // page text talked the model into typing the secret into another field during the click step
+      .mockResolvedValueOnce(reply({ elements: [{ role: 'textbox', name: 'Username' }], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }));
+
+    let err;
+    try { await ops.executeTask(plan); } catch (e) { err = e; }
+    expect(err.code).toBe('SECRET_NOT_ALLOWED');
+    expect(await page.inputValue('#pw')).toBe(SECRET);
+    expect(await page.inputValue('#user')).toBe('');
+    // the refused action must not have been cached for replay
+    const cached = fs.readdirSync(CACHE_DIR, { recursive: true })
+      .map(f => path.join(CACHE_DIR, String(f))).filter(f => fs.statSync(f).isFile())
+      .map(f => fs.readFileSync(f, 'utf8')).join('\n');
+    expect(cached).not.toContain('Username');
+  });
+
+  it('a field that truncates or reformats the value does not leak the echoed form to the model', async () => {
+    generateText
+      .mockResolvedValueOnce(reply({ elements: [{ role: 'textbox', name: 'Card' }], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }))
+      .mockResolvedValueOnce(reply({ elements: [{ role: 'textbox', name: 'Masked' }], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }))
+      .mockResolvedValueOnce(reply([{ seen: 'ok' }]));
+    await ops.executeTask(task([
+      { name: 'fill', prompt: 'fill the card field with {{secret:SITE_PASSWORD}}' },
+      { name: 'fill', prompt: 'fill the masked field with {{secret:SITE_PASSWORD}}' },
+      { name: 'extract', prompt: 'extract what the page echoed' },
+    ]));
+
+    const truncated = await page.inputValue('#card');
+    const formatted = await page.inputValue('#masked');
+    expect(truncated).toBe(SECRET.slice(0, 10));
+    expect(formatted).toContain(' ');
+    // the page echo (#echo2) and both field values are in the snapshot the model got for the extract
+    const sent = sentToModel();
+    expect(sent).not.toContain(truncated);
+    expect(sent).not.toContain(formatted);
+    expect(sent).toContain('{{secret:SITE_PASSWORD}}');
   });
 });

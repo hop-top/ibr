@@ -39,7 +39,7 @@ import { CliError, ensureCliError } from './utils/cliErrors.js';
 import { createRequire } from 'module';
 import crypto from 'crypto';
 import { collectHead } from './utils/headMetadata.js';
-import { assertSecretsAvailable, substituteSecrets, redactDeep, scrubError } from './utils/secrets.js';
+import { assertSecretsAvailable, substituteSecrets, findSecretNames, createSecretScope, redact, redactDeep, scrubError } from './utils/secrets.js';
 
 /**
  * Action types the visual (Set-of-Marks) path can actually perform against a
@@ -169,6 +169,13 @@ export class Operations {
         // task (the only ones that may be resolved), and an optional
         // per-request value map that wins over the environment.
         this.secretNames = new Set();
+        // Per-run registration of resolved values (released by releaseSecrets);
+        // secretEnv=false (daemon) never reads process.env for secrets.
+        this.secretScope = createSecretScope();
+        this.secretEnv = options.secretEnv !== false;
+        // Prompt of the instruction being executed: a placeholder resolves only
+        // if it appears in THIS instruction's prompt (not just somewhere in the task).
+        this._secretScopePrompt = '';
         // Raw head metadata (meta / link / JSON-LD) of the loaded target page,
         // collected after navigation when `options.head` is set; null when not
         // requested. See utils/headMetadata.js.
@@ -519,14 +526,42 @@ export class Operations {
         }
     }
 
+    /** Value source options shared by every resolve call. */
+    #secretSrc() {
+        return { secrets: this.secrets, useEnv: this.secretEnv, scope: this.secretScope };
+    }
+
     /**
      * Adopt the secret placeholders found in `text`; fail fast (naming the
      * placeholder, never a value) when one has no value.
      * @param {string} text
      */
     #adoptSecrets(text) {
-        for (const name of assertSecretsAvailable(text, { secrets: this.secrets })) {
+        for (const name of assertSecretsAvailable(text, this.#secretSrc())) {
             this.secretNames.add(name);
+        }
+    }
+
+    /** Names allowed right now: written in the task AND in the current instruction. */
+    #allowedSecretNames() {
+        const here = new Set(findSecretNames(this._secretScopePrompt));
+        return new Set([...this.secretNames].filter(n => here.has(n)));
+    }
+
+    /**
+     * Refuse (before caching or acting) an action value carrying a placeholder
+     * this instruction does not own, e.g. one a hostile page talked the model into.
+     */
+    #checkActionSecrets(action) {
+        if (!action || typeof action.value !== 'string') return;
+        const allowed = this.#allowedSecretNames();
+        for (const name of findSecretNames(action.value)) {
+            if (!allowed.has(name)) {
+                throw new CliError(
+                    'SECRET_NOT_ALLOWED',
+                    `Secret placeholder {{secret:${name}}} is not part of this instruction's prompt; refusing to resolve it.`,
+                );
+            }
         }
     }
 
@@ -538,7 +573,7 @@ export class Operations {
      * @returns {string|undefined}
      */
     #secretText(value) {
-        return substituteSecrets(value, { allowed: this.secretNames, secrets: this.secrets });
+        return substituteSecrets(value, { allowed: this.#allowedSecretNames(), ...this.#secretSrc() });
     }
 
     /**
@@ -553,8 +588,44 @@ export class Operations {
         }
     }
 
+    /**
+     * fill/type with secret substitution. A field may truncate or reformat
+     * what it was given (maxlength, input masks), and the page then echoes
+     * THAT, not the secret: read the field back and redact it too.
+     */
+    async #typeInto(locator, method, value) {
+        const resolved = this.#secretText(value);
+        await this.#secretAct(async () => {
+            await locator[method](resolved);
+            if (resolved === value) return;
+            try {
+                const echoed = await locator.inputValue({ timeout: 1000 });
+                if (echoed && echoed !== resolved) this.secretScope.register(findSecretNames(value)[0], echoed);
+            } catch { /* not an input element: nothing to read back */ }
+        });
+    }
+
+    /** Forget every value this run resolved (call when the run's output has been delivered). */
+    releaseSecrets() {
+        this.secretScope.release();
+    }
+
     async executeTask(taskDescription) {
-        this.#adoptSecrets(JSON.stringify(taskDescription));
+        if (this.taskText == null) {
+            // Direct API use (no parseTaskDescription): the plan is the caller's own.
+            this.#adoptSecrets(JSON.stringify(taskDescription));
+        } else {
+            // The plan comes from a model / plan cache: it may only reuse
+            // placeholders the caller wrote, never invent one.
+            for (const name of findSecretNames(JSON.stringify(taskDescription))) {
+                if (!this.secretNames.has(name)) {
+                    throw new CliError(
+                        'SECRET_NOT_ALLOWED',
+                        `The task plan references {{secret:${name}}}, which is not in the task prompt; refusing to run it.`,
+                    );
+                }
+            }
+        }
         this.executionIndex = 0;
         this.extractOrdinal = 0;
         logger.info('Executing task', {
@@ -1441,6 +1512,7 @@ export class Operations {
 
         logger.info(`${context}: ${instruction.prompt}`);
 
+        this._secretScopePrompt = instruction.prompt;
         let action;
         const actionStartMs = Date.now();
         try {
@@ -1482,6 +1554,7 @@ export class Operations {
             } else {
                 ({ action, isAria } = await this.#resolveTextAction(instruction, context));
             }
+            this.#checkActionSecrets(action);
 
             if (action && action.elements && action.elements.length > 0) {
                 let descriptor = action.elements[0];
@@ -1602,11 +1675,11 @@ export class Operations {
                                 break;
                             case 'fill':
                                 logger.info(`${context}: Filling element with text`, { locator: locatorDesc, valueLength: action.value?.length || 0 });
-                                await this.#secretAct(() => locator.fill(this.#secretText(action.value)));
+                                await this.#typeInto(locator, 'fill', action.value);
                                 break;
                             case 'type':
                                 logger.info(`${context}: Typing into element`, { locator: locatorDesc, valueLength: action.value?.length || 0 });
-                                await this.#secretAct(() => locator.type(this.#secretText(action.value)));
+                                await this.#typeInto(locator, 'type', action.value);
                                 break;
                             case 'press':
                                 logger.info(`${context}: Pressing key`, { locator: locatorDesc, key: action.value });
@@ -2016,7 +2089,7 @@ export class Operations {
     async #resolveTextAction(instruction, context, { note = null, useCache = true } = {}) {
         const { context: pageContext, isAria } = await this.#getPageContext();
         let action = null;
-        const domSignature = createDomSignature(pageContext);
+        const domSignature = createDomSignature(redact(pageContext));
 
         // Check cache first
         const cacheKey = this.cacheManager.generateKey(this.url, instruction.prompt, 'action');
@@ -2079,6 +2152,9 @@ export class Operations {
                 promptTokens: response.usage.promptTokens,
                 completionTokens: response.usage.completionTokens
             });
+
+            // Never cache an action carrying a placeholder this instruction does not own.
+            this.#checkActionSecrets(action);
 
             // Cache successful result
             if (action.elements && action.elements.length > 0) {
@@ -2477,10 +2553,10 @@ export class Operations {
                 await locator.click();
                 break;
             case 'fill':
-                await this.#secretAct(() => locator.fill(this.#secretText(action.value)));
+                await this.#typeInto(locator, 'fill', action.value);
                 break;
             case 'type':
-                await this.#secretAct(() => locator.type(this.#secretText(action.value)));
+                await this.#typeInto(locator, 'type', action.value);
                 break;
             case 'press':
                 await this.#secretAct(() => locator.press(this.#secretText(action.value)));
@@ -2755,7 +2831,7 @@ export class Operations {
 
         try {
             const { context: pageContext, domTree, isAria } = await this.#getPageContext();
-            const domSignature = createDomSignature(pageContext);
+            const domSignature = createDomSignature(redact(pageContext));
 
             // Check cache first
             const cacheKey = this.cacheManager.generateKey(this.url, userPrompt, 'find');

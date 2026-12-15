@@ -31,6 +31,7 @@
  */
 
 import fs from 'node:fs';
+import { CliError } from '../utils/cliErrors.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -271,9 +272,16 @@ export function resolveParams(paramDefs, supplied) {
 export function interpolate(text, params) {
   return text.replace(/\{\{([^}]+)\}\}/g, (_, key) => {
     const trimmed = key.trim();
-    return Object.prototype.hasOwnProperty.call(params, trimmed)
-      ? params[trimmed]
-      : `{{${trimmed}}}`;
+    if (!Object.prototype.hasOwnProperty.call(params, trimmed)) return `{{${trimmed}}}`;
+    // A param VALUE must never introduce a secret placeholder: only the tool
+    // author's own template text may name secrets.
+    if (/\{\{secret:/.test(String(params[trimmed]))) {
+      throw new CliError(
+        'CONFIG_ERROR',
+        `Parameter "${trimmed}" contains a {{secret:...}} placeholder; secrets may only be named in the tool's own steps.`
+      );
+    }
+    return params[trimmed];
   });
 }
 

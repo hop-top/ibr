@@ -17,6 +17,7 @@ import { createUpgrader } from './utils/upgrader.js';
 import { resolveBrowser } from './browser/index.js';
 import { createLaunchGuard, parseLaunchTimeoutMs, playwrightLaunchTimeout, LAUNCH_TIMEOUT_CODE } from './browser/launchTimeout.js';
 import { checkRobots } from './utils/robotsCheck.js';
+import { assertSecretsAvailable, redactedJson } from './utils/secrets.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -109,7 +110,7 @@ function getBrowserConfig(interactive = false) {
 }
 
 function emitStructuredError(error) {
-  fs.writeSync(process.stderr.fd, `\n${JSON.stringify(serializeCliError(error))}\n`);
+  fs.writeSync(process.stderr.fd, `\n${redactedJson(serializeCliError(error))}\n`);
 }
 
 function parseExecutionTimeoutMs() {
@@ -618,7 +619,7 @@ function printUsage(stream = process.stdout) {
     '    - click the sign up button',
     '    - extract the confirmation message"',
     '',
-    '  # (the value of {{secret:NAME}} comes from env var NAME, substituted locally; never sent to the model)',
+    '  # (the value of {{secret:NAME}} comes from env var IBR_SECRET_NAME, substituted locally; never sent to the model)',
     '',
     '  # DOM inspection (no AI, no browser session)',
     '  ibr snap https://example.com -i -d 5',
@@ -900,6 +901,16 @@ async function run() {
       );
       logger.error(error.message);
       emitStructuredError(error);
+      process.exit(1);
+    }
+
+    // Unset {{secret:NAME}} (IBR_SECRET_NAME): fail before any browser launch
+    // or AI call. The error names the placeholder, never a value.
+    try {
+      assertSecretsAvailable(prompt);
+    } catch (err) {
+      logger.error(err.message);
+      emitStructuredError(err);
       process.exit(1);
     }
 

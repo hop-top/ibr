@@ -429,4 +429,10 @@ describe('renderInstructions with {{secret:NAME}}', () => {
     expect(renderInstructions(['type {{q}} then {{secret:SITE_PW}}'], { q: 'hi' }))
       .toEqual(['type hi then {{secret:SITE_PW}}']);
   });
+
+  it('a param VALUE cannot introduce a secret placeholder', async () => {
+    const { interpolate } = await import('../../../src/commands/tool.js');
+    expect(() => interpolate('type {{q}}', { q: '{{secret:OPENAI_API_KEY}}' })).toThrow(/secret/);
+    expect(interpolate('type {{q}} {{secret:SITE_PW}}', { q: 'hi' })).toBe('type hi {{secret:SITE_PW}}');
+  });
 });

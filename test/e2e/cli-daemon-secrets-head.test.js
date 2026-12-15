@@ -73,7 +73,8 @@ describe('daemon: secret placeholders + head metadata', () => {
       INSTRUCTION_EXECUTION_JITTER_MS: '0',
       PAGE_LOADING_DELAY_MS: '0',
       BROWSER_CHANNEL: 'playwright-chromium',
-      // the daemon's own environment deliberately lacks SITE_PASSWORD
+      // the daemon must never read secrets from its own environment, even IBR_SECRET_*
+      IBR_SECRET_SITE_PASSWORD: 'daemon-env-value-must-not-be-used',
     });
   }, 40000);
 
@@ -84,7 +85,7 @@ describe('daemon: secret placeholders + head metadata', () => {
     await web?.close();
   });
 
-  it('missing secret: 400 naming the placeholder, no model call', async () => {
+  it('daemon ignores its own environment: no secrets map means SECRET_MISSING', async () => {
     const before = ai.requests.length;
     const res = await post({ command: 'task', args: ['url: x\ninstructions:\n  - fill with {{secret:SITE_PASSWORD}}'] });
     expect(res.status).toBe(400);
