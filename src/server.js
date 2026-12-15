@@ -289,7 +289,8 @@ async function handleRequest(req, res) {
       return;
     }
 
-    // Optional additive request field:
+    // Optional additive request fields:
+    //   head:    true  -> include raw head metadata (meta/link/JSON-LD) in the result
     //   secrets: {NAME: "value"} -> values for {{secret:NAME}} placeholders in
     //            the prompt (wins over the daemon's own environment). Never
     //            logged, never sent to the model, never echoed back.
@@ -305,6 +306,10 @@ async function handleRequest(req, res) {
       }
       secrets = body.secrets;
       for (const [name, value] of Object.entries(secrets)) registerSecret(name, value);
+    }
+    if (body.head !== undefined && typeof body.head !== 'boolean') {
+      sendJSON(res, 400, { error: 'Malformed "head". Expected a boolean, e.g. {"head":true}.' });
+      return;
     }
 
     lastActivityAt = Date.now();
@@ -328,6 +333,7 @@ async function handleRequest(req, res) {
       logger.info('Executing command', { prompt: prompt.slice(0, 80) });
 
       if (secrets) slot.ops.secrets = secrets;
+      if (body.head === true) slot.ops.captureHead = true;
 
       let taskDescription;
       try {

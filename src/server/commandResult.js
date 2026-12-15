@@ -9,6 +9,8 @@ import { redactedJson } from '../utils/secrets.js';
 export function buildCommandResult(ops) {
   return redactedJson({
     extracts: ops.extracts,
+    // Additive: present only when the request asked for it (`head: true`).
+    ...(ops.captureHead ? { head: ops.head } : {}),
     tokenUsage: ops.tokenUsage,
     stats: ops.getRunStats(),
     // Additive, always present (empty on a clean run): absorbed auto-escalation

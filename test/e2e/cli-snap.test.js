@@ -91,6 +91,23 @@ describe('cli snap (story 027)', () => {
     expect(result.stdout).toContain('=== ARIA Snapshot ===');
   }, 30000);
 
+  it('snap --head prints raw head metadata JSON (meta, link, JSON-LD) and no DOM tree', async () => {
+    const env = { ...process.env };
+    delete env.OPENAI_API_KEY;
+
+    const result = await runIbr(
+      ['snap', '--head', `${web.baseUrl}/head-metadata.html`],
+      { ...env, ...SNAP_ENV },
+    );
+    expectExitOk(result);
+    expect(result.stdout).toContain('=== Head ===');
+    expect(result.stdout).not.toContain('=== DOM Tree ===');
+    const head = JSON.parse(result.stdout.split('=== Head ===\n')[1]);
+    expect(head.link).toContainEqual({ rel: 'author', href: 'https://example.com/authors/ada' });
+    expect(head.meta).toContainEqual({ name: 'author', content: 'Ada Lovelace' });
+    expect(JSON.parse(head.jsonld[0].text)['@type']).toBe('Article');
+  }, 30000);
+
   it('snap --aria does NOT output DOM Tree header', async () => {
     const env = { ...process.env };
     delete env.OPENAI_API_KEY;

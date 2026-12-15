@@ -1,5 +1,5 @@
 /**
- * Daemon /command: {{secret:NAME}} placeholders.
+ * Daemon /command: {{secret:NAME}} placeholders and raw head metadata.
  *
  * The model is a real HTTP server (fake OpenAI-compatible endpoint) that
  * records every request body, so "the model never sees the value" is asserted
@@ -34,7 +34,7 @@ function logSince(offset) {
   } finally { closeSync(fd); }
 }
 
-describe('daemon: secret placeholders', () => {
+describe('daemon: secret placeholders + head metadata', () => {
   let web;
   let ai;
   let daemon;
@@ -58,6 +58,9 @@ describe('daemon: secret placeholders', () => {
       JSON.stringify({ elements: [{ role: 'textbox', name: 'Password' }], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }),
       // 3: extract; the double "reports" the real value back
       JSON.stringify([{ echoed: SECRET }]),
+      // 4-5: second request, head only (extract)
+      JSON.stringify({ url: `${web.baseUrl}/head-metadata.html`, instructions: [{ name: 'extract', prompt: 'get the heading' }] }),
+      JSON.stringify([{ h: 'Head metadata fixture' }]),
     ]);
     daemon = await startDaemon(stateFile, {
       OPENAI_API_KEY: 'test-key',
@@ -116,10 +119,23 @@ describe('daemon: secret placeholders', () => {
     expect(log).not.toContain(encodeURIComponent(SECRET));
   }, 60000);
 
-  it('malformed secrets field is rejected with 400', async () => {
+  it('malformed secrets/head fields are rejected with 400', async () => {
     let res = await post({ command: 'task', args: ['p'], secrets: { 'bad name': 'x' } });
     expect(res.status).toBe(400);
     res = await post({ command: 'task', args: ['p'], secrets: { A: 1 } });
     expect(res.status).toBe(400);
+    res = await post({ command: 'task', args: ['p'], head: 'yes' });
+    expect(res.status).toBe(400);
   }, 15000);
+
+  it('head: true adds head next to extracts', async () => {
+    const res = await post({ command: 'task', args: ['url: head\ninstructions:\n  - get the heading'], head: true });
+    const text = await res.text();
+    expect(res.status, text).toBe(200);
+    const body = JSON.parse(text);
+    expect(body.extracts).toEqual([[{ h: 'Head metadata fixture' }]]);
+    expect(body.head.link).toContainEqual({ rel: 'canonical', href: 'https://example.com/posts/1' });
+    expect(body.head.meta).toContainEqual({ property: 'og:title', content: 'Fixture OG title' });
+    expect(JSON.parse(body.head.jsonld[0].text)['@type']).toBe('Article');
+  }, 60000);
 });
