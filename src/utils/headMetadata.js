@@ -64,7 +64,8 @@ export function truncateUtf8(text, maxBytes) {
  * @returns {Promise<object>}
  */
 export async function collectHead(page, { env = process.env } = {}) {
-  const raw = await page.evaluate(({ metaAttrs, linkAttrs, attrMax, nodeMax }) => {
+  const caps = jsonLdCaps(env);
+  const raw = await page.evaluate(({ metaAttrs, linkAttrs, attrMax, nodeMax, perBody, total }) => {
     const pick = (el, names) => {
       const out = {};
       for (const n of names) {
@@ -83,22 +84,39 @@ export async function collectHead(page, { env = process.env } = {}) {
       metaTotal: metas.length,
       link: links.slice(0, nodeMax).map(el => pick(el, linkAttrs)),
       linkTotal: links.length,
-      jsonld: [...document.querySelectorAll('script[type="application/ld+json" i]')]
-        .map(el => el.textContent || ''),
+      // Cap inside the page: never ship megabytes of JSON-LD across the wire.
+      ...(() => {
+        const enc = new TextEncoder();
+        const scripts = [...document.querySelectorAll('script[type="application/ld+json" i]')];
+        let budget = total;
+        const jsonld = [];
+        let nonEmpty = 0;
+        for (const el of scripts) {
+          const body = (el.textContent || '').trim();
+          if (!body) continue;
+          nonEmpty++;
+          if (jsonld.length >= nodeMax) continue;
+          const bytes = enc.encode(body).length;
+          // chars >= bytes/4..1, so perBody chars is a safe over-approximation
+          // of perBody bytes; the exact UTF-8 cut happens on this side.
+          const text = body.slice(0, Math.min(perBody, Math.max(budget, 0)));
+          budget -= enc.encode(text).length;
+          jsonld.push({ text, bytes });
+        }
+        return { jsonld, jsonldTotal: nonEmpty };
+      })(),
     };
-  }, { metaAttrs: META_ATTRS, linkAttrs: LINK_ATTRS, attrMax: ATTR_MAX_CHARS, nodeMax: NODE_MAX });
+  }, { metaAttrs: META_ATTRS, linkAttrs: LINK_ATTRS, attrMax: ATTR_MAX_CHARS, nodeMax: NODE_MAX, perBody: caps.perBody, total: caps.total });
 
-  const caps = jsonLdCaps(env);
   let budget = caps.total;
   let cut = 0;
   const jsonld = [];
-  for (const body of raw.jsonld) {
-    const trimmed = body.trim();
-    if (!trimmed) continue;
-    const { text, bytes, truncated } = truncateUtf8(trimmed, Math.min(caps.perBody, Math.max(budget, 0)));
-    budget -= Buffer.byteLength(text, 'utf8');
+  for (const { text: body, bytes: originalBytes } of raw.jsonld) {
+    const cutText = truncateUtf8(body, Math.min(caps.perBody, Math.max(budget, 0)));
+    budget -= Buffer.byteLength(cutText.text, 'utf8');
+    const truncated = cutText.truncated || originalBytes > Buffer.byteLength(cutText.text, 'utf8');
     if (truncated) cut++;
-    jsonld.push({ text, bytes, truncated });
+    jsonld.push({ text: cutText.text, bytes: originalBytes, truncated });
   }
 
   const head = {
@@ -112,6 +130,7 @@ export async function collectHead(page, { env = process.env } = {}) {
   if (cut) truncated.jsonld = cut;
   if (raw.metaTotal > raw.meta.length) truncated.meta = raw.metaTotal - raw.meta.length;
   if (raw.linkTotal > raw.link.length) truncated.link = raw.linkTotal - raw.link.length;
+  if (raw.jsonldTotal > raw.jsonld.length) truncated.jsonldDropped = raw.jsonldTotal - raw.jsonld.length;
   if (Object.keys(truncated).length) head.truncated = truncated;
   return redactDeep(head);
 }

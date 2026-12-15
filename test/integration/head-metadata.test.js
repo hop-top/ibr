@@ -86,6 +86,41 @@ describe('collectHead', () => {
   });
 });
 
+describe('collectHead caps inside the page', () => {
+  it('never ships oversized JSON-LD across the wire; caps the count; reports what was dropped', async () => {
+    ({ page, cleanup } = await buildOperations(url()));
+    await page.evaluate(() => {
+      const big = document.createElement('script');
+      big.type = 'application/ld+json';
+      big.textContent = JSON.stringify({ big: 'x'.repeat(3 * 1024 * 1024) });
+      document.head.appendChild(big);
+      for (let i = 0; i < 600; i++) {
+        const s = document.createElement('script');
+        s.type = 'application/ld+json';
+        s.textContent = JSON.stringify({ n: i });
+        document.body.appendChild(s);
+      }
+    });
+    const original = page.evaluate.bind(page);
+    let wire = 0;
+    page.evaluate = async (...args) => {
+      const out = await original(...args);
+      wire = JSON.stringify(out).length;
+      return out;
+    };
+
+    const head = await collectHead(page, { env: { IBR_HEAD_JSONLD_MAX_BYTES: '2000', IBR_HEAD_JSONLD_TOTAL_MAX_BYTES: '20000' } });
+
+    expect(wire).toBeLessThan(100 * 1024); // not 3 MiB
+    const bigEntry = head.jsonld.find(j => j.bytes > 3 * 1024 * 1024);
+    expect(bigEntry.truncated).toBe(true);
+    expect(Buffer.byteLength(bigEntry.text)).toBeLessThanOrEqual(2000);
+    expect(head.jsonld.length).toBeLessThanOrEqual(500);
+    expect(head.truncated.jsonldDropped).toBeGreaterThan(0);
+    expect(head.jsonld.reduce((n, j) => n + Buffer.byteLength(j.text), 0)).toBeLessThanOrEqual(20000);
+  });
+});
+
 describe('task result', () => {
   it('head is absent unless requested', async () => {
     ({ operations: ops, cleanup } = await buildOperations(url()));
