@@ -86,6 +86,19 @@ describe('waitActionable budget', () => {
     });
 });
 
+describe('press', () => {
+    it('needs the element attached, not visible or enabled', async () => {
+        expect(await actionableState(loc({ visible: false, enabled: false }), 'press')).toMatchObject({ ok: true });
+        expect(await actionableState(loc({ visible: false }), 'click')).toMatchObject({ ok: false });
+    });
+
+    it('still fails for a detached, inert or modal-blocked element', async () => {
+        expect(await actionableState(loc({ count: 0 }), 'press')).toMatchObject({ ok: false, reasons: ['detached'] });
+        expect(await actionableState(loc({ inert: true }), 'press')).toMatchObject({ ok: false, hard: true });
+        expect(await actionableState(loc({ outsideModal: true }), 'press')).toMatchObject({ ok: false, hard: true });
+    });
+});
+
 describe('open modal', () => {
     it('a target outside an open modal is a hard "not actionable" state', async () => {
         const behind = loc({ outsideModal: true });
