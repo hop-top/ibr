@@ -64,8 +64,8 @@ function makeStaleLocator() {
         fill: vi.fn().mockResolvedValue(undefined),
         type: vi.fn().mockResolvedValue(undefined),
         press: vi.fn().mockResolvedValue(undefined),
-        isVisible: vi.fn().mockResolvedValue(false),
-        isEnabled: vi.fn().mockResolvedValue(false),
+        isVisible: vi.fn().mockResolvedValue(true),
+        isEnabled: vi.fn().mockResolvedValue(true),
     };
 }
 

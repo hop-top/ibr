@@ -14,6 +14,7 @@ vi.mock('../../src/utils/logger.js');
 import { generateAIResponse } from '../../src/ai/provider.js';
 import { CacheManager } from '../../src/cache/CacheManager.js';
 import { Operations } from '../../src/Operations.js';
+import { HealingService } from '../../src/services/HealingService.js';
 
 CacheManager.mockImplementation(function () { return ({
   init: vi.fn().mockResolvedValue(undefined),
@@ -49,8 +50,13 @@ function makeScopingPage() {
   const ambiguous = makeActionLocator(2);
   const scoped = makeActionLocator(1);
 
-  const roleInParent = { first: vi.fn().mockReturnValue(scoped) };
+  // The scoped row holds one visible, enabled match (filtered, not .first()).
+  scoped.isVisible = vi.fn().mockResolvedValue(true);
+  scoped.isEnabled = vi.fn().mockResolvedValue(true);
+  const roleInParent = { count: vi.fn().mockResolvedValue(1), nth: vi.fn().mockReturnValue(scoped) };
+  ambiguous.nth = vi.fn().mockImplementation(() => makeActionLocator(1));
   const parentLocator = { getByRole: vi.fn().mockReturnValue(roleInParent) };
+  parentLocator.locator = vi.fn().mockReturnValue(parentLocator); // parent-chain walk
   const textLocator = { locator: vi.fn().mockReturnValue(parentLocator) };
 
   const bodyLocator = {
@@ -117,21 +123,43 @@ describe('Operations strict-mode scoping – actionInstruction', () => {
     expect(ambiguous.click).not.toHaveBeenCalled();
   });
 
-  it('falls back to the original locator when the prompt has no scoping context', async () => {
+  it('never clicks an ambiguous locator when the prompt has no scoping context', async () => {
     const { page, ambiguous, scoped } = makeScopingPage();
     const ops = new Operations(makeCtx(page));
+    const heal = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
     generateAIResponse.mockResolvedValue(aiResp(CLICK_DELETE));
 
-    await ops.executeTask({
+    const err = await ops.executeTask({
       url: 'https://example.com',
       instructions: [{
         name: 'click',
         // no email / quoted string / "next to ..." → no scope text
         prompt: 'delete it',
       }],
-    });
+    }).catch((e) => e);
 
-    expect(ambiguous.click).toHaveBeenCalledTimes(1);
+    expect(err.code).toBe('ELEMENT_AMBIGUOUS');
+    expect(ambiguous.click).not.toHaveBeenCalled();
     expect(scoped.click).not.toHaveBeenCalled();
+    expect(heal).toHaveBeenCalledTimes(1);
+    heal.mockRestore();
+  });
+
+  it('does not scope onto a hidden match: an unusable scoped row falls through', async () => {
+    const { page, ambiguous, scoped } = makeScopingPage();
+    scoped.isVisible.mockResolvedValue(false);
+    const ops = new Operations(makeCtx(page));
+    const heal = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+    generateAIResponse.mockResolvedValue(aiResp(CLICK_DELETE));
+
+    const err = await ops.executeTask({
+      url: 'https://example.com',
+      instructions: [{ name: 'click', prompt: 'click delete next to jad+rami@ideacrafters.com' }],
+    }).catch((e) => e);
+
+    expect(scoped.click).not.toHaveBeenCalled();
+    expect(ambiguous.click).not.toHaveBeenCalled();
+    expect(err.code).toBe('ELEMENT_AMBIGUOUS');
+    heal.mockRestore();
   });
 });

@@ -24,7 +24,7 @@ export const TARGET_CHECK_TIMEOUT_MS = 2000;
  * Run one locator state check with a hard bound. A timeout (the option or
  * the race) counts as false; any other error propagates.
  */
-async function boundedCheck(check, timeoutMs = TARGET_CHECK_TIMEOUT_MS) {
+export async function boundedCheck(check, timeoutMs = TARGET_CHECK_TIMEOUT_MS) {
   let timer;
   const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
   try {
@@ -103,11 +103,32 @@ function isRelocateDescriptor(d) {
  * count fails) is treated as "still matches", which keeps relocation off.
  */
 async function targetMatchesNothing(locator) {
+  if (locator == null) return true; // no locator at all: nothing was found
   try {
     return typeof locator?.count === 'function' && (await locator.count()) === 0;
   } catch {
     return false;
   }
+}
+
+/**
+ * Why the target cannot be acted on as it stands, or null when it can (or
+ * that is unknown). 'ambiguous': several matches; 'unusable': one match
+ * that is hidden or disabled. Relocation is offered for any of these.
+ */
+async function targetUnusableReason(locator) {
+  if (locator == null || typeof locator.count !== 'function') return null;
+  try {
+    const n = await locator.count();
+    if (n > 1) return 'ambiguous';
+    if (n === 1 && typeof locator.isVisible === 'function' && typeof locator.isEnabled === 'function') {
+      const usable = (await boundedCheck((o) => locator.isVisible(o))) && (await boundedCheck((o) => locator.isEnabled(o)));
+      return usable ? null : 'unusable';
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 /**
@@ -234,7 +255,9 @@ export class HealingService {
     const errorType = error.name || 'UNKNOWN_ERROR';
     // Relocation is offered only for a target that matches nothing (e.g. a
     // relabelled control); an existing target keeps the removal-only prompt.
-    const allowRelocate = await targetMatchesNothing(targetLocator);
+    const matchesNothing = await targetMatchesNothing(targetLocator);
+    const unusableReason = matchesNothing ? null : await targetUnusableReason(targetLocator);
+    const allowRelocate = matchesNothing || unusableReason !== null;
 
     // 1. Get similar learnings to guide inference
     const similarRules = this.learningsStore.getSimilarLearnings(signature, errorType);
@@ -263,7 +286,10 @@ export class HealingService {
           ? `\n\nYou can also suggest switching to one of these cloud providers if the site is blocking local traffic: ${availableCloud.join(', ')}.
 If you want to switch, return ONLY this JSON: { "id": "infra-switch", "action": "switch_provider", "provider": "provider-name" }`
           : '';
-        const relocateContext = allowRelocate
+        const relocateContext = unusableReason
+          ? `\n\nThe target ${unusableReason === 'ambiguous' ? 'matches several elements' : 'is hidden or disabled'}, so it cannot be acted on. If exactly one other element on the current page fulfils the operation, return ONLY this JSON instead:
+{ "id": "relocate-${Date.now()}", "action": "relocate", "descriptor": { "role": "aria-role", "name": "accessible name" } }`
+          : allowRelocate
           ? `\n\nThe target matches NO element on the current page; it may have been renamed or relabelled. If an element on the current page fulfils the operation under a different name, return ONLY this JSON instead:
 { "id": "relocate-${Date.now()}", "action": "relocate", "descriptor": { "role": "aria-role", "name": "accessible name" } }`
           : '';

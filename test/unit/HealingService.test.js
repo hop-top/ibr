@@ -141,11 +141,11 @@ describe('HealingService', () => {
       descriptor: { role: 'combobox', name: 'Field' },
     };
 
-    function makeTarget(count) {
+    function makeTarget(count, usable = false) {
       return {
         count: vi.fn().mockResolvedValue(count),
-        isVisible: vi.fn().mockResolvedValue(false),
-        isEnabled: vi.fn().mockResolvedValue(false),
+        isVisible: vi.fn().mockResolvedValue(usable),
+        isEnabled: vi.fn().mockResolvedValue(usable),
       };
     }
 
@@ -185,7 +185,7 @@ describe('HealingService', () => {
       expect(service.learningsStore.learnings).toEqual({});
     });
 
-    it('offers relocation in the prompt only when the target matches nothing', async () => {
+    it('offers relocation in the prompt only when the target cannot be acted on', async () => {
       healerReturns(relocateRule);
       const service = new HealingService(mockOps);
       await service.init();
@@ -194,18 +194,41 @@ describe('HealingService', () => {
       expect(generateAIResponse.mock.calls[0][1][0].content).toMatch(/"action": "relocate"/);
 
       generateAIResponse.mockClear();
-      await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, makeTarget(1), new Error('x'));
+      await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, makeTarget(1, true), new Error('x'));
       expect(generateAIResponse.mock.calls[0][1][0].content).not.toMatch(/relocate/);
     });
 
-    it('rejects a relocation while the original target still matches', async () => {
+    it('rejects a relocation while the original target is a usable single match', async () => {
       healerReturns(relocateRule);
       const service = new HealingService(mockOps);
       await service.init();
 
-      const fix = await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, makeTarget(1), new Error('x'));
+      const fix = await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, makeTarget(1, true), new Error('x'));
 
       expect(fix).toBeNull();
+    });
+
+    it('offers and accepts a relocation for an ambiguous or hidden target', async () => {
+      healerReturns(relocateRule);
+      const service = new HealingService(mockOps);
+      await service.init();
+
+      for (const target of [makeTarget(2, true), makeTarget(1, false)]) {
+        generateAIResponse.mockClear();
+        const fix = await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, target, new Error('x'));
+        expect(generateAIResponse.mock.calls[0][1][0].content).toMatch(/"action": "relocate"/);
+        expect(fix).toMatchObject({ action: 'relocate' });
+      }
+    });
+
+    it('offers relocation for a null target (nothing was found)', async () => {
+      healerReturns(relocateRule);
+      const service = new HealingService(mockOps);
+      await service.init();
+
+      const fix = await service.attemptHeal(pageWith(makeCandidate()), { prompt: 'click' }, null, new Error('x'));
+
+      expect(fix).toMatchObject({ action: 'relocate' });
     });
 
     it('rejects a relocated descriptor that matches several elements', async () => {
