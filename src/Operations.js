@@ -114,8 +114,11 @@ const WAIT_CONDITION_MAX_BACKOFF_MS = 8000;
 /** Head capture bound (IBR_HEAD_TIMEOUT_MS). */
 const HEAD_CAPTURE_TIMEOUT_MS = 10000;
 /** Scrolling the page into view: step and time caps (an infinite feed never settles). */
+/** Caps count only steps where the document grew (an endless feed). */
 const PREPARE_MAX_SCROLLS = 40;
 const PREPARE_MAX_MS = 15000;
+/** Absolute step ceiling for a finite page that is absurdly long. */
+const PREPARE_MAX_TOTAL_STEPS = 2000;
 /** Healer calls allowed per instruction, across every rung (IBR_HEAL_BUDGET). */
 const HEAL_BUDGET_PER_STEP = 3;
 
@@ -3203,34 +3206,47 @@ export class Operations {
     }
 
     /**
-     * Scroll down until the page stops growing, so lazy content is present.
-     * Bounded: a page that grows on every scroll (an infinite feed) must not
-     * hold the run forever, so it stops after PREPARE_MAX_SCROLLS steps or
-     * PREPARE_MAX_MS, and each page call is itself time-boxed.
+     * Scroll down so lazy content is present: to the bottom of a finite page,
+     * however long, and for as long as an endless one keeps growing, within
+     * a cap. The cap (PREPARE_MAX_SCROLLS steps / PREPARE_MAX_MS) counts only
+     * steps where the document grew; a page that stops growing is scrolled
+     * to its bottom and ends there. Each page call is time-boxed.
      * IBR_PREPARE_MAX_SCROLLS / IBR_PREPARE_MAX_MS override; 0 skips it.
      */
     async #preparePage() {
         const maxScrolls = readIntEnv('IBR_PREPARE_MAX_SCROLLS', PREPARE_MAX_SCROLLS);
         const maxMs = readMsEnv('IBR_PREPARE_MAX_MS', PREPARE_MAX_MS);
         if (maxScrolls === 0 || maxMs === 0) return;
-        const deadline = Date.now() + maxMs;
-        const bounded = (fn) => withTimeout(this.ctx.page.evaluate(fn), Math.max(1, deadline - Date.now()), 'page preparation');
-        let lastWindowScrollY;
-        let scrollCount = 0;
+        const bounded = (fn) => withTimeout(this.ctx.page.evaluate(fn), maxMs, 'page preparation');
+        let prev = null;
+        let growthSteps = 0;
+        let growthMs = 0;
+        let stuck = 0;
+        let stepStart = Date.now();
         try {
-            for (let step = 0; step < maxScrolls && Date.now() < deadline; step++) {
-                const windowScrollY = await bounded(() => window.scrollY);
-                if (windowScrollY === lastWindowScrollY) {
-                    scrollCount++;
-                    if (scrollCount >= 2) return;
-                } else {
-                    scrollCount = 0;
-                    lastWindowScrollY = windowScrollY;
+            for (let step = 0; step < PREPARE_MAX_TOTAL_STEPS; step++) {
+                const m = await bounded(() => ({
+                    y: window.scrollY,
+                    h: document.documentElement.scrollHeight,
+                    vh: window.innerHeight,
+                }));
+                if (prev && m.h > prev.h) {
+                    growthSteps++;
+                    growthMs += Date.now() - stepStart;
+                    if (growthSteps >= maxScrolls || growthMs >= maxMs) {
+                        logger.warn('Page kept growing while scrolling it into view; continuing with what loaded', { growthSteps, maxScrolls, growthMs, maxMs });
+                        return;
+                    }
                 }
+                stuck = prev && m.y === prev.y && m.h === prev.h ? stuck + 1 : 0;
+                const atBottom = m.y + m.vh >= m.h - 1;
+                if (stuck >= 2 || (prev && atBottom && m.h === prev.h)) return;
+                prev = m;
+                stepStart = Date.now();
                 await bounded(() => window.scrollTo(0, window.scrollY + window.screen.height * 0.5));
                 await this.#waitJitteredDelay(PAGE_LOADING_DELAY_MS);
             }
-            logger.warn('Page kept growing while scrolling it into view; continuing with what loaded', { maxScrolls, maxMs });
+            logger.warn('Stopped scrolling a very long page into view', { steps: PREPARE_MAX_TOTAL_STEPS });
         } catch (err) {
             if (err?.name !== 'TimeoutError') throw err;
             logger.warn('Page did not answer while scrolling it into view; continuing', { error: err.message });
