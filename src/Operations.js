@@ -71,6 +71,25 @@ const isEmptyValue = (v) =>
     || (Array.isArray(v) && v.every(isEmptyValue))
     || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isEmptyValue));
 
+/** Note telling the resolver which part of a wait-then-act prompt to act on. */
+const afterWaitNote = (tail) =>
+    `Note: the wait described at the start of this instruction is over. Act ONLY on this part: "${tail}". ` +
+    `The earlier part named what to wait for, not what to act on.`;
+
+/**
+ * Split "<wait part> then <action>" (or "... and click <x>") on the LAST
+ * `then` before an action verb, ignoring anything inside quotes: a label such
+ * as click "Save then Close" is not split. Returns null when it does not split.
+ */
+function splitWaitThenAct(prompt) {
+    // blank out quoted spans, keeping every index
+    const masked = prompt.replace(/"[^"]*"|\u201c[^\u201d]*\u201d|`[^`]*`/g, (q) => '\u0000'.repeat(q.length));
+    const m = /^(.*)[\s,]+\bthen\s+((?:click|press|tap|hit|select|choose|open|close|dismiss|submit|accept|confirm)\b.*)$/is.exec(masked)
+        ?? /^(.*)[\s,]+\band\s+((?:click|press|tap|hit)\b.*)$/is.exec(masked);
+    if (!m) return null;
+    return { wait: prompt.slice(0, m[1].length), tail: prompt.slice(prompt.length - m[2].length) };
+}
+
 /** Compare field names ignoring case and `_` / `-` / space. */
 const normKey = (k) => String(k).toLowerCase().replace(/[\s_-]+/g, '');
 
@@ -1841,9 +1860,8 @@ export class Operations {
                 // Split on the LAST "then" before any action verb; "and" only splits
                 // before an unambiguous click verb ("Save and Close" is a button name).
                 const prompt = instruction.prompt ?? '';
-                const compound = /^(.*)[\s,]+\bthen\s+((?:click|press|tap|hit|select|choose|open|close|dismiss|submit|accept|confirm)\b.*)$/is.exec(prompt)
-                    ?? /^(.*)[\s,]+\band\s+((?:click|press|tap|hit)\b.*)$/is.exec(prompt);
-                const asWait = waitPromptOf(compound ? compound[1] : prompt);
+                const compound = splitWaitThenAct(prompt);
+                const asWait = waitPromptOf(compound ? compound.wait : prompt);
                 if (asWait) {
                     logger.info(`${context}: click step reads as a wait and has nothing to click, running it as a wait: ${instruction.prompt}`);
                     await this.#waitInstruction({ ...instruction, name: 'wait', prompt: asWait });
@@ -1851,7 +1869,7 @@ export class Operations {
                         // The tail alone ("click it") has no referent: resolve the
                         // whole prompt again, without routing it to a wait a second time.
                         logger.info(`${context}: the wait is over, now acting on: ${instruction.prompt}`);
-                        await this.#actionInstruction({ ...instruction, _afterWait: true });
+                        await this.#actionInstruction({ ...instruction, _afterWait: true, _tail: compound.tail });
                     }
                     return;
                 }
@@ -2290,7 +2308,11 @@ export class Operations {
      * non-acting steps (scroll) keep the historical skip.
      */
     #isActingMiss(action, instruction) {
-        if (action?.outcome !== 'not_found' || action?.elements?.length) return false;
+        if (action?.elements?.length) return false;
+        // After a wait the step must act: an empty answer, whatever its outcome,
+        // is a miss, never a silent skip.
+        if (instruction._afterWait) return ACTING_TYPES.has(String(action?.type ?? instruction.name).toLowerCase());
+        if (action?.outcome !== 'not_found') return false;
         return ACTING_TYPES.has(String(action.type ?? instruction.name).toLowerCase());
     }
 
@@ -2531,6 +2553,10 @@ export class Operations {
      * @returns {Promise<{action: Object|null, isAria: boolean}>}
      */
     async #resolveTextAction(instruction, context, { note = null, useCache = true } = {}) {
+        if (instruction._afterWait && instruction._tail) {
+            note = afterWaitNote(instruction._tail) + (note ? `\n\n${note}` : '');
+            useCache = false;
+        }
         const { context: pageContext, isAria } = await this.#getPageContext();
         let action = null;
         const domSignature = createDomSignature(redact(pageContext));
@@ -2741,7 +2767,7 @@ export class Operations {
         const { image, mime, markMap } = await this.#getVisualRepresentation();
         const labels = [...markMap.keys()];
 
-        const messages = makeVisualFindMessage(instruction.prompt, labels);
+        const messages = makeVisualFindMessage(instruction._afterWait && instruction._tail ? `${instruction.prompt}\n\n${afterWaitNote(instruction._tail)}` : instruction.prompt, labels);
         const response = await generateAIResponse(
             this.ctx.aiProvider.modelInstance,
             messages,

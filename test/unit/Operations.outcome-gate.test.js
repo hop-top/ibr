@@ -286,6 +286,45 @@ describe('Operations: wait with a non-numeric prompt is a condition', () => {
         expect(generateAIResponse).toHaveBeenCalledTimes(4);
     });
 
+    it('after the wait, no_element_needed is a miss (re-ask, heal, ELEMENT_NOT_FOUND), never a silent success', async () => {
+        const NO_ELEMENT_NEEDED = aiResp(JSON.stringify({ elements: [], type: 'click', outcome: 'no_element_needed' }));
+        generateAIResponse.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(FOUND)
+            .mockResolvedValueOnce(NO_ELEMENT_NEEDED).mockResolvedValueOnce(NO_ELEMENT_NEEDED);
+        const page = makePage();
+
+        const err = await mk(page).executeTask(clickTask('wait for the popup then click Close')).catch((e) => e);
+
+        expect(err?.code).toBe('ELEMENT_NOT_FOUND');
+        expect(generateAIResponse).toHaveBeenCalledTimes(4); // plan-miss, verdict, resolve, one re-ask
+        expect(healSpy).toHaveBeenCalledTimes(1);
+        expect(page.getByRole().click).not.toHaveBeenCalled();
+    });
+
+    it('"wait for Submit then click Close" acts on Close: the resolver is told which part to act on', async () => {
+        generateAIResponse.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(FOUND).mockResolvedValueOnce(CLOSE);
+        const page = makePage();
+
+        await mk(page).executeTask(clickTask('wait for the Submit button to appear then click Close'));
+
+        const resolve = generateAIResponse.mock.calls[2][1].map((m) => m.content).join('\n');
+        expect(resolve).toMatch(/Act ONLY on this part: "click Close"/);
+        expect(resolve).toMatch(/wait for the Submit button to appear then click Close/); // full prompt still present
+        expect(page.getByRole).toHaveBeenCalledWith('button', expect.objectContaining({ name: 'Close' }));
+        expect(page.getByRole().click).toHaveBeenCalledTimes(1);
+    });
+
+    it('a quoted label is never split: click "Save then Close" keeps its words together', async () => {
+        const { verdict, resolve } = await compoundRun('wait for the page then click "Save then Close"');
+        expect(verdict).toMatch(/Condition: wait for the page\n/);
+        expect(resolve).toMatch(/Act ONLY on this part: "click "Save then Close""/);
+
+        generateAIResponse.mockReset();
+        generateAIResponse.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(NOT_FOUND);
+        // nothing outside the quotes splits: a plain failing click, not a wait
+        const err = await mk(makePage()).executeTask(clickTask('click "Save then Close"')).catch((e) => e);
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
+    });
+
     it('a non-wait-shaped click with nothing to click still fails', async () => {
         generateAIResponse.mockResolvedValue(NOT_FOUND);
         const err = await mk(makePage()).executeTask(clickTask('click the Wait list button')).catch((e) => e);
