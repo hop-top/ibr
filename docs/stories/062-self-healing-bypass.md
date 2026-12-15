@@ -16,7 +16,7 @@ As a user, I want `ibr` to autonomously identify and bypass page obstructions (l
 - [x] A target that is hidden, disabled, read-only (fill only), inert or outside an open modal is never acted on, in any mode; it goes to healing.
 - [x] A `wait` that is not a duration is a condition judged by a yes/no verdict (negative conditions work): polled with capped, backed-off checks, then healed (accepted only on a false-to-true flip), then `WAIT_CONDITION_TIMEOUT`. A duration ("500ms", "1 minute") sleeps.
 - [x] An `extract` declaring `fields` (tool YAML or SDK) that all come back empty is re-asked once, healed once, then `EXTRACT_EMPTY`.
-- [x] `--mode visual` re-asks and heals a missed mark; a loop body click whose target is gone after the second iteration ends the loop (`loop.ended`).
+- [x] `--mode visual` re-asks and heals a missed mark; a loop body click whose target is gone, from the second iteration on, ends the loop (`loop.ended`).
 
 ## Scenarios
 
