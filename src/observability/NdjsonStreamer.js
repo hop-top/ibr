@@ -129,6 +129,18 @@ export class NdjsonStreamer {
         this.emit({ event: 'element.relocated', timestamp: iso(), step, from, to, via });
     }
 
+    /**
+     * A loop ended because its body's click target was gone after re-ask and
+     * healing (e.g. "Load more" on the last page). Not an error.
+     * @param {Object} p
+     * @param {number} p.step - the loop's instruction index
+     * @param {number} p.iteration - the iteration whose body step missed
+     * @param {string} p.reason - why the loop ended
+     */
+    loopEnded({ step, iteration, reason }) {
+        this.emit({ event: 'loop.ended', timestamp: iso(), step, iteration, reason });
+    }
+
     visualEscalationFailed({ instructionIndex, phase, error, code, target }) {
         const ev = {
             event: 'visual.escalation_failed',

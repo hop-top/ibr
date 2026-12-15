@@ -1060,8 +1060,18 @@ export class Operations {
                     } catch (bodyError) {
                         // A body step whose target is gone after re-ask and healing
                         // ("click Load more" on the last page) ends the loop.
-                        if (bodyError?.code !== 'ELEMENT_NOT_FOUND') throw bodyError;
-                        logger.info(`${context}: Iteration ${iterationCount} ended the loop, target not found: ${String(bodyError.message).split('\n')[0]}`);
+                        // Only a click whose target stayed missing after the re-ask
+                        // and healing, on a later iteration, is a normal end
+                        // ("Load more" gone). Iteration 1, fills and descriptor
+                        // errors are real failures.
+                        const normalEnd = bodyError?.code === 'ELEMENT_NOT_FOUND'
+                            && bodyError.healingExhausted === true
+                            && bodyError.action === 'click'
+                            && iterationCount > 1;
+                        if (!normalEnd) throw bodyError;
+                        const reason = `click target not found after re-ask and healing: ${String(bodyError.message).split('\n')[0]}`;
+                        logger.info(`${context}: Iteration ${iterationCount} ended the loop, target not found: ${reason}`);
+                        streamer.loopEnded({ step: this.executionIndex, iteration: iterationCount, reason });
                         break;
                     }
 
@@ -2388,6 +2398,7 @@ export class Operations {
             `Run "ibr snap <url> -i" to inspect available interactive elements, then retry with a more specific prompt.`,
             { step: this.executionIndex, action: action.type?.toLowerCase() || instruction.name }
         );
+        notFound.healingExhausted = true; // raised only after re-ask, visual and healing
 
         if (!this.ignoreAugmentations) {
             const fix = await this.#healCall(instruction, staleLocator, notFound);

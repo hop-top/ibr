@@ -16,6 +16,7 @@ import { CacheManager } from '../../src/cache/CacheManager.js';
 import { HealingService } from '../../src/services/HealingService.js';
 import { Operations } from '../../src/Operations.js';
 import logger from '../../src/utils/logger.js';
+import { streamer } from '../../src/observability/NdjsonStreamer.js';
 
 CacheManager.mockImplementation(function () { return ({
     init: vi.fn().mockResolvedValue(undefined),
@@ -28,7 +29,7 @@ CacheManager.mockImplementation(function () { return ({
 
 let n;
 function makePage() {
-    const body = { count: vi.fn().mockResolvedValue(1), ariaSnapshot: vi.fn().mockImplementation(async () => `- generic "page ${n++}"`) };
+    const body = { count: vi.fn().mockResolvedValue(1), click: vi.fn().mockResolvedValue(undefined), fill: vi.fn().mockResolvedValue(undefined), scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined), ariaSnapshot: vi.fn().mockImplementation(async () => `- generic "page ${n++}"`) };
     return {
         content: vi.fn().mockResolvedValue('<html><head></head><body></body></html>'),
         goto: vi.fn().mockResolvedValue(undefined),
@@ -63,11 +64,15 @@ describe('Operations: loop body not_found ends the loop', () => {
     });
     afterEach(() => healSpy.mockRestore());
 
-    it('exits the loop on a final not_found, logs it, and runs the next step', async () => {
+    const CLICKED = aiResp(JSON.stringify({ elements: [{ role: 'button', name: 'Load more' }], type: 'click' }));
+
+    it('exits the loop on a later iteration whose click is gone, logs and emits loop.ended', async () => {
         generateAIResponse
-            .mockResolvedValueOnce(MORE)               // loop condition
-            .mockResolvedValueOnce(MISS).mockResolvedValueOnce(MISS) // click: plan, then the single re-ask
+            .mockResolvedValueOnce(MORE).mockResolvedValueOnce(CLICKED)  // iteration 1: click works
+            .mockResolvedValueOnce(MORE)                                  // iteration 2 condition
+            .mockResolvedValueOnce(MISS).mockResolvedValueOnce(MISS)      // click: plan, then the single re-ask
             .mockResolvedValueOnce(aiResp(JSON.stringify([{ title: 'Done' }]))); // extract after the loop
+        const ended = vi.spyOn(streamer, 'loopEnded');
         const ops = mk(makePage());
 
         await expect(ops.executeTask(TASK)).resolves.toBeUndefined();
@@ -76,6 +81,29 @@ describe('Operations: loop body not_found ends the loop', () => {
         expect(healSpy).toHaveBeenCalledTimes(1); // it healed first, then gave up
         const logged = logger.info.mock.calls.map((c) => String(c[0])).join('\n');
         expect(logged).toMatch(/ended the loop, target not found/);
+        expect(ended).toHaveBeenCalledWith(expect.objectContaining({ iteration: 2, reason: expect.stringMatching(/click target not found/) }));
+        ended.mockRestore();
+    });
+
+    it('iteration 1 missing its click is a real failure, not a loop end', async () => {
+        generateAIResponse.mockResolvedValueOnce(MORE).mockResolvedValueOnce(MISS).mockResolvedValueOnce(MISS);
+
+        const err = await mk(makePage()).executeTask(TASK).catch((e) => e);
+
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
+    });
+
+    it('a fill that misses on a later iteration still fails the run', async () => {
+        const FILLED = aiResp(JSON.stringify({ elements: [{ role: 'textbox', name: 'Q' }], type: 'fill', value: 'x' }));
+        const t = { ...TASK, instructions: [{ ...TASK.instructions[0], instructions: [{ name: 'fill', prompt: 'type x in Q' }] }] };
+        const MISS_FILL = aiResp(JSON.stringify({ elements: [], type: 'fill', outcome: 'not_found' }));
+        generateAIResponse
+            .mockResolvedValueOnce(MORE).mockResolvedValueOnce(FILLED)
+            .mockResolvedValueOnce(MORE).mockResolvedValueOnce(MISS_FILL).mockResolvedValueOnce(MISS_FILL);
+
+        const err = await mk(makePage()).executeTask(t).catch((e) => e);
+
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
     });
 
     it('a not_found OUTSIDE a loop still fails the run', async () => {
