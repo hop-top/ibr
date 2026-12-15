@@ -251,6 +251,56 @@ If the **DB is locked** (browser is open), ibr automatically copies the DB and
 its WAL/SHM files to `/tmp` and reads from the copy — the original is never
 written to. The temp files are deleted when the import finishes.
 
+### Secrets (`{{secret:NAME}}`)
+
+Log in without the password ever reaching a model. Write a placeholder in the task; ibr
+reads the real value from the environment variable `NAME` and types it locally, at the
+moment Playwright performs the fill/type.
+
+```bash
+export SITE_PASSWORD="$(op read 'op://Private/Example/password')"   # 1Password CLI; ibr has no 1Password dependency
+
+ibr "url: https://example.com/login
+instructions:
+  - fill the username field with jad@example.com
+  - fill the password field with {{secret:SITE_PASSWORD}}
+  - click sign in"
+```
+
+`NAME` is `[A-Za-z_][A-Za-z0-9_]*`. Any env source works (`op read`, `pass`, `security`, CI secrets,
+`direnv`). Pair with [`--cookies`](#authenticated-sessions---cookies) when a logged-in browser
+session already exists; use placeholders when you must perform the login itself.
+
+| Where | What it holds |
+|-------|---------------|
+| Model prompts, plan cache, action cache, augmentations | the placeholder only |
+| Page, via Playwright `fill`/`type`/`press` | the real value |
+| Logs, NDJSON stream, observability buffer, `-o` output, daemon response, error messages | placeholder (any occurrence of the value, also URL/JSON/HTML-encoded, is replaced by `{{secret:NAME}}`) |
+
+Behaviour:
+
+- **Fail fast**: an unset or empty `NAME` aborts before any browser or AI work with
+  `SECRET_MISSING: Secret placeholder {{secret:NAME}} has no value ...` (the error names the placeholder, never a value).
+- **Only placeholders you wrote resolve.** A `{{secret:OTHER}}` the model (or text on the page) invents is refused
+  with `SECRET_NOT_ALLOWED`; it never reads that variable.
+- Works in `fill`, `type` and `press` steps, in aria, dom and visual modes, and inside [tool](#tool-runner-ibr-tool)
+  steps (`{{secret:...}}` is not a `--param`).
+- Redaction covers text. A screenshot (`--annotate`, `--mode visual`) of a visible, non-password field shows what was typed;
+  use `type="password"` fields, or avoid screenshots after the fill.
+- Values are redacted once they have been resolved in the process; a value never substituted is not tracked.
+
+**Daemon.** The daemon reads `NAME` from its own environment, which was fixed when it started. `ibr --daemon`
+therefore forwards the value of every `{{secret:NAME}}` in the prompt from the calling shell's environment in the
+request body. A direct `POST /command` caller can do the same:
+
+```json
+{"command":"task","args":["url: ...\ninstructions:\n  - fill the password field with {{secret:SITE_PASSWORD}}"],
+ "secrets":{"SITE_PASSWORD":"..."}}
+```
+
+`secrets` (object of `NAME` to string) wins over the daemon's environment, applies to that request only, and is
+never logged or echoed. An unresolved placeholder returns `400` with `{"error":"...{{secret:NAME}}...","code":"SECRET_MISSING"}`.
+
 ### `--mode` Flag
 
 Control which page-representation mode the AI receives:
@@ -487,6 +537,17 @@ npm run server
 5. `POST /command` with Bearer token; server reuses the warm browser context.
 6. Server auto-shuts down after 30 min idle.
 
+### Request Fields
+
+`POST /command` takes `{"command":"task","args":["<prompt>"]}` plus optional, additive fields:
+
+| Field | Type | Effect |
+|-------|------|--------|
+| `head` | boolean | add raw [head metadata](#head-metadata---head-json) as `head` next to `extracts` |
+| `secrets` | object | values for `{{secret:NAME}}` placeholders in the prompt (see [Secrets](#secrets-secretname)) |
+
+The success body is `{ extracts, tokenUsage, stats, visualEscalationFailures }` (+ `head` when requested).
+
 ### Security
 
 - Localhost-only (`127.0.0.1`); not accessible remotely.
@@ -622,6 +683,7 @@ ibr snap <url> [flags]
 | `-a` | Annotated screenshot → `/tmp/ibr-dom-annotated.png` (dom mode only) |
 | `-d <N>` | Depth limit — truncate tree at depth N (dom mode only) |
 | `-s <selector>` | Scope output to a CSS selector subtree (dom mode only) |
+| `--head` | Print the page's raw head metadata (all `<meta>`, `<link>`, JSON-LD bodies) as JSON instead of a tree; see [Head Metadata](#head-metadata---head-json) |
 
 Two representations are available:
 
@@ -1297,6 +1359,52 @@ Token usage summary {
   totalTokens: 1700
 }
 ```
+
+### Head Metadata (`--head-json`)
+
+Raw `<head>` metadata of the page the browser already loaded: no second fetch, no AI call. Useful next to
+extracts for provenance (canonical URL, author, publish date, structured data).
+
+```bash
+ibr --head-json head.json "url: https://example.com/post\ninstructions:\n  - extract the title"   # file
+ibr --quiet --head-json - "..."                  # stdout: exactly the head JSON document
+ibr snap --head https://example.com/post         # no task, no AI: "=== Head ===" then the JSON
+curl -s -H "Authorization: Bearer $TOKEN" -d '{"command":"task","args":["..."],"head":true}' \
+  http://127.0.0.1:$PORT/command                 # daemon: `head` beside `extracts`
+```
+
+The head is read right after the task URL loads (before the instructions run). Shape:
+
+```json
+{
+  "url": "https://example.com/post",
+  "title": "Post",
+  "meta": [
+    { "charset": "UTF-8" },
+    { "name": "author", "content": "Ada Lovelace" },
+    { "property": "og:title", "content": "Post" },
+    { "itemprop": "datePublished", "content": "2024-05-01" },
+    { "http-equiv": "content-language", "content": "en" }
+  ],
+  "link": [
+    { "rel": "canonical", "href": "https://example.com/post" },
+    { "rel": "author", "href": "https://example.com/authors/ada" },
+    { "rel": "alternate", "hreflang": "fr", "href": "https://example.com/fr/post" }
+  ],
+  "jsonld": [ { "text": "{\"@context\":\"https://schema.org\", ...}", "bytes": 412, "truncated": false } ]
+}
+```
+
+- Only attributes present on an element are emitted (`meta`: `name`, `property`, `itemprop`, `http-equiv`,
+  `charset`, `content`, `media`; `link`: `rel`, `href`, `hreflang`, `type`, `title`, `media`, `sizes`, `as`).
+  Entries keep document order; attribute values over 4096 chars are cut; at most 500 `meta` and 500 `link`.
+- `jsonld[].text` is the raw `<script type="application/ld+json">` body (head and body, document order),
+  not parsed (invalid JSON-LD is returned as-is). Each body is capped at 64 KiB
+  (`IBR_HEAD_JSONLD_MAX_BYTES`), all bodies at 256 KiB (`IBR_HEAD_JSONLD_TOTAL_MAX_BYTES`); the cut is UTF-8 safe,
+  `bytes` is the original size and `truncated` is `true` when cut.
+- A top-level `truncated` object (`{ "jsonld": n, "meta": n, "link": n }`) appears only when something was dropped.
+- If capture fails, the run still succeeds and `head` is `{ "error": "<message>" }`.
+- Not requested: no `head` key anywhere, no cost.
 
 ### Run Stats (`--stats-json`)
 

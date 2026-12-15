@@ -9,6 +9,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Added
 
+- **Secret placeholders**: `{{secret:NAME}}` in a task is filled/typed from env var
+  `NAME` locally at the Playwright call; the model, plan/action caches, logs, NDJSON
+  stream, observability buffer, extracts, daemon responses and error messages only
+  ever see the placeholder (resolved values are redacted everywhere). Unset `NAME`
+  fails fast with `SECRET_MISSING`; only placeholders written in the task resolve
+  (`SECRET_NOT_ALLOWED` otherwise). Daemon `POST /command` accepts `secrets`;
+  `ibr --daemon` forwards them from the caller's env. Tool steps keep
+  `{{secret:...}}` verbatim.
+- **Head metadata**: `ibr snap --head`, `--head-json <path|->` and daemon
+  `{"head":true}` return every `<meta>`, `<link>` and JSON-LD body of the loaded page
+  (no second fetch, no AI). JSON-LD capped at 64 KiB per body / 256 KiB total
+  (`IBR_HEAD_JSONLD_MAX_BYTES`, `IBR_HEAD_JSONLD_TOTAL_MAX_BYTES`).
 - **Task plan cache**: the task-parse LLM call is cached by exact task text
   (whitespace-normalized) + provider/model + parser-prompt hash + ibr version,
   so a fully warm run (plan + extract maps) makes 0 LLM calls. TTL
