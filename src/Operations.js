@@ -3344,7 +3344,13 @@ export class Operations {
                 } else {
                     await bounded(() => window.scrollBy(0, window.innerHeight));
                     // two frames: layout and observers run before the next measure
-                    await bounded(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+                    // (a hidden or background page never runs rAF: race it with a timer,
+                    // and survive a page that has none)
+                    await bounded(() => new Promise((resolve) => {
+                        const timer = setTimeout(resolve, 50);
+                        if (typeof requestAnimationFrame !== 'function') return;
+                        requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+                    }));
                 }
             }
             logger.warn('Stopped scrolling a very long page into view', { steps: PREPARE_MAX_TOTAL_STEPS });
