@@ -286,10 +286,19 @@ The event fires once, only after the action on the new target succeeds.
 | `step` | Instruction index |
 | `from` | The descriptor that matched nothing (locator description) |
 | `to` | The target the action ran on: a descriptor, `scoped(...)`, or `visual-mark=<label>` / `visual-grid=<label>` |
-| `via` | `"reask"`, `"visual"` or `"healing"`: which rung found it |
+| `via` | `"reask"`, `"visual"`, `"healing"` or `"narrowing"` (an ambiguous match narrowed to one candidate): which rung found it |
 
 If no rung finds a single unambiguous match the run fails with
 `ELEMENT_NOT_FOUND` naming both the original and the re-asked descriptor.
+
+Another page is never searched. **DO** treat `element.relocated` in a
+replayed plan or tool as a sign that the plan is stale and should be
+refreshed.
+
+```bash
+NDJSON_STREAM=true ibr "..." 2>&1 1>/dev/null \
+  | jq -c 'select(.event == "element.relocated")'
+```
 
 ### Always-heal error codes
 
@@ -301,17 +310,9 @@ none is a silent skip.
 | `ELEMENT_NOT_FOUND` | model answered `not_found` (or the target matched nothing) and re-ask, visual, healing found nothing | restate the prompt against a real element; `ibr snap -i` |
 | `ELEMENT_AMBIGUOUS` | several matches; no single usable candidate, re-ask or healing resolved it | name the element more specifically |
 | `WAIT_CONDITION_TIMEOUT` | non-numeric `wait` condition never held (`IBR_WAIT_TIMEOUT_MS`) | check the condition; numeric `wait` for a fixed delay |
-| `EXTRACT_EMPTY` | extract declared `fields`, all empty after re-ask and heal | page blocked/not loaded; inspect with `ibr snap` |
+| `EXTRACT_EMPTY` | extract declared `fields` (tool YAML `fields:` or SDK; undeclared extracts are never gated), all empty after re-ask and heal | page blocked/not loaded; inspect with `ibr snap` |
 
 Only `no_element_needed`, an undefined outcome and page-level scrolls skip.
-Another page is never searched. **DO** treat `element.relocated` in a
-replayed plan or tool as a sign that the plan is stale and should be
-refreshed.
-
-```bash
-NDJSON_STREAM=true ibr "..." 2>&1 1>/dev/null \
-  | jq -c 'select(.event == "element.relocated")'
-```
 
 ### Absorbed escalation failures (`visual.escalation_failed`)
 

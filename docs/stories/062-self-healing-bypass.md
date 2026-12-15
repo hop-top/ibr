@@ -14,7 +14,9 @@ As a user, I want `ibr` to autonomously identify and bypass page obstructions (l
 - [x] Always-heal: any job, step or sequence that cannot complete enters healing; none ends in a silent skip. A `not_found` reply on click/fill/type/press fails in every mode (re-ask, visual under `--mode auto`, healing relocate, then `ELEMENT_NOT_FOUND`); only `no_element_needed`, an undefined outcome and page-level scrolls skip.
 - [x] An ambiguous match is narrowed deterministically (exact accessible name, prompt scope, the single visible/enabled/editable candidate), else re-asked with the candidates listed, else healed by relocate, else `ELEMENT_AMBIGUOUS`; a raw strict-mode error never escapes.
 - [x] A target that is hidden, disabled, read-only (fill/type) or inert is never acted on, in any mode; it goes to healing.
-- [x] A non-numeric `wait` is a condition: polled, then healed against the condition, then `WAIT_CONDITION_TIMEOUT`. An `extract` declaring `fields` that all come back empty is re-asked once, healed once, then `EXTRACT_EMPTY`.
+- [x] A `wait` that is not a duration is a condition judged by a yes/no verdict (negative conditions work): polled with capped, backed-off checks, then healed (accepted only on a false-to-true flip), then `WAIT_CONDITION_TIMEOUT`. A duration ("500ms", "1 minute") sleeps.
+- [x] An `extract` declaring `fields` (tool YAML or SDK) that all come back empty is re-asked once, healed once, then `EXTRACT_EMPTY`.
+- [x] `--mode visual` re-asks and heals a missed mark; a loop body whose target is gone ends the loop.
 
 ## Scenarios
 

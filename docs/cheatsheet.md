@@ -145,16 +145,16 @@ Auto escalation: in `--mode auto`, when the aria + dom text attempt fails (the m
 
 If the visual attempt errors, the error is absorbed and the instruction falls through to healing — so the run often still exits 0. The absorbed error is reported as a `visual.escalation_failed` NDJSON event and in `visualEscalationFailures` on the run, never only in the logs.
 
-Element relocation: a returned descriptor that matches nothing on the page (e.g. a relabelled control) is re-asked once with a fresh snapshot, then tried visually (`--mode auto`), then offered to healing as a relocate hypothesis. Success emits an `element.relocated` NDJSON event `{step, from, to, via}` (`via`: `reask` / `visual` / `healing`), only after the action succeeds; failure raises `ELEMENT_NOT_FOUND` naming both descriptors. Same page only, no navigation.
+Element relocation: a returned descriptor that matches nothing on the page (e.g. a relabelled control) is re-asked once with a fresh snapshot, then tried visually (`--mode auto`), then offered to healing as a relocate hypothesis. Success emits an `element.relocated` NDJSON event `{step, from, to, via}` (`via`: `reask` / `visual` / `healing` / `narrowing`), only after the action succeeds; failure raises `ELEMENT_NOT_FOUND` naming both descriptors. Same page only, no navigation.
 
-Always-heal: `not_found` on a click/fill/type/press (any mode) re-asks, heals, then raises `ELEMENT_NOT_FOUND`; an ambiguous match narrows to the one visible/enabled/editable candidate (exact accessible name first) or raises `ELEMENT_AMBIGUOUS`; hidden/disabled/inert targets are never acted on; a non-numeric `wait` is a condition (`WAIT_CONDITION_TIMEOUT`); an `extract` declaring `fields` that all come back empty raises `EXTRACT_EMPTY`.
+Always-heal: `not_found` on a click/fill/type/press (any mode) re-asks, heals, then raises `ELEMENT_NOT_FOUND`; an ambiguous match narrows to the one visible/enabled/editable candidate (exact accessible name first) or raises `ELEMENT_AMBIGUOUS`; hidden/disabled/inert targets are never acted on (hidden/disabled wait up to the action budget, inert/read-only fail after 3 s), also after a heal; a `wait` that is not a duration ("5", "500ms", "1 minute") is a yes/no condition (`WAIT_CONDITION_TIMEOUT`); an `extract` declaring `fields` (tool YAML `fields:` or SDK) that all come back empty raises `EXTRACT_EMPTY`; in a loop body a final `not_found` ends the loop; `--mode visual` re-asks and heals a missed mark too. Healer calls per instruction are capped by `IBR_HEAL_BUDGET` (default 3).
 
 The model's `outcome` on an element-less reply decides whether escalation happens at all:
 
 | `outcome` | Means | Auto-mode effect |
 |-----------|-------|------------------|
 | `found` | The reply carries the element(s) to act on | Normal action |
-| `not_found` | Looked for the named element, it is not on the page — a genuine miss | Escalates to visual |
+| `not_found` | Looked for the named element, it is not on the page — a genuine miss | Re-asks once first. `--mode auto` then escalates to visual, then healing; outside auto it goes straight to healing. Still unresolved: fails with `ELEMENT_NOT_FOUND` (never a skip) |
 | `no_element_needed` | The step needs no element (page-level `scroll`, an optional action legitimately absent) | Skipped; no escalation, no vision call |
 | _(absent / unrecognised)_ | The model said nothing | Skipped, exactly as before this field existed |
 
@@ -337,12 +337,16 @@ params:
   - name: count
     default: "5"
 url: "https://example.com/search?q={{query}}"
+fields:                  # optional; enables EXTRACT_EMPTY
+  - title
+  - url
 instructions:
   - extract the top {{count}} results with titles and URLs
 ```
 
 A step whose placeholders all resolve empty/unset is dropped (optional-param steps
-need no "if not empty" wording).
+need no "if not empty" wording). `fields:` is a block list (`- title`); it makes an
+all-empty extract fail with `EXTRACT_EMPTY`, and applies to single-extract tools only.
 
 ---
 
