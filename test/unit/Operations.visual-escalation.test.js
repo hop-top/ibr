@@ -371,7 +371,7 @@ describe('Operations auto-mode visual escalation', () => {
         expect(attemptHealSpy).not.toHaveBeenCalled();
     });
 
-    it('(h) a secret placeholder reaches the visual retry still as a placeholder and is resolved there', async () => {
+    it('(h) a secret fill is never escalated to a visually chosen target; it goes to healing', async () => {
         process.env.IBR_SECRET_ESC_PW = 'esc-secret-value-1';
         try {
             const failingFillLocator = makeLocator();
@@ -388,10 +388,12 @@ describe('Operations auto-mode visual escalation', () => {
 
             const ops = new Operations(makeCtx(page), { mode: 'auto' });
             const prompt = 'fill the password box with {{secret:ESC_PW}}';
-            await ops.executeTask({ ...TASK, instructions: [{ name: 'fill', prompt }] });
+            await ops.executeTask({ ...TASK, instructions: [{ name: 'fill', prompt }] }).catch(() => {});
 
-            expect(visualLocator.fill).toHaveBeenCalledWith('esc-secret-value-1');
-            // the visual-find request carried the placeholder, never the value
+            // no screenshot, no vision call, nothing typed into a visual target
+            expect(mockRepresent).not.toHaveBeenCalled();
+            expect(visualLocator.fill).not.toHaveBeenCalled();
+            expect(attemptHealSpy).toHaveBeenCalledTimes(1);
             expect(JSON.stringify(generateAIResponse.mock.calls)).not.toContain('esc-secret-value-1');
         } finally {
             delete process.env.IBR_SECRET_ESC_PW;
@@ -773,6 +775,66 @@ describe('Operations auto-mode visual escalation', () => {
         expect(page.mouse.click).toHaveBeenCalledWith(125, 230);
         expect(page.keyboard.type).toHaveBeenCalledWith('user@example.com');
         expect(attemptHealSpy).not.toHaveBeenCalled();
+    });
+
+    // (q2) the grid fill is read back: a swallowed fill is a failure.
+    describe('(q2) grid fill read-back and secrets', () => {
+        const FILL_RESP = (value) => aiResp(JSON.stringify({ elements: [{ role: 'textbox', name: 'Email' }], type: 'fill', value }));
+        const gridSetup = () => {
+            mockRepresent = vi.fn().mockResolvedValue({
+                image: IMAGE_BUFFER, mime: 'image/png',
+                markMap: gridMarkMap('r0c0', { x: 100, y: 200, width: 50, height: 60 }), strategy: 'grid',
+            });
+            VisualRepresenter.mockImplementation(function () { return ({ represent: mockRepresent }); });
+            const failing = makeLocator();
+            failing.fill = vi.fn().mockRejectedValue(new Error('element is not visible'));
+            resolveElement.mockReturnValue(failing);
+        };
+        const fillTask = (prompt) => ({ ...TASK, instructions: [{ name: 'fill', prompt }] });
+
+        it('a focused field that kept nothing fails the escalation (absorbed, then healing)', async () => {
+            gridSetup();
+            page.evaluate = vi.fn().mockResolvedValue(''); // the field holds nothing before or after
+            generateAIResponse.mockResolvedValueOnce(FILL_RESP('user@example.com')).mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: 'r0c0' }])));
+            const failedSpy = vi.spyOn(streamer, 'visualEscalationFailed');
+
+            await new Operations(makeCtx(page), { mode: 'auto' }).executeTask(fillTask("type 'user@example.com' in the email box")).catch(() => {});
+
+            expect(failedSpy).toHaveBeenCalledWith(expect.objectContaining({ phase: 'execution' }));
+            expect(String(failedSpy.mock.calls[0][0].error)).not.toContain('user@example.com');
+            expect(attemptHealSpy).toHaveBeenCalledTimes(1);
+            failedSpy.mockRestore();
+        });
+
+        it('a focused field that now holds the text passes', async () => {
+            gridSetup();
+            page.evaluate = vi.fn().mockResolvedValueOnce(0).mockResolvedValueOnce(0); // other evaluate calls
+            page.evaluate = vi.fn(async (fn) => (String(fn).includes('activeElement') ? (page.evaluate.typed ? 'user@example.com' : '') : 0));
+            page.keyboard.type = vi.fn(async () => { page.evaluate.typed = true; });
+            generateAIResponse.mockResolvedValueOnce(FILL_RESP('user@example.com')).mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: 'r0c0' }])));
+
+            await new Operations(makeCtx(page), { mode: 'auto' }).executeTask(fillTask("type 'user@example.com' in the email box"));
+
+            expect(attemptHealSpy).not.toHaveBeenCalled();
+        });
+
+        it('a secret fill is never escalated to a visual target', async () => {
+            gridSetup();
+            process.env.IBR_SECRET_PW = 'S3cretValue!x';
+            try {
+                generateAIResponse.mockResolvedValueOnce(FILL_RESP('{{secret:PW}}'));
+                const ops = new Operations(makeCtx(page), { mode: 'auto' });
+                ops.secretEnv = true;
+
+                await ops.executeTask(fillTask('enter {{secret:PW}} in the password box')).catch(() => {});
+
+                expect(mockRepresent).not.toHaveBeenCalled();
+                expect(page.mouse.click).not.toHaveBeenCalled();
+                expect(page.keyboard.type).not.toHaveBeenCalled();
+            } finally {
+                delete process.env.IBR_SECRET_PW;
+            }
+        });
     });
 
     // ── absorbed-error visibility (r)–(w) ─────────────────────────────────
