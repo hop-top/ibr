@@ -123,7 +123,10 @@ describe('HealingService', () => {
     const locator = makeLocator();
     const error = new Error('obscured');
 
-    await service.attemptHeal(page, { prompt: 'click' }, locator, error);
+    const healed = await service.attemptHeal(page, { prompt: 'click' }, locator, error);
+    // Nothing is learned until the caller's retry succeeded.
+    expect(service.learningsStore.learnings).toEqual({});
+    await service.commit(healed);
 
     const html = await page.content();
     const signature = createDomSignature(html);
@@ -346,6 +349,69 @@ describe('HealingService', () => {
     });
   });
 
+  describe('a heal with no target and no outcome check', () => {
+    it('rejects a removal before mutating the page', async () => {
+      const rule = { id: 'rm-9', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+      generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+      const service = new HealingService({ ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } });
+      await service.init();
+      const page = makePage();
+
+      const fix = await service.attemptHeal(page, { prompt: 'click' }, null, new Error('x'));
+
+      expect(fix).toBeNull();
+      expect(page.evaluate).not.toHaveBeenCalled();
+      const reward = await Session.mock.calls.at(-1)[2].score(JSON.stringify(rule), {});
+      expect(reward.score).toBe(0);
+    });
+  });
+
+  describe('click heals are scored with a trial click', () => {
+    const rule = { id: 'rm-trial', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+    const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
+
+    async function scoreWith(clicks) {
+      generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+      const service = new HealingService(mockOps);
+      await service.init();
+      const target = makeLocator(true);
+      const results = [...clicks];
+      target.click = vi.fn(async (opts) => {
+        expect(opts.trial).toBe(true);
+        const r = results.shift();
+        if (!r) throw new Error('click intercepted by .overlay');
+      });
+      const fix = await service.attemptHeal(makePage(), { name: 'click', prompt: 'click' }, target, new Error('x'));
+      return { fix, target };
+    }
+
+    it('accepts a rule after which the trial click goes from failing to passing', async () => {
+      const { fix, target } = await scoreWith([false, true]);
+      expect(fix?.id).toBe('rm-trial');
+      expect(target.click).toHaveBeenCalledTimes(2);
+    });
+
+    it('rejects when the click already worked before the rule (no causality)', async () => {
+      const { fix } = await scoreWith([true, true]);
+      expect(fix).toBeNull();
+    });
+
+    it('rejects when the click still fails after the rule', async () => {
+      const { fix } = await scoreWith([false, false]);
+      expect(fix).toBeNull();
+    });
+
+    it('does not use a trial click for a fill', async () => {
+      generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+      const service = new HealingService(mockOps);
+      await service.init();
+      const target = makeLocator(true);
+      target.click = vi.fn();
+      await service.attemptHeal(makePage(), { name: 'fill', prompt: 'fill' }, target, new Error('x'));
+      expect(target.click).not.toHaveBeenCalled();
+    });
+  });
+
   describe('outcome-verified heals need a false -> true flip', () => {
     const rule = { id: 'rm-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
     const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
@@ -360,13 +426,15 @@ describe('HealingService', () => {
       const opts = { verify, allowRelocate: false };
       if (baseline !== undefined) opts.baseline = baseline;
       const fix = await service.attemptHeal(page, { prompt: 'wait' }, null, new Error('x'), null, opts);
-      return { fix, record };
+      return { fix, record, service };
     }
 
     it('accepts and persists a rule after which the outcome flips to true', async () => {
       const verify = vi.fn().mockResolvedValue(true);
-      const { fix, record } = await heal({ verify, baseline: false });
+      const { fix, record, service } = await heal({ verify, baseline: false });
       expect(fix?.id).toBe('rm-1');
+      expect(record).not.toHaveBeenCalled(); // not until the caller commits
+      await service.commit(fix);
       expect(record).toHaveBeenCalledTimes(1);
       expect(verify).toHaveBeenCalledTimes(1); // known baseline: no extra check
     });

@@ -406,6 +406,24 @@ describe('Operations: the gate also guards the retry after a heal', () => {
         expect(upsert).toHaveBeenCalledWith(removalRule);
     });
 
+    it('commits the learning only after the retry succeeded', async () => {
+        const commit = vi.spyOn(HealingService.prototype, 'commit').mockResolvedValue(undefined);
+        const bad = makeEl({ inert: true });
+        resolveElement.mockReturnValue(bad);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Email' }));
+        healSpy.mockResolvedValue(removalRule);
+        await run(makePage()).catch(() => {});
+        expect(commit).not.toHaveBeenCalled(); // retry failed the gate
+
+        const good = makeEl({ visible: false });
+        resolveElement.mockReturnValue(good);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Email' }));
+        healSpy.mockImplementation(async () => { good.isVisible.mockResolvedValue(true); return removalRule; });
+        await run(makePage());
+        expect(commit).toHaveBeenCalledWith(removalRule);
+        commit.mockRestore();
+    });
+
     it('never fills a read-only relocated target', async () => {
         const stale = makeEl({ visible: false });
         const ro = makeEl({ editable: false });
