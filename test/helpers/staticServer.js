@@ -15,11 +15,16 @@ const FIXTURES_DIR = path.resolve(__dirname, '../fixtures/html');
  * for pages whose real path has no .html basename (e.g. /search/advanced).
  *
  * @param {{ routes?: Record<string, string> }} [opts]
- * @returns {Promise<{ baseUrl: string, close: () => void }>}
+ * Every request path+query is appended to `requests`, so a test can assert what
+ * a fixture page reported back (e.g. an outcome beacon) after the browser is gone.
+ *
+ * @returns {Promise<{ baseUrl: string, requests: string[], close: () => void }>}
  */
 export function startStaticServer({ routes = {} } = {}) {
   return new Promise((resolve, reject) => {
+    const requests = [];
     const server = http.createServer((req, res) => {
+      requests.push(req.url);
       const reqPath = req.url.split('?')[0];
       const filename = routes[reqPath] ?? path.basename(reqPath);
       const filePath = path.join(FIXTURES_DIR, filename);
@@ -39,6 +44,7 @@ export function startStaticServer({ routes = {} } = {}) {
       const { port } = server.address();
       resolve({
         baseUrl: `http://127.0.0.1:${port}`,
+        requests,
         close: () => new Promise(r => server.close(r)),
       });
     });

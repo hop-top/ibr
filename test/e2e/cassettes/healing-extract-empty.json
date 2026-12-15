@@ -1,0 +1,8 @@
+[
+  "{\"url\": \"{SERVER_URL}/continue-only.html\", \"instructions\": [{\"name\": \"extract\", \"prompt\": \"the product title and price\"}]}",
+  "[{\"title\": \"\", \"price\": \"\"}]",
+  "[{\"title\": \"\", \"price\": \"\"}]",
+  "{\"id\": \"auto-fix-none\", \"urlPattern\": \".*\", \"domMutations\": {\"remove\": [\"#nothing\"]}}",
+  "{\"id\": \"auto-fix-none\", \"urlPattern\": \".*\", \"domMutations\": {\"remove\": [\"#nothing\"]}}",
+  "{\"id\": \"auto-fix-none\", \"urlPattern\": \".*\", \"domMutations\": {\"remove\": [\"#nothing\"]}}"
+]

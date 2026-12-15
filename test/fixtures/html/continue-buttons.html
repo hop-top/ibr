@@ -3,9 +3,13 @@
 <head><title>Sign in</title></head>
 <body>
   <!-- Four buttons whose names all contain "Continue"; only the last is exactly "Continue". -->
-  <button type="button" onclick="document.title = 'phone';">Continue with phone</button>
-  <button type="button" onclick="document.title = 'google';">Continue with Google</button>
-  <button type="button" onclick="document.title = 'apple';">Continue with Apple</button>
-  <button type="button" onclick="document.title = 'plain';">Continue</button>
+  <button type="button" onclick="document.title = 'phone'; outcome('phone');">Continue with phone</button>
+  <button type="button" onclick="document.title = 'google'; outcome('google');">Continue with Google</button>
+  <button type="button" onclick="document.title = 'apple'; outcome('apple');">Continue with Apple</button>
+  <button type="button" onclick="document.title = 'plain'; outcome('plain');">Continue</button>
+  <script>
+    // Report what happened, so a test can read it after the browser is gone.
+    function outcome(v) { fetch('/outcome.html?v=' + encodeURIComponent(v), { keepalive: true }).catch(function () {}); }
+  </script>
 </body>
 </html>
