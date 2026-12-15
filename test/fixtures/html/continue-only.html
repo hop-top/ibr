@@ -3,7 +3,10 @@
 <head><title>Continue only</title></head>
 <body>
   <!-- A step page: the only control is "Continue"; there is no "Submit". -->
-  <button type="button" onclick="document.getElementById('status').textContent = 'continued';">Continue</button>
+  <button type="button" onclick="document.getElementById('status').textContent = 'continued'; outcome('continued');">Continue</button>
   <p id="status"></p>
+  <script>
+    function outcome(v) { fetch('/outcome.html?v=' + encodeURIComponent(v), { keepalive: true }).catch(function () {}); }
+  </script>
 </body>
 </html>

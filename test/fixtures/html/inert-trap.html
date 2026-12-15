@@ -2,11 +2,12 @@
 <html>
 <head><title>Inert trap</title></head>
 <body>
-  <!-- A visible text input plus an inert, invisible password input sharing its label. -->
-  <input id="visible" type="text" aria-label="Email" oninput="document.title = 'visible:' + this.value; outcome(document.title);">
+  <!-- An inert, invisible password input sharing its label comes FIRST in the
+       DOM, so a ".first()" pick lands on it; the visible text input follows. -->
   <input id="trap" type="password" aria-label="Email" inert
          style="position:absolute;left:0;top:0;width:120px;height:20px;opacity:0;"
          oninput="document.title = 'trap'; outcome('trap');">
+  <input id="visible" type="text" aria-label="Email" oninput="document.title = 'visible:' + this.value; outcome(document.title);">
   <script>
     // Report what happened, so a test can read it after the browser is gone.
     function outcome(v) { fetch('/outcome.html?v=' + encodeURIComponent(v), { keepalive: true }).catch(function () {}); }
