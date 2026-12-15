@@ -278,31 +278,42 @@ placeholders when you must perform the login itself.
 |-------|---------------|
 | Model prompts, plan cache, action cache, augmentations | the placeholder only |
 | Page, via Playwright `fill`/`type`/`press` | the real value |
-| Logs, NDJSON stream, observability buffer, `-o` output, daemon response, error messages | placeholder (any occurrence of the value, also JSON/URL/form/HTML/base64-encoded, is replaced by `{{secret:NAME}}`) |
+| Logs, NDJSON stream, observability buffer, `-o` output, daemon response, error messages | placeholder (any occurrence of the value, also its JSON, URL (upper/lower-case hex, strict RFC 3986), form, HTML and double-encoded-JSON forms, and its base64 on its own, is replaced by `{{secret:NAME}}`) |
 
 Behaviour:
 
 - **Fail fast**: an unset or empty variable aborts before any browser launch or AI call with
   `SECRET_MISSING: Secret placeholder {{secret:NAME}} has no value ...` (names the placeholder, never a value).
 - **Minimum length**: values under 4 characters are refused (`SECRET_TOO_SHORT`: they cannot be redacted safely);
-  under 6 characters works but warns.
+  under 6 characters works but warns once.
 - **Only placeholders you wrote resolve, and only in the step that wrote them.** The task text is the allowlist:
   a placeholder the planner model invents (`SECRET_NOT_ALLOWED` before the run starts), or one a hostile page talks
   the model into emitting during an unrelated step (`SECRET_NOT_ALLOWED`), never reads a variable. A refused action is not cached.
-- Tool steps keep `{{secret:...}}` verbatim; a `--param` value cannot introduce one.
+- **Same-step limit**: scoping protects *unrelated* steps. Within the step that owns the placeholder, a hostile page
+  can still steer the model to a different, attacker-readable field and the secret will be typed there. Use
+  secrets only on pages you trust for that step, and prefer `type="password"` targets.
+- Tool steps keep `{{secret:...}}` verbatim. Only the tool author's own step text can name a secret: a `--param`
+  value (including a YAML `default:`) cannot introduce one, and values that would only form a placeholder when
+  concatenated (`{{a}}{{b}}`) are rejected with `CONFIG_ERROR`.
+- **Not covered by redaction**: base64 of the value inside a larger string (for example a `Basic` auth header of
+  `user:password`), double-URL-encoding, `escape()`, hex dumps, or any other transform the page applies.
 - **Fields that transform the value**: after each fill ibr reads the field back; if `maxlength` or an input mask
-  changed what was kept, the kept form is redacted too. Page-transformed echoes elsewhere (the page rewriting the value
+  changed what was kept, the kept form is redacted too (the grid/keyboard path reads the focused field). A kept form
+  of 1-3 characters is redacted only if it is a prefix of the secret, which also redacts that short string elsewhere in
+  the run's prompts and logs: a deliberate over-redaction trade-off. Page-transformed echoes elsewhere (the page rewriting the value
   into some other text) are not covered.
 - **Modes**: text fill/type/press in aria and dom mode are covered by integration tests; the visual-mode paths
   (element mark, grid cell via keyboard, auto-escalation retry) are covered by unit tests against a stubbed page.
-- **Screenshots** (`--annotate`, `--mode visual`) of a visible, non-password field show what was typed; use
-  `type="password"` fields or avoid screenshots after the fill.
+- **Screenshots** (`--annotate`, `--mode visual`) of a visible, non-password field show what was typed. Note the
+  default `--mode auto` can escalate a *later* step to visual and screenshot an already-filled non-password field;
+  use `type="password"` fields, or `--mode aria`/`dom`, for runs that fill secrets.
 - **Playwright debug logging**: `DEBUG=pw:api` prints the fill value to stderr from inside Playwright, before ibr
   can redact it. Do not set it for runs that use secrets.
 - Redaction applies to values resolved in the current run and is released when the run ends (daemon: when the request ends).
 
 **Daemon.** The daemon never reads its own environment for secrets: it resolves a placeholder only from the
-request's `secrets` map. `ibr --daemon` fills that map from the calling shell's `IBR_SECRET_<NAME>` variables for
+request's `secrets` map. `ibr --daemon` checks the placeholders locally first (an unset one fails with the `export IBR_SECRET_NAME=...` hint,
+before any daemon starts) and fills that map from the calling shell's `IBR_SECRET_<NAME>` variables for
 every `{{secret:NAME}}` in the prompt. A direct `POST /command` caller sends it explicitly:
 
 ```json
