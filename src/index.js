@@ -109,6 +109,9 @@ function getBrowserConfig(interactive = false) {
   return validateBrowserConfig({ headless, slowMo, timeout });
 }
 
+/** `fields:` of the tool being run (empty otherwise); put on the plan's extract step. */
+let toolDeclaredFields = [];
+
 function emitStructuredError(error) {
   fs.writeSync(process.stderr.fd, `\n${redactedJson(serializeCliError(error))}\n`);
 }
@@ -884,8 +887,10 @@ async function run() {
       let toolPrompt;
       try {
         const { params } = parseToolArgs(toolArgs.slice(1));
-        const { prompt } = loadAndBuildPrompt(toolName, params);
+        const { prompt, tool } = loadAndBuildPrompt(toolName, params);
         toolPrompt = prompt;
+        // Declared extract fields travel out-of-band, never inside the prompt.
+        toolDeclaredFields = Array.isArray(tool.fields) ? tool.fields.map(String).filter(Boolean) : [];
       } catch (err) {
         logger.error(err.message);
         emitStructuredError(ensureCliError(err, 'CONFIG_ERROR'));
@@ -1089,6 +1094,7 @@ async function run() {
       let taskDescription;
 
       try {
+        ops.declaredFields = toolDeclaredFields;
         taskDescription = await ops.parseTaskDescription(prompt);
       } catch (error) {
         const cliError = ensureCliError(error, 'AI_PARSE_ERROR');

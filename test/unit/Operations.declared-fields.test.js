@@ -13,7 +13,7 @@ import { generateAIResponse } from '../../src/ai/provider.js';
 import { CacheManager } from '../../src/cache/CacheManager.js';
 import { Operations } from '../../src/Operations.js';
 import { buildPrompt, parseToolYaml } from '../../src/commands/tool.js';
-import { splitDeclaredFields, applyDeclaredFields } from '../../src/utils/declaredFields.js';
+import { applyDeclaredFields } from '../../src/utils/declaredFields.js';
 import { makeTaskDescriptionMessage } from '../../src/utils/prompts.js';
 
 CacheManager.mockImplementation(function () { return ({
@@ -32,30 +32,15 @@ const PLAN = () => ({ url: 'https://example.com', instructions: [{ name: 'extrac
 const mk = () => new Operations({ aiProvider: { modelInstance: {}, provider: 'openai', model: 'gpt-4' }, page: { content: vi.fn() } });
 const BASE = 'url: https://example.com\ninstructions:\n  - extract papers with title and url';
 
-describe('tool YAML fields reach the prompt', () => {
-    it('parseToolYaml reads a top-level fields list and buildPrompt writes one line', () => {
+describe('tool YAML fields', () => {
+    it('parseToolYaml reads a top-level fields list; buildPrompt does not write it', () => {
         const tool = parseToolYaml('name: t\nurl: https://example.com\nfields:\n  - title\n  - url\ninstructions:\n  - extract papers\n');
         expect(tool.fields).toEqual(['title', 'url']);
-        expect(buildPrompt(tool)).toBe('url: https://example.com\nfields: title, url\ninstructions:\n  - extract papers');
-    });
-
-    it('a tool without fields builds the exact prompt it always did', () => {
-        const tool = parseToolYaml('name: t\nurl: https://example.com\ninstructions:\n  - extract papers\n');
         expect(buildPrompt(tool)).toBe('url: https://example.com\ninstructions:\n  - extract papers');
     });
 });
 
-describe('splitDeclaredFields / applyDeclaredFields', () => {
-    it('removes the line and lists the names', () => {
-        const r = splitDeclaredFields('url: https://x\nfields: title, "url" , price\ninstructions:\n  - extract y');
-        expect(r.fields).toEqual(['title', 'url', 'price']);
-        expect(r.text).toBe('url: https://x\ninstructions:\n  - extract y');
-    });
-
-    it('leaves text without the line byte-identical', () => {
-        expect(splitDeclaredFields(BASE)).toEqual({ text: BASE, fields: [] });
-    });
-
+describe('applyDeclaredFields', () => {
     it('applies to exactly one extract step, nested included, and never overrides', () => {
         const nested = { instructions: [{ name: 'loop', prompt: 'p', instructions: [{ name: 'extract', prompt: 'e' }] }] };
         expect(applyDeclaredFields(nested, ['a'])).toBe(true);
@@ -69,25 +54,31 @@ describe('splitDeclaredFields / applyDeclaredFields', () => {
     });
 });
 
-describe('Operations.parseTaskDescription with a fields: line', () => {
+describe('Operations.parseTaskDescription with out-of-band fields', () => {
     beforeEach(() => { vi.clearAllMocks(); generateAIResponse.mockReset(); });
 
-    it('puts fields on the extract step and shows the planner no fields line', async () => {
+    it('puts fields on the extract step; the planner sees the prompt untouched', async () => {
         generateAIResponse.mockResolvedValueOnce(resp(PLAN()));
-        const plan = await mk().parseTaskDescription('url: https://example.com\nfields: title, url\ninstructions:\n  - extract papers with title and url');
+        const ops = mk();
+        ops.declaredFields = ['title', 'url'];
+        const plan = await ops.parseTaskDescription(BASE);
 
         expect(plan.instructions[0].fields).toEqual(['title', 'url']);
-        const sent = JSON.stringify(generateAIResponse.mock.calls[0][1]);
-        expect(sent).not.toMatch(/fields:/);
-        // identical to what a fields-free task would have sent
         expect(generateAIResponse.mock.calls[0][1]).toEqual(makeTaskDescriptionMessage(BASE));
     });
 
-    it('a task without fields: sends the planner the same messages and adds nothing', async () => {
+    it('a text with its own "fields:" line and blank lines reaches the planner byte for byte', async () => {
+        const text = 'url: https://example.com\n\n\nfields: keep me\ninstructions:\n  - extract papers';
         generateAIResponse.mockResolvedValueOnce(resp(PLAN()));
-        const plan = await mk().parseTaskDescription(BASE);
+        const plan = await mk().parseTaskDescription(text);
 
         expect(plan.instructions[0].fields).toBeUndefined();
-        expect(generateAIResponse.mock.calls[0][1]).toEqual(makeTaskDescriptionMessage(BASE));
+        expect(generateAIResponse.mock.calls[0][1]).toEqual(makeTaskDescriptionMessage(text));
+    });
+
+    it('without declared fields nothing is added', async () => {
+        generateAIResponse.mockResolvedValueOnce(resp(PLAN()));
+        const plan = await mk().parseTaskDescription(BASE);
+        expect(plan.instructions[0].fields).toBeUndefined();
     });
 });

@@ -42,7 +42,7 @@ import { createRequire } from 'module';
 import { waitActionable, narrowToActionable, firstActionable, describeCandidates, exactNameLocator } from './utils/actionable.js';
 import { readMsEnv, readIntEnv } from './utils/envMs.js';
 import { withTimeout } from './utils/withTimeout.js';
-import { splitDeclaredFields, applyDeclaredFields } from './utils/declaredFields.js';
+import { applyDeclaredFields } from './utils/declaredFields.js';
 import { parseWaitDuration, waitPromptOf } from './utils/waitDuration.js';
 import crypto from 'crypto';
 import { collectHead } from './utils/headMetadata.js';
@@ -70,13 +70,39 @@ const isEmptyValue = (v) =>
     || (Array.isArray(v) && v.every(isEmptyValue))
     || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isEmptyValue));
 
-/** True when no record carries a non-empty value for any declared field. */
-function isEmptyExtract(extract, fields) {
+/** Compare field names ignoring case and `_` / `-` / space. */
+const normKey = (k) => String(k).toLowerCase().replace(/[\s_-]+/g, '');
+
+/**
+ * How an extract relates to its declared fields:
+ *  'ok'       some declared field has a value (keys matched ignoring case and `_`/`-`/space)
+ *  'mismatch' no declared field has a value but other keys do: the model used
+ *             different key names, the data is there
+ *  'empty'    nothing anywhere
+ */
+function classifyExtract(extract, fields) {
+    const want = new Set(fields.map(normKey));
     const records = Array.isArray(extract) ? extract : [extract];
-    return records.every((r) => (r && typeof r === 'object' && !Array.isArray(r))
-        ? fields.every((f) => isEmptyValue(r[f]))
-        : isEmptyValue(r));
+    let other = false;
+    for (const r of records) {
+        if (!(r && typeof r === 'object' && !Array.isArray(r))) {
+            if (!isEmptyValue(r)) return 'ok';
+            continue;
+        }
+        for (const [k, v] of Object.entries(r)) {
+            if (k.startsWith('_')) continue; // reserved (_x refs)
+            if (isEmptyValue(v)) continue;
+            if (want.has(normKey(k))) return 'ok';
+            other = true;
+        }
+    }
+    return other ? 'mismatch' : 'empty';
 }
+
+/** Asked of the model only when fields are declared (other prompts stay byte-identical). */
+const fieldHint = (instruction) => (hasDeclaredFields(instruction)
+    ? `\n\nReturn each record with exactly these keys: ${instruction.fields.join(', ')}.`
+    : '');
 
 /** Condition waits: overall budget and poll interval (env-overridable). */
 const WAIT_CONDITION_TIMEOUT_MS = 30000;
@@ -224,6 +250,8 @@ export class Operations {
         // collected after navigation when `options.head` is set; null when not
         // requested. See utils/headMetadata.js.
         this.captureHead = !!options.head;
+        /** Extract field names declared out-of-band (tool YAML); see utils/declaredFields.js. */
+        this.declaredFields = options.declaredFields ?? [];
         this.head = null;
         this.secrets = options.secrets && typeof options.secrets === 'object' ? options.secrets : undefined;
         this.cacheManager = new CacheManager();
@@ -846,21 +874,16 @@ export class Operations {
         this.taskText = text;
         this.#adoptSecrets(text);
 
-        // A `fields:` line (from a tool YAML) declares what the extract must
-        // return. The planner never sees it; it is put on the plan below.
-        const declared = splitDeclaredFields(text);
-        if (declared.fields.length) {
-            const plan = await this.#parsePlan(text, declared.text);
-            if (!applyDeclaredFields(plan, declared.fields)) {
-                logger.warn('Declared fields not applied: the plan needs exactly one extract step without its own fields', { fields: declared.fields });
-            }
-            return plan;
+        const plan = await this.#parsePlan(text);
+        // Fields declared out-of-band (tool YAML) go on the plan's extract step.
+        if (this.declaredFields?.length && !applyDeclaredFields(plan, this.declaredFields)) {
+            logger.warn('Declared fields not applied: the plan needs exactly one extract step without its own fields', { fields: this.declaredFields });
         }
-        return await this.#parsePlan(text, text);
+        return plan;
     }
 
-    /** Plan for `text` (cache key) using `planText` (what the planner is shown). */
-    async #parsePlan(text, planText) {
+    /** Plan for `text`: cache first, else the planner. */
+    async #parsePlan(text) {
         // Plan cache: same text + model + parser prompt + ibr version replays
         // the parse result with no LLM call. --param / tool params / stdin are
         // already interpolated into `text`, so they are part of the key.
@@ -886,7 +909,7 @@ export class Operations {
             }
         }
 
-        const taskDescription = await this.#parseTaskViaLlm(planText);
+        const taskDescription = await this.#parseTaskViaLlm(text);
         try { assertKnownInstructions(taskDescription.instructions); } catch { return taskDescription; } // never cache a plan we cannot run
         await this.cacheManager.set('plan', planKey, { plan: taskDescription, metadata: { ibrVersion: IBR_VERSION } });
         return taskDescription;
@@ -1156,7 +1179,7 @@ export class Operations {
                 logger.debug('Sending visual extract instruction to AI', {
                     promptLength: instruction.prompt.length,
                 });
-                const visualResult = await this.#resolveVisualExtract(instruction.prompt);
+                const visualResult = await this.#resolveVisualExtract(instruction.prompt + fieldHint(instruction));
                 extract = visualResult.extract;
                 response = { usage: visualResult.usage };
                 this.#skipMap('mode_not_dom', 'visual mode has no DOM to map');
@@ -1202,7 +1225,7 @@ export class Operations {
                 } else {
                     if (mapCache) this.cacheStats.misses += 1;
                     const makeExtract = isAria ? makeExtractInstructionMessage : makeExtractInstructionMessageDom;
-                    const messages = makeExtract(instruction.prompt, pageContext);
+                    const messages = makeExtract(instruction.prompt + fieldHint(instruction), pageContext);
 
                     logger.debug('Sending extract instruction to AI', {
                         promptLength: instruction.prompt.length,
@@ -1255,8 +1278,10 @@ export class Operations {
 
             // Outcome gate: declared fields that ALL came back empty are a
             // failure (re-ask once, heal once, else EXTRACT_EMPTY).
-            if (hasDeclaredFields(instruction) && isEmptyExtract(extract, instruction.fields)) {
-                extract = await this.#recoverEmptyExtract(context, instruction);
+            if (hasDeclaredFields(instruction)) {
+                const kind = classifyExtract(extract, instruction.fields);
+                if (kind === 'mismatch') extract = await this.#reaskFieldNames(context, instruction, extract);
+                else if (kind === 'empty') extract = await this.#recoverEmptyExtract(context, instruction);
             }
 
             this.extracts.push(redactDeep(extract));
@@ -1323,7 +1348,7 @@ export class Operations {
      * @returns {Promise<Array>}
      */
     async #extractOnce(instruction, note = null) {
-        const prompt = note ? `${instruction.prompt}\n\n${note}` : instruction.prompt;
+        const prompt = (note ? `${instruction.prompt}\n\n${note}` : instruction.prompt) + fieldHint(instruction);
         if (this.mode === 'visual') {
             const visual = await this.#resolveVisualExtract(prompt);
             return visual.extract;
@@ -1350,6 +1375,23 @@ export class Operations {
     }
 
     /**
+     * The model returned values, but under keys that match none of the
+     * declared fields. That is not an empty extract: nothing to heal. Ask
+     * once more with the exact key names; keep the original data if the
+     * answer is no better.
+     */
+    async #reaskFieldNames(context, instruction, extract) {
+        const fields = instruction.fields;
+        logger.info(`${context}: values came back under other keys than the declared fields, re-asking once`, { fields });
+        this.#resetVisualRepresentation();
+        const again = await this.#extractOnce(instruction,
+            `Note: the previous answer used other key names. Return each record with exactly these keys: ${fields.join(', ')}.`);
+        if (classifyExtract(again, fields) === 'ok') return again;
+        logger.warn(`${context}: keys still differ from the declared fields; keeping the extracted values`, { fields });
+        return extract;
+    }
+
+    /**
      * Declared fields all came back empty: re-ask once with a fresh
      * snapshot, then give healing one outcome-verified attempt, then fail
      * with EXTRACT_EMPTY. Returns the first populated extract.
@@ -1361,7 +1403,7 @@ export class Operations {
         const note = `Note: the previous answer left every requested field (${fields.join(', ')}) empty. ` +
             `Look again at the current page and fill them from it; leave a field empty only if the page truly lacks it.`;
         const again = await this.#extractOnce(instruction, note);
-        if (!isEmptyExtract(again, fields)) return again;
+        if (classifyExtract(again, fields) !== 'empty') return again;
 
         const error = new CliError(
             'EXTRACT_EMPTY',
@@ -1379,7 +1421,7 @@ export class Operations {
                     baseline: false, // the re-ask above just came back empty
                     verify: async () => {
                         const e = await this.#extractOnce(instruction, null);
-                        if (isEmptyExtract(e, fields)) return false;
+                        if (classifyExtract(e, fields) === 'empty') return false;
                         healed = e;
                         return true;
                     },
