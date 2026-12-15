@@ -51,9 +51,10 @@ describe('page preparation is bounded', () => {
     function scrollModel({ height, grows = false, vh = 800 }) {
         const st = { y: 0, h: height, scrolls: 0, measures: 0 };
         const evaluate = vi.fn(async (fn) => {
-            if (String(fn).includes('scrollTo')) {
+            const src = String(fn);
+            if (src.includes('scrollTo') || src.includes('scrollBy')) {
                 st.scrolls++;
-                st.y = Math.min(st.y + 300, st.h - vh);
+                st.y = Math.min(st.y + (src.includes('scrollBy') ? vh : 300), st.h - vh);
                 if (grows) st.h += 400;
                 return undefined;
             }
@@ -78,7 +79,7 @@ describe('page preparation is bounded', () => {
         await run(makePage(evaluate));
 
         expect(st.y + 800).toBeGreaterThanOrEqual(st.h - 1); // reached the bottom
-        expect(st.scrolls).toBeGreaterThan(100); // far more than the cap of 6
+        expect(st.scrolls).toBeGreaterThan(20); // far more than the cap of 6
     });
 
     it('a page that cannot be measured is left alone, not scrolled 2000 times', async () => {
