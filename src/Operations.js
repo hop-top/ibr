@@ -54,6 +54,9 @@ import { assertSecretsAvailable, substituteSecrets, findSecretNames, createSecre
  */
 const VISUAL_ACTION_TYPES = new Set(['click', 'fill', 'type', 'press']);
 
+/** Action types that need a page element; a miss on one is a failure. */
+const ACTING_TYPES = new Set(['click', 'fill', 'type', 'press']);
+
 /**
  * How long a zero-match target may take to attach before it counts as a
  * find miss (covers an element still being rendered).
@@ -1535,6 +1538,7 @@ export class Operations {
 
         this._secretScopePrompt = instruction.prompt;
         let action;
+        let relocation = null;
         const actionStartMs = Date.now();
         try {
             await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
@@ -1576,6 +1580,25 @@ export class Operations {
                 ({ action, isAria } = await this.#resolveTextAction(instruction, context));
             }
             this.#checkActionSecrets(action);
+
+            // The model reported `not_found` for an acting step: a failure in
+            // every mode. Re-ask once, then visual (auto) and healing relocate;
+            // anything still unresolved raises ELEMENT_NOT_FOUND.
+            if (this.#isActingMiss(action, instruction)) {
+                const found = await this.#reaskZeroMatch(context, instruction, action, null, 'the requested element', isAria, { reported: true });
+                if (found.visualTarget) {
+                    streamer.elementRelocated({
+                        step: this.executionIndex,
+                        from: 'not_found',
+                        to: found.visualTarget,
+                        via: 'visual',
+                    });
+                    await this.#completeEscalatedAction(context, instruction, action, found.visualTarget, actionStartMs);
+                    return;
+                }
+                relocation = { from: 'not_found', to: found.locatorDesc, via: found.via };
+                ({ action, isAria } = found);
+            }
 
             if (action && action.elements && action.elements.length > 0) {
                 let descriptor = action.elements[0];
@@ -1656,8 +1679,7 @@ export class Operations {
                 // Zero-match pre-check (text path): a descriptor that matches
                 // nothing is a find miss. Never scroll or act on it; re-ask
                 // once against a fresh snapshot instead.
-                let relocation = null;
-                if (!action.visual && await this.#settledCount(locator) === 0) {
+                if (!relocation && !action.visual && await this.#settledCount(locator) === 0) {
                     const found = await this.#reaskZeroMatch(context, instruction, action, locator, locatorDesc, isAria);
                     if (found.visualTarget) {
                         streamer.elementRelocated({
@@ -1926,31 +1948,10 @@ export class Operations {
                     ).catch(() => {});
                 }
             } else {
-                // The text find resolved NO elements. That reply shape is
-                // ambiguous on its own — it is BOTH "I could not find the
-                // target" and "there is nothing to act on" (a page-level
-                // scroll, an optional click). Only the model's own
-                // `outcome: "not_found"` marks a genuine miss, and only a
-                // genuine miss is worth escalating: escalating every empty
-                // reply would add a screenshot + vision call to every
-                // legitimate no-op step. A reply carrying no outcome at all
-                // (every pre-existing caller and cassette) is NOT a miss.
-                //
-                // A find failure never reaches the performAction catch above,
-                // so under --mode auto this is the ladder's second entry
-                // point; a resolved+executed visual attempt completes the
-                // instruction here. Otherwise (mode not auto, no miss signal,
-                // cap spent, visual resolved nothing) it stays the historical
-                // skip: there is no locator and no action error for healing
-                // to work with.
-                const isFindMiss = action?.outcome === 'not_found';
-                const escalatedTo = isFindMiss && this.mode === 'auto'
-                    ? await this.#attemptVisualEscalation(instruction, 'text find reported not_found')
-                    : null;
-                if (escalatedTo) {
-                    await this.#completeEscalatedAction(context, instruction, action, escalatedTo, actionStartMs);
-                    return;
-                }
+                // No elements and no acting miss: `no_element_needed`, an
+                // undefined outcome, or a non-acting step (page-level scroll)
+                // is a legitimate no-op. A `not_found` on an acting step never
+                // reaches here: #isActingMiss re-asks, heals, or raises.
                 logger.info(`${context}: No matching elements found, skipping action`, {
                     outcome: action?.outcome ?? 'unspecified',
                 });
@@ -1981,6 +1982,17 @@ export class Operations {
                 ? error
                 : ensureCliError(error, 'RUNTIME_ERROR', { message: errMsg });
         }
+    }
+
+    /**
+     * The action model answered `not_found` with no element for a step that
+     * must act on one. `no_element_needed`, an undefined outcome and
+     * non-acting steps (scroll) keep the historical skip.
+     */
+    #isActingMiss(action, instruction) {
+        if (this.mode === 'visual') return false;
+        if (action?.outcome !== 'not_found' || action?.elements?.length) return false;
+        return ACTING_TYPES.has(String(action.type ?? instruction.name).toLowerCase());
     }
 
     /**
@@ -2038,10 +2050,13 @@ export class Operations {
      *
      * @returns {Promise<{action, isAria, descriptor, locator, locatorDesc, via: 'reask'|'healing'}|{visualTarget: string}>}
      */
-    async #reaskZeroMatch(context, instruction, action, staleLocator, fromDesc, staleIsAria) {
-        logger.info(`${context}: target matched nothing, re-asking once with a fresh snapshot`, { from: fromDesc });
-        const note = `Note: the element chosen previously, ${fromDesc}, matched nothing on the current page. ` +
-            `Choose the element on the current page that fulfils the instruction, or return no elements if none does.`;
+    async #reaskZeroMatch(context, instruction, action, staleLocator, fromDesc, staleIsAria, { reported = false } = {}) {
+        logger.info(`${context}: target ${reported ? 'reported not found' : 'matched nothing'}, re-asking once with a fresh snapshot`, { from: fromDesc });
+        const note = reported
+            ? `Note: the element for this instruction was previously reported as not found on the page. ` +
+              `Look again at the current page; choose the element that fulfils the instruction, or return no elements with outcome "not_found" if none does.`
+            : `Note: the element chosen previously, ${fromDesc}, matched nothing on the current page. ` +
+              `Choose the element on the current page that fulfils the instruction, or return no elements if none does.`;
         const { action: reAction, isAria } = await this.#resolveTextAction(instruction, context, { note, useCache: false });
 
         const reDescriptor = reAction?.elements?.[0];
@@ -2071,7 +2086,7 @@ export class Operations {
 
         const notFound = new CliError(
             'ELEMENT_NOT_FOUND',
-            `Element ${fromDesc} matched nothing on the current page; the re-asked target ${reDesc} ${reason}. ` +
+            `Element ${fromDesc} ${reported ? 'was reported not found' : 'matched nothing'} on the current page; the re-asked target ${reDesc} ${reason}. ` +
             `The page may have changed since the plan was made. ` +
             `Run "ibr snap <url> -i" to inspect available interactive elements, then retry with a more specific prompt.`,
             { step: this.executionIndex, action: action.type?.toLowerCase() || instruction.name }
@@ -2088,7 +2103,10 @@ export class Operations {
             if (fix?.action === 'relocate' && fix.locator) {
                 const locatorDesc = JSON.stringify(fix.descriptor);
                 logger.info(`${context}: healing relocated the target`, { from: fromDesc, to: locatorDesc });
-                return { action, isAria: staleIsAria, descriptor: fix.descriptor, locator: fix.locator, locatorDesc, via: 'healing' };
+                const healed = action.elements?.length
+                    ? action
+                    : { ...action, type: action.type ?? instruction.name, elements: [fix.descriptor] };
+                return { action: healed, isAria: staleIsAria, descriptor: fix.descriptor, locator: fix.locator, locatorDesc, via: 'healing' };
             }
         }
 

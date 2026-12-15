@@ -471,6 +471,11 @@ describe('Operations auto-mode visual escalation', () => {
     // only "not_found" is a genuine miss worth a visual attempt. Everything
     // else — "no_element_needed", an unknown value, or NO outcome field at
     // all (every pre-existing cassette) — stays the historical silent skip.
+    //
+    // An acting-step `not_found` is a failure in every mode: the action
+    // model is re-asked once with a fresh snapshot BEFORE the visual rung
+    // (so each find-miss below spends one extra text call), then healing
+    // relocate, then ELEMENT_NOT_FOUND — never a silent skip.
 
     const MISS_RESP = JSON.stringify({ elements: [], type: 'click', outcome: 'not_found' });
     const NOOP_SCROLL_RESP = JSON.stringify({ elements: [], type: 'scroll', outcome: 'no_element_needed' });
@@ -481,6 +486,7 @@ describe('Operations auto-mode visual escalation', () => {
     it('(h) escalates to visual when the text find reports outcome not_found under --mode auto', async () => {
         generateAIResponse
             .mockResolvedValueOnce(aiResp(MISS_RESP)) // text find: genuine miss
+            .mockResolvedValueOnce(aiResp(MISS_RESP)) // single re-ask: still a miss
             .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e2' }]))); // visual find resolves
 
         const ops = new Operations(makeCtx(page), { mode: 'auto' });
@@ -494,65 +500,66 @@ describe('Operations auto-mode visual escalation', () => {
         expect(attemptHealSpy).not.toHaveBeenCalled();
     });
 
-    // (i) inverse guard of (h): a find-miss outside auto is the historical
-    // silent skip — no visual attempt, no healing, no throw.
-    it('(i) does not escalate on a not_found text find when mode is not auto', async () => {
-        generateAIResponse.mockResolvedValueOnce(aiResp(MISS_RESP));
+    // (i) a not_found text find outside auto is a failure too: one re-ask,
+    // one heal, then ELEMENT_NOT_FOUND — no visual attempt, no silent skip.
+    it('(i) raises ELEMENT_NOT_FOUND on a not_found text find when mode is not auto', async () => {
+        generateAIResponse
+            .mockResolvedValueOnce(aiResp(MISS_RESP))
+            .mockResolvedValueOnce(aiResp(MISS_RESP));
 
         const ops = new Operations(makeCtx(page), { mode: 'aria' });
-        await expect(
-            ops.executeTask({ ...TASK, instructions: [{ name: 'click', prompt: 'submit' }] })
-        ).resolves.toBeUndefined();
+        const err = await ops.executeTask({ ...TASK, instructions: [{ name: 'click', prompt: 'submit' }] }).catch((e) => e);
 
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
         expect(mockRepresent).not.toHaveBeenCalled();
         expect(visualLocator.click).not.toHaveBeenCalled();
-        expect(attemptHealSpy).not.toHaveBeenCalled();
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
     });
 
     // (j) find-miss under auto where the visual attempt resolves no mark ->
-    // back to the historical skip: not fatal, and healing is not invoked
-    // (there is no locator or action error for it to work with).
-    it('(j) falls back to the skip (no throw, no heal) when the find-miss visual attempt resolves nothing', async () => {
+    // healing gets its one relocate chance, then ELEMENT_NOT_FOUND.
+    it('(j) raises ELEMENT_NOT_FOUND (after one heal) when the find-miss visual attempt resolves nothing', async () => {
         generateAIResponse
+            .mockResolvedValueOnce(aiResp(MISS_RESP))
             .mockResolvedValueOnce(aiResp(MISS_RESP))
             .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@nope' }]))); // label absent from markMap
 
         const ops = new Operations(makeCtx(page), { mode: 'auto' });
-        await expect(
-            ops.executeTask({ ...TASK, instructions: [{ name: 'click', prompt: 'submit' }] })
-        ).resolves.toBeUndefined();
+        const err = await ops.executeTask({ ...TASK, instructions: [{ name: 'click', prompt: 'submit' }] }).catch((e) => e);
 
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
         expect(mockRepresent).toHaveBeenCalledTimes(1);
         expect(visualLocator.click).not.toHaveBeenCalled();
-        expect(attemptHealSpy).not.toHaveBeenCalled();
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
     });
 
     // (k) find-miss escalations spend VISUAL_MAX_ESCALATIONS exactly like
-    // act-failure ones; once the cap is spent, a find-miss is the plain skip
-    // again (cap-hit note emitted, task still completes).
+    // act-failure ones; once the cap is spent, a find-miss goes straight to
+    // healing and then ELEMENT_NOT_FOUND (cap-hit note emitted).
     it('(k) find-miss escalations are capped by VISUAL_MAX_ESCALATIONS', async () => {
         process.env.VISUAL_MAX_ESCALATIONS = '1';
         generateAIResponse
             .mockResolvedValueOnce(aiResp(MISS_RESP)) // instr 1 text find: miss
+            .mockResolvedValueOnce(aiResp(MISS_RESP)) // instr 1 re-ask: miss
             .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e2' }]))) // instr 1 visual find (spends the cap)
-            .mockResolvedValueOnce(aiResp(MISS_RESP)); // instr 2 text find: miss, cap spent
+            .mockResolvedValueOnce(aiResp(MISS_RESP)) // instr 2 text find: miss
+            .mockResolvedValueOnce(aiResp(MISS_RESP)); // instr 2 re-ask: miss, cap spent
         const capNoteSpy = vi.spyOn(streamer, 'visualEscalationCapped');
 
         const ops = new Operations(makeCtx(page), { mode: 'auto' });
-        await expect(
-            ops.executeTask({
-                ...TASK,
-                instructions: [
-                    { name: 'click', prompt: 'submit' },
-                    { name: 'click', prompt: 'submit again' },
-                ],
-            })
-        ).resolves.toBeUndefined();
+        const err = await ops.executeTask({
+            ...TASK,
+            instructions: [
+                { name: 'click', prompt: 'submit' },
+                { name: 'click', prompt: 'submit again' },
+            ],
+        }).catch((e) => e);
 
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
         expect(mockRepresent).toHaveBeenCalledTimes(1);
         expect(visualLocator.click).toHaveBeenCalledTimes(1);
         expect(capNoteSpy).toHaveBeenCalledWith(expect.objectContaining({ cap: 1 }));
-        expect(attemptHealSpy).not.toHaveBeenCalled();
+        expect(attemptHealSpy).toHaveBeenCalledTimes(1);
 
         capNoteSpy.mockRestore();
     });
@@ -561,6 +568,7 @@ describe('Operations auto-mode visual escalation', () => {
     // act-failure path does.
     it('(l) emits a visual.escalation NDJSON event on a find-miss escalation', async () => {
         generateAIResponse
+            .mockResolvedValueOnce(aiResp(MISS_RESP))
             .mockResolvedValueOnce(aiResp(MISS_RESP))
             .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e2' }])));
         const escalationSpy = vi.spyOn(streamer, 'visualEscalation');
@@ -701,6 +709,7 @@ describe('Operations auto-mode visual escalation', () => {
         generateAIResponse
             .mockResolvedValueOnce(aiResp(SCROLL_MISS_RESP)) // instr 1: scroll, filtered
             .mockResolvedValueOnce(aiResp(MISS_RESP)) // instr 2: click, genuine miss
+            .mockResolvedValueOnce(aiResp(MISS_RESP)) // instr 2 re-ask: still a miss
             .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e2' }]))); // instr 2 visual find
 
         const ops = new Operations(makeCtx(page), { mode: 'auto' });
