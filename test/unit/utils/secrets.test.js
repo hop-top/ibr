@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   createSecretScope, registerSecret,
   findSecretNames, hasSecretPlaceholder, resolveSecret, assertSecretsAvailable,
@@ -144,5 +144,41 @@ describe('redaction', () => {
     const o = { a: 'x' };
     expect(redactDeep(o)).toBe(o);
     expect(redact('x')).toBe('x');
+  });
+
+  it('redactDeep keeps a "__proto__" key instead of dropping it', () => {
+    const input = JSON.parse('{"__proto__":{"v":"p@ss w0rd/&\\"<x>"},"a":1}');
+    const out = redactDeep(input);
+    expect(Object.keys(out)).toContain('__proto__');
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(JSON.stringify(out)).toContain('{{secret:PW}}');
+  });
+});
+
+describe('short values', () => {
+  it('warns once per name for values of 4-5 chars', () => {
+    clearSecretRegistry();
+    const spy = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    try {
+      resolveSecret('SHORTY', { env: { IBR_SECRET_SHORTY: 'abcd' } });
+      resolveSecret('SHORTY', { env: { IBR_SECRET_SHORTY: 'abcd' } });
+      resolveSecret('LONGER', { env: { IBR_SECRET_LONGER: 'abcdef' } });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][0]).toContain('{{secret:SHORTY}}');
+      expect(spy.mock.calls[0][0]).not.toContain('abcd ');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a scope can register a short readback (min 1) while the default still refuses it', () => {
+    clearSecretRegistry();
+    const scope = createSecretScope();
+    scope.register('PW', 'abc');
+    expect(redact('abc')).toBe('abc');
+    scope.register('PW', 'abc', { min: 1 });
+    expect(redact('typed abc')).toBe('typed {{secret:PW}}');
+    scope.release();
+    expect(redact('abc')).toBe('abc');
   });
 });

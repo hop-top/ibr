@@ -248,19 +248,22 @@ export async function sendCommand(prompt, port, token, retries = 0, opts = {}) {
   }
 
   if (opts.headPath) {
+    let doc;
     try {
       const { head } = JSON.parse(text);
-      const doc = JSON.stringify(head ?? null, null, 2) + '\n';
-      if (opts.headPath === '-') {
-        // Same as the non-daemon CLI: stdout is exactly the head document.
-        process.stdout.write(doc);
-        process.exit(0);
+      doc = JSON.stringify(head ?? null, null, 2) + '\n';
+      if (opts.headPath !== '-') {
+        fs.mkdirSync(path.dirname(opts.headPath), { recursive: true });
+        fs.writeFileSync(opts.headPath, doc, 'utf8');
       }
-      fs.mkdirSync(path.dirname(opts.headPath), { recursive: true });
-      fs.writeFileSync(opts.headPath, doc, 'utf8');
     } catch (err) {
       process.stderr.write(`ibr: failed to write head metadata to ${opts.headPath}: ${err.message}\n`);
       process.exit(1);
+    }
+    if (opts.headPath === '-') {
+      // Same as the non-daemon CLI: stdout is exactly the head document.
+      process.stdout.write(doc);
+      process.exit(0);
     }
   }
 

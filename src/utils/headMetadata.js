@@ -66,11 +66,17 @@ export function truncateUtf8(text, maxBytes) {
 export async function collectHead(page, { env = process.env } = {}) {
   const caps = jsonLdCaps(env);
   const raw = await page.evaluate(({ metaAttrs, linkAttrs, attrMax, nodeMax, perBody, total }) => {
+    // cut by UTF-16 units without splitting a surrogate pair
+    const cut = (str, n) => {
+      if (str.length <= n) return str;
+      const code = str.charCodeAt(n - 1);
+      return str.slice(0, code >= 0xd800 && code <= 0xdbff ? n - 1 : n);
+    };
     const pick = (el, names) => {
       const out = {};
       for (const n of names) {
         const v = el.getAttribute(n);
-        if (v !== null) out[n] = v.length > attrMax ? v.slice(0, attrMax) : v;
+        if (v !== null) out[n] = cut(v, attrMax);
       }
       return out;
     };
@@ -79,7 +85,7 @@ export async function collectHead(page, { env = process.env } = {}) {
     const links = [...root.querySelectorAll('link')];
     return {
       url: location.href,
-      title: document.title || '',
+      title: cut(document.title || '', attrMax),
       meta: metas.slice(0, nodeMax).map(el => pick(el, metaAttrs)),
       metaTotal: metas.length,
       link: links.slice(0, nodeMax).map(el => pick(el, linkAttrs)),
@@ -99,7 +105,7 @@ export async function collectHead(page, { env = process.env } = {}) {
           const bytes = enc.encode(body).length;
           // chars >= bytes/4..1, so perBody chars is a safe over-approximation
           // of perBody bytes; the exact UTF-8 cut happens on this side.
-          const text = body.slice(0, Math.min(perBody, Math.max(budget, 0)));
+          const text = cut(body, Math.min(perBody, Math.max(budget, 0)));
           budget -= enc.encode(text).length;
           jsonld.push({ text, bytes });
         }

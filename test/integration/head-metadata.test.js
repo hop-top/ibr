@@ -121,6 +121,30 @@ describe('collectHead caps inside the page', () => {
   });
 });
 
+describe('collectHead text cuts', () => {
+  it('caps the title and never splits a surrogate pair when cutting attributes or JSON-LD', async () => {
+    ({ page, cleanup } = await buildOperations(url()));
+    await page.evaluate(() => {
+      document.title = 'T' + '\u{1F600}'.repeat(5000); // 1 + 2*5000 UTF-16 units
+      const m = document.createElement('meta');
+      m.name = 'odd';
+      m.content = 'a' + '\u{1F600}'.repeat(5000); // cut at 4096 lands inside a pair
+      document.head.appendChild(m);
+      const s = document.createElement('script');
+      s.type = 'application/ld+json';
+      s.textContent = '"' + 'a' + '\u{1F600}'.repeat(5000) + '"';
+      document.head.appendChild(s);
+    });
+    const head = await collectHead(page, { env: { IBR_HEAD_JSONLD_MAX_BYTES: '4097', IBR_HEAD_JSONLD_TOTAL_MAX_BYTES: '100000' } });
+    expect(head.title.length).toBeLessThanOrEqual(4096);
+    expect(head.title.isWellFormed()).toBe(true);
+    const odd = head.meta.find(m => m.name === 'odd');
+    expect(odd.content.length).toBeLessThanOrEqual(4096);
+    expect(odd.content.isWellFormed()).toBe(true);
+    for (const j of head.jsonld) expect(j.text.isWellFormed()).toBe(true);
+  });
+});
+
 describe('task result', () => {
   it('head is absent unless requested', async () => {
     ({ operations: ops, cleanup } = await buildOperations(url()));

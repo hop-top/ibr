@@ -699,6 +699,17 @@ async function run() {
         process.exit(prompt ? 0 : 1);
       }
 
+      // The daemon never reads its own environment: check the placeholders
+      // resolve HERE (they are forwarded in the request) and hint before
+      // starting a daemon.
+      try {
+        assertSecretsAvailable(prompt);
+      } catch (err) {
+        logger.error(err.message);
+        emitStructuredError(err);
+        process.exit(1);
+      }
+
       const { ensureServer, sendCommand } = await import('./daemon.js');
       const { port, token } = await ensureServer();
       await sendCommand(prompt, port, token, 0, { headPath: headCfg?.path });

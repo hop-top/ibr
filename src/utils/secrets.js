@@ -27,6 +27,9 @@ export const MIN_SECRET_LENGTH = 4;
 /** Values shorter than this still work but trigger a warning. */
 export const WARN_SECRET_LENGTH = 6;
 
+/** names already warned about (warn once per process) */
+const warnedShort = new Set();
+
 /** needle -> { name, count }: refcounted so a finished run releases its values. */
 const registry = new Map();
 /** longest-first list, rebuilt on registration */
@@ -56,7 +59,7 @@ const strictEncode = (str) =>
   encodeURIComponent(str).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
 /** The value plus the encodings it commonly takes when echoed back. */
-function variantsOf(value) {
+function variantsOf(value, min = MIN_SECRET_LENGTH) {
   const jsonInner = JSON.stringify(value).slice(1, -1);
   const set = new Set([
     value,
@@ -75,12 +78,12 @@ function variantsOf(value) {
     Buffer.from(value, 'utf8').toString('base64'),
   ]);
   set.delete('');
-  return [...set].filter(v => v.length >= MIN_SECRET_LENGTH);
+  return [...set].filter(v => v.length >= min);
 }
 
-function addValue(name, value) {
+function addValue(name, value, min) {
   const added = [];
-  for (const v of variantsOf(value)) {
+  for (const v of variantsOf(value, min)) {
     const e = registry.get(v);
     if (e) e.count++; else registry.set(v, { name, count: 1 });
     added.push(v);
@@ -105,9 +108,14 @@ function dropValues(values) {
 export function createSecretScope() {
   let held = [];
   return {
-    register(name, value) {
-      if (typeof value !== 'string' || value.length < MIN_SECRET_LENGTH) return;
-      held.push(...addValue(name, value));
+    /**
+     * @param {{min?: number}} [opts] min: smallest length worth redacting. The
+     *   default refuses short values; a readback of an already-registered secret
+     *   (maxlength 3 -> "abc") passes min 1 so it is still scrubbed.
+     */
+    register(name, value, { min = MIN_SECRET_LENGTH } = {}) {
+      if (typeof value !== 'string' || value.length < min) return;
+      held.push(...addValue(name, value, min));
     },
     release() {
       dropValues(held);
@@ -128,6 +136,7 @@ export function registerSecret(name, value, scope) {
 
 /** Test hook: forget every registered value. */
 export function clearSecretRegistry() {
+  warnedShort.clear();
   registry.clear();
   needles = [];
 }
@@ -163,7 +172,10 @@ export function resolveSecret(name, { env = process.env, secrets, useEnv = true,
     );
   }
   if (value.length < WARN_SECRET_LENGTH) {
-    process.emitWarning(`secret {{secret:${name}}} is shorter than ${WARN_SECRET_LENGTH} characters; redaction may over-match`);
+    if (!warnedShort.has(name)) {
+      warnedShort.add(name);
+      process.emitWarning(`secret {{secret:${name}}} is shorter than ${WARN_SECRET_LENGTH} characters; redaction may over-match`);
+    }
   }
   registerSecret(name, value, scope);
   return value;
@@ -242,7 +254,10 @@ function walk(v, seen) {
     });
   }
   const out = {};
-  for (const [k, x] of Object.entries(v)) out[redact(k)] = walk(x, seen);
+  for (const [k, x] of Object.entries(v)) {
+    // defineProperty: `out['__proto__'] = ...` would set the prototype and drop the key
+    Object.defineProperty(out, redact(k), { value: walk(x, seen), enumerable: true, writable: true, configurable: true });
+  }
   return out;
 }
 
