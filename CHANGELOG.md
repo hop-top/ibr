@@ -10,12 +10,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 ### Added
 
 - **Secret placeholders**: `{{secret:NAME}}` in a task is filled/typed from env var
-  `NAME` locally at the Playwright call; the model, plan/action caches, logs, NDJSON
+  `IBR_SECRET_NAME` (only that prefix is readable) locally at the Playwright call; the model, plan/action caches, logs, NDJSON
   stream, observability buffer, extracts, daemon responses and error messages only
   ever see the placeholder (resolved values are redacted everywhere). Unset `NAME`
-  fails fast with `SECRET_MISSING`; only placeholders written in the task resolve
-  (`SECRET_NOT_ALLOWED` otherwise). Daemon `POST /command` accepts `secrets`;
-  `ibr --daemon` forwards them from the caller's env. Tool steps keep
+  fails fast with `SECRET_MISSING` before any browser launch; only placeholders
+  written in the task, in the step that uses them, resolve (`SECRET_NOT_ALLOWED`
+  otherwise); values under 4 chars are refused. Daemon `POST /command` takes
+  `secrets` (the daemon never reads its own env); `ibr --daemon` forwards them
+  from the caller's `IBR_SECRET_*`. Tool steps keep
   `{{secret:...}}` verbatim.
 - **Head metadata**: `ibr snap --head`, `--head-json <path|->` and daemon
   `{"head":true}` return every `<meta>`, `<link>` and JSON-LD body of the loaded page

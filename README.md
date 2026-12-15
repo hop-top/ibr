@@ -254,11 +254,11 @@ written to. The temp files are deleted when the import finishes.
 ### Secrets (`{{secret:NAME}}`)
 
 Log in without the password ever reaching a model. Write a placeholder in the task; ibr
-reads the real value from the environment variable `NAME` and types it locally, at the
-moment Playwright performs the fill/type.
+reads the real value from the environment variable `IBR_SECRET_NAME` and types it locally,
+at the moment Playwright performs the fill/type.
 
 ```bash
-export SITE_PASSWORD="$(op read 'op://Private/Example/password')"   # 1Password CLI; ibr has no 1Password dependency
+export IBR_SECRET_SITE_PASSWORD="$(op read 'op://Private/Example/password')"   # 1Password CLI; ibr has no 1Password dependency
 
 ibr "url: https://example.com/login
 instructions:
@@ -267,39 +267,51 @@ instructions:
   - click sign in"
 ```
 
-`NAME` is `[A-Za-z_][A-Za-z0-9_]*`. Any env source works (`op read`, `pass`, `security`, CI secrets,
-`direnv`). Pair with [`--cookies`](#authenticated-sessions---cookies) when a logged-in browser
-session already exists; use placeholders when you must perform the login itself.
+`NAME` is `[A-Za-z_][A-Za-z0-9_]*`. Only variables with the `IBR_SECRET_` prefix are readable
+through a placeholder: `{{secret:OPENAI_API_KEY}}` does not read `OPENAI_API_KEY` (it is `SECRET_MISSING`),
+so a prompt or page can never pull an unrelated credential into a page. Any source works for the
+variable (`op read`, `pass`, `security`, CI secrets, `direnv`). Pair with
+[`--cookies`](#authenticated-sessions---cookies) when a logged-in browser session already exists; use
+placeholders when you must perform the login itself.
 
 | Where | What it holds |
 |-------|---------------|
 | Model prompts, plan cache, action cache, augmentations | the placeholder only |
 | Page, via Playwright `fill`/`type`/`press` | the real value |
-| Logs, NDJSON stream, observability buffer, `-o` output, daemon response, error messages | placeholder (any occurrence of the value, also URL/JSON/HTML-encoded, is replaced by `{{secret:NAME}}`) |
+| Logs, NDJSON stream, observability buffer, `-o` output, daemon response, error messages | placeholder (any occurrence of the value, also JSON/URL/form/HTML/base64-encoded, is replaced by `{{secret:NAME}}`) |
 
 Behaviour:
 
-- **Fail fast**: an unset or empty `NAME` aborts before any browser or AI work with
-  `SECRET_MISSING: Secret placeholder {{secret:NAME}} has no value ...` (the error names the placeholder, never a value).
-- **Only placeholders you wrote resolve.** A `{{secret:OTHER}}` the model (or text on the page) invents is refused
-  with `SECRET_NOT_ALLOWED`; it never reads that variable.
-- Works in `fill`, `type` and `press` steps, in aria, dom and visual modes, and inside [tool](#tool-runner-ibr-tool)
-  steps (`{{secret:...}}` is not a `--param`).
-- Redaction covers text. A screenshot (`--annotate`, `--mode visual`) of a visible, non-password field shows what was typed;
-  use `type="password"` fields, or avoid screenshots after the fill.
-- Values are redacted once they have been resolved in the process; a value never substituted is not tracked.
+- **Fail fast**: an unset or empty variable aborts before any browser launch or AI call with
+  `SECRET_MISSING: Secret placeholder {{secret:NAME}} has no value ...` (names the placeholder, never a value).
+- **Minimum length**: values under 4 characters are refused (`SECRET_TOO_SHORT`: they cannot be redacted safely);
+  under 6 characters works but warns.
+- **Only placeholders you wrote resolve, and only in the step that wrote them.** The task text is the allowlist:
+  a placeholder the planner model invents (`SECRET_NOT_ALLOWED` before the run starts), or one a hostile page talks
+  the model into emitting during an unrelated step (`SECRET_NOT_ALLOWED`), never reads a variable. A refused action is not cached.
+- Tool steps keep `{{secret:...}}` verbatim; a `--param` value cannot introduce one.
+- **Fields that transform the value**: after each fill ibr reads the field back; if `maxlength` or an input mask
+  changed what was kept, the kept form is redacted too. Page-transformed echoes elsewhere (the page rewriting the value
+  into some other text) are not covered.
+- **Modes**: text fill/type/press in aria and dom mode are covered by integration tests; the visual-mode paths
+  (element mark, grid cell via keyboard, auto-escalation retry) are covered by unit tests against a stubbed page.
+- **Screenshots** (`--annotate`, `--mode visual`) of a visible, non-password field show what was typed; use
+  `type="password"` fields or avoid screenshots after the fill.
+- **Playwright debug logging**: `DEBUG=pw:api` prints the fill value to stderr from inside Playwright, before ibr
+  can redact it. Do not set it for runs that use secrets.
+- Redaction applies to values resolved in the current run and is released when the run ends (daemon: when the request ends).
 
-**Daemon.** The daemon reads `NAME` from its own environment, which was fixed when it started. `ibr --daemon`
-therefore forwards the value of every `{{secret:NAME}}` in the prompt from the calling shell's environment in the
-request body. A direct `POST /command` caller can do the same:
+**Daemon.** The daemon never reads its own environment for secrets: it resolves a placeholder only from the
+request's `secrets` map. `ibr --daemon` fills that map from the calling shell's `IBR_SECRET_<NAME>` variables for
+every `{{secret:NAME}}` in the prompt. A direct `POST /command` caller sends it explicitly:
 
 ```json
 {"command":"task","args":["url: ...\ninstructions:\n  - fill the password field with {{secret:SITE_PASSWORD}}"],
  "secrets":{"SITE_PASSWORD":"..."}}
 ```
 
-`secrets` (object of `NAME` to string) wins over the daemon's environment, applies to that request only, and is
-never logged or echoed. An unresolved placeholder returns `400` with `{"error":"...{{secret:NAME}}...","code":"SECRET_MISSING"}`.
+`secrets` (object of `NAME` to string) applies to that request only and is never logged or echoed. An unresolved
+placeholder returns `400` with `{"error":"...{{secret:NAME}}...","code":"SECRET_MISSING"}`.
 
 ### `--mode` Flag
 
@@ -1367,7 +1379,7 @@ extracts for provenance (canonical URL, author, publish date, structured data).
 
 ```bash
 ibr --head-json head.json "url: https://example.com/post\ninstructions:\n  - extract the title"   # file
-ibr --quiet --head-json - "..."                  # stdout: exactly the head JSON document
+ibr --quiet --head-json - "..."                  # stdout: exactly the head JSON document (same with --daemon)
 ibr snap --head https://example.com/post         # no task, no AI: "=== Head ===" then the JSON
 curl -s -H "Authorization: Bearer $TOKEN" -d '{"command":"task","args":["..."],"head":true}' \
   http://127.0.0.1:$PORT/command                 # daemon: `head` beside `extracts`
@@ -1402,7 +1414,7 @@ The head is read right after the task URL loads (before the instructions run). S
   not parsed (invalid JSON-LD is returned as-is). Each body is capped at 64 KiB
   (`IBR_HEAD_JSONLD_MAX_BYTES`), all bodies at 256 KiB (`IBR_HEAD_JSONLD_TOTAL_MAX_BYTES`); the cut is UTF-8 safe,
   `bytes` is the original size and `truncated` is `true` when cut.
-- A top-level `truncated` object (`{ "jsonld": n, "meta": n, "link": n }`) appears only when something was dropped.
+- A top-level `truncated` object (`{ "jsonld": n, "jsonldDropped": n, "meta": n, "link": n }`: bodies cut, bodies beyond the 500 limit, entries beyond the 500 limit) appears only when something was dropped. Caps are applied inside the page, so oversized JSON-LD is never transferred.
 - If capture fails, the run still succeeds and `head` is `{ "error": "<message>" }`.
 - Not requested: no `head` key anywhere, no cost.
 

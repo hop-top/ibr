@@ -239,15 +239,16 @@ kill $(jq .pid ~/.ibr/server.json)  # stop daemon
 ## Secrets (`{{secret:NAME}}`)
 
 ```bash
-export SITE_PASSWORD="$(op read 'op://Private/Example/password')"   # any env source
+export IBR_SECRET_SITE_PASSWORD="$(op read 'op://Private/Example/password')"   # only IBR_SECRET_* is readable
 ibr "url: https://example.com/login
 instructions:
   - fill the password field with {{secret:SITE_PASSWORD}}"
 ```
 
 Model sees only the placeholder; ibr types the value locally; value is scrubbed from logs, cache, results, errors.
-Unset `NAME` -> `SECRET_MISSING` (names the placeholder). Daemon: request body `"secrets":{"NAME":"..."}`
-(`ibr --daemon` forwards it from your env).
+Unset `IBR_SECRET_NAME` -> `SECRET_MISSING` (names the placeholder, before any browser launch). Only placeholders
+written in the task, in the step that uses them, resolve. Daemon: request body `"secrets":{"NAME":"..."}`
+(`ibr --daemon` forwards it from your `IBR_SECRET_*` env; the daemon never reads its own).
 
 ## Head metadata
 
