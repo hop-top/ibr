@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 import logger from '../utils/logger.js';
+import { redactedJson } from '../utils/secrets.js';
 
 const DEFAULT_FILE_PATH = path.join(os.homedir(), '.ibr', 'augmentations.json');
 const FAILURE_THRESHOLD = 3;
@@ -140,7 +141,7 @@ export class AugmentationEngine {
     try {
       await fs.mkdir(path.dirname(this.filePath), { recursive: true });
       const store = { version: 1, rules: this.rules };
-      await fs.writeFile(this.filePath, JSON.stringify(store, null, 2), 'utf8');
+      await fs.writeFile(this.filePath, redactedJson(store, 2), 'utf8');
     } catch (err) {
       logger.error('AugmentationEngine: failed to save rules', { error: err.message });
     }

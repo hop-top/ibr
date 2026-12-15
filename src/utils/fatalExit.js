@@ -15,6 +15,7 @@
  */
 
 import { serializeCliError } from './cliErrors.js';
+import { redactedJson } from './secrets.js';
 
 /**
  * Resolve once the stream's internal buffer has drained (or after a timeout,
@@ -126,7 +127,7 @@ export async function fatalExit(logger, error, opts = {}) {
   // 2. Always write the structured error straight to stderr (independent of
   //    the logger) so there is ALWAYS non-empty output on a failure.
   try {
-    process.stderr.write(`\n${JSON.stringify(payload)}\n`);
+    process.stderr.write(`\n${redactedJson(payload)}\n`);
   } catch {
     // stderr itself is unusable — nothing more we can do.
   }

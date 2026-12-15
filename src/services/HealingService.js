@@ -9,6 +9,7 @@ import logger from '../utils/logger.js';
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
+import { redactedJson } from '../utils/secrets.js';
 
 const LEARNINGS_PATH = path.join(os.homedir(), '.ibr', 'learnings.json');
 
@@ -60,7 +61,7 @@ class LearningsStore {
   async save() {
     try {
       await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-      await fs.writeFile(this.filePath, JSON.stringify(this.learnings, null, 2), 'utf8');
+      await fs.writeFile(this.filePath, redactedJson(this.learnings, 2), 'utf8');
     } catch (err) {
       logger.error('LearningsStore: failed to save', { error: err.message });
     }

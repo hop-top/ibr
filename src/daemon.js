@@ -9,6 +9,7 @@ import { spawn } from 'child_process';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { findSecretNames } from './utils/secrets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE =
@@ -162,6 +163,21 @@ export async function ensureServer() {
 // ---------------------------------------------------------------------------
 
 /**
+ * Extra /command body fields: the values of any
+ * {{secret:NAME}} placeholders in the prompt taken from THIS process's
+ * environment (a running daemon has its own, older environment).
+ */
+function requestExtras(prompt, opts) {
+  const extras = {};
+  const secrets = {};
+  for (const name of findSecretNames(prompt)) {
+    if (typeof process.env[name] === 'string' && process.env[name] !== '') secrets[name] = process.env[name];
+  }
+  if (Object.keys(secrets).length) extras.secrets = secrets;
+  return extras;
+}
+
+/**
  * POST /command with the given prompt.
  * On ECONNREFUSED (retries===0): re-ensure server and retry once.
  * On AbortError (timeout): print message and exit(1).
@@ -172,7 +188,7 @@ export async function ensureServer() {
  * @param {string} token
  * @param {number} [retries=0]
  */
-export async function sendCommand(prompt, port, token, retries = 0) {
+export async function sendCommand(prompt, port, token, retries = 0, opts = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), COMMAND_TIMEOUT_MS);
 
@@ -185,7 +201,7 @@ export async function sendCommand(prompt, port, token, retries = 0) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ command: 'task', args: [prompt] }),
+      body: JSON.stringify({ command: 'task', args: [prompt], ...requestExtras(prompt, opts) }),
     });
   } catch (err) {
     clearTimeout(timer);
@@ -204,7 +220,7 @@ export async function sendCommand(prompt, port, token, retries = 0) {
     if (isConnRefused && retries === 0) {
       process.stderr.write('ibr: daemon unreachable; restarting…\n');
       const { port: newPort, token: newToken } = await ensureServer();
-      return sendCommand(prompt, newPort, newToken, 1);
+      return sendCommand(prompt, newPort, newToken, 1, opts);
     }
 
     // Unexpected error

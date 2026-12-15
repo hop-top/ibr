@@ -418,3 +418,15 @@ describe('listTools', () => {
     expect([...tools]).toEqual([...tools].sort());
   });
 });
+
+describe('renderInstructions with {{secret:NAME}}', () => {
+  it('keeps a step whose only placeholder is a secret, verbatim', async () => {
+    const { renderInstructions } = await import('../../../src/commands/tool.js');
+    expect(renderInstructions(
+      ['fill the password field with {{secret:SITE_PW}}', 'search for {{q}}'],
+      {},
+    )).toEqual(['fill the password field with {{secret:SITE_PW}}']);
+    expect(renderInstructions(['type {{q}} then {{secret:SITE_PW}}'], { q: 'hi' }))
+      .toEqual(['type hi then {{secret:SITE_PW}}']);
+  });
+});

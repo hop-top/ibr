@@ -21,6 +21,7 @@ import { createLaunchGuard, parseLaunchTimeoutMs, playwrightLaunchTimeout } from
 import { ContextPool, DEFAULT_MAX_CLIENTS, DEFAULT_QUEUE_TIMEOUT_MS } from './server/ContextPool.js';
 import logger from './utils/logger.js';
 import { buildCommandResult } from './server/commandResult.js';
+import { redact, redactedJson, registerSecret } from './utils/secrets.js';
 
 dotenv.config({ quiet: true });
 
@@ -220,14 +221,14 @@ function readBody(req) {
 }
 
 function sendJSON(res, status, obj) {
-  const body = JSON.stringify(obj);
+  const body = redactedJson(obj);
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(body);
 }
 
 function sendText(res, status, text) {
   res.writeHead(status, { 'Content-Type': 'text/plain' });
-  res.end(String(text));
+  res.end(redact(String(text)));
 }
 
 function checkAuth(req) {
@@ -288,6 +289,24 @@ async function handleRequest(req, res) {
       return;
     }
 
+    // Optional additive request field:
+    //   secrets: {NAME: "value"} -> values for {{secret:NAME}} placeholders in
+    //            the prompt (wins over the daemon's own environment). Never
+    //            logged, never sent to the model, never echoed back.
+    let secrets;
+    if (body.secrets !== undefined) {
+      const ok = body.secrets && typeof body.secrets === 'object' && !Array.isArray(body.secrets) &&
+        Object.entries(body.secrets).every(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string');
+      if (!ok) {
+        sendJSON(res, 400, {
+          error: 'Malformed "secrets". Expected an object mapping NAME to a string value, e.g. {"secrets":{"SITE_PASSWORD":"..."}}.',
+        });
+        return;
+      }
+      secrets = body.secrets;
+      for (const [name, value] of Object.entries(secrets)) registerSecret(name, value);
+    }
+
     lastActivityAt = Date.now();
     const prompt = body.args[0];
 
@@ -308,10 +327,16 @@ async function handleRequest(req, res) {
     try {
       logger.info('Executing command', { prompt: prompt.slice(0, 80) });
 
+      if (secrets) slot.ops.secrets = secrets;
+
       let taskDescription;
       try {
         taskDescription = await slot.ops.parseTaskDescription(prompt);
       } catch (err) {
+        if (typeof err.code === 'string' && err.code.startsWith('SECRET_')) {
+          sendJSON(res, 400, { error: err.message, code: err.code });
+          return;
+        }
         sendJSON(res, 500, {
           error: `Parse failed: ${err.message}`,
           hint: 'Ensure prompt includes "url:" and "instructions:" fields. Example: "url: https://example.com\\ninstructions:\\n  - click submit".',
@@ -332,8 +357,9 @@ async function handleRequest(req, res) {
       sendText(res, 200, result);
     } catch (err) {
       logger.error('Command failed', { error: err.message });
-      sendJSON(res, 500, {
+      sendJSON(res, typeof err.code === 'string' && err.code.startsWith('SECRET_') ? 400 : 500, {
         error: err.message,
+        ...(typeof err.code === 'string' && err.code.startsWith('SECRET_') ? { code: err.code } : {}),
         hint: 'Task execution failed. Check daemon logs for the failing instruction index and observability context. ' +
               'Run "ibr snap <url> -i" to inspect the page state before retrying.',
       });

@@ -10,6 +10,7 @@ import os from 'os';
 import crypto from 'crypto';
 import logger from '../utils/logger.js';
 import { inferUrlPattern } from './CacheUtils.js';
+import { redactedJson } from '../utils/secrets.js';
 
 const CACHE_ENABLED = process.env.CACHE_ENABLED !== 'false';
 const MAX_FAILURES = parseInt(process.env.CACHE_MAX_FAILURES || '3');
@@ -143,7 +144,7 @@ export class CacheManager {
           ? { ...(entry.metadata[k] || {}), ...v }
           : v;
       }
-      await fs.writeFile(path.join(this.cacheDir, type, `${cacheKey}.json`), JSON.stringify(entry, null, 2));
+      await fs.writeFile(path.join(this.cacheDir, type, `${cacheKey}.json`), redactedJson(entry, 2));
     } catch (error) {
       logger.debug('Failed to update cache metadata', { error: error.message });
     }
@@ -223,7 +224,7 @@ export class CacheManager {
           ...entry.metadata
         }
       };
-      await fs.writeFile(filePath, JSON.stringify(data, null, 2));
+      await fs.writeFile(filePath, redactedJson(data, 2));
       logger.debug('Cache entry created', { type, cacheKey: cacheKey.substring(0, 8) });
     } catch (error) {
       logger.debug('Cache write error', { error: error.message });
@@ -242,7 +243,7 @@ export class CacheManager {
         entry.metadata.successCount++;
         entry.metadata.lastUsedAt = new Date().toISOString();
         const filePath = path.join(this.cacheDir, type, `${cacheKey}.json`);
-        await fs.writeFile(filePath, JSON.stringify(entry, null, 2));
+        await fs.writeFile(filePath, redactedJson(entry, 2));
       }
     } catch (error) {
       logger.debug('Failed to record cache success', { error: error.message });
@@ -260,7 +261,7 @@ export class CacheManager {
       if (entry) {
         entry.metadata.failureCount++;
         const filePath = path.join(this.cacheDir, type, `${cacheKey}.json`);
-        await fs.writeFile(filePath, JSON.stringify(entry, null, 2));
+        await fs.writeFile(filePath, redactedJson(entry, 2));
 
         if (entry.metadata.failureCount >= MAX_FAILURES) {
           logger.debug('Cache entry invalidated', { cacheKey: cacheKey.substring(0, 8) });

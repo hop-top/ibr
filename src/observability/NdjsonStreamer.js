@@ -7,6 +7,8 @@
  * Each event is one JSON object per line (newline-delimited JSON / NDJSON).
  */
 
+import { redactedJson } from '../utils/secrets.js';
+
 export class NdjsonStreamer {
     /**
      * @param {NodeJS.WritableStream} [stream] - defaults to process.stderr
@@ -29,7 +31,7 @@ export class NdjsonStreamer {
     emit(event) {
         if (!this._enabled) return;
         try {
-            this._stream.write(JSON.stringify(event) + '\n');
+            this._stream.write(redactedJson(event) + '\n');
         } catch {
             // non-fatal; observability must not break core flow
         }

@@ -1,6 +1,7 @@
 import winston from 'winston';
 import path from 'path';
 import { mkdirSync, existsSync, writeSync } from 'fs';
+import { redact, redactDeep } from './secrets.js';
 
 // Define log levels
 const levels = {
@@ -77,12 +78,26 @@ if (!existsSync(logsDir)) {
 }
 
 // Create logger instance
+// Scrub secret values (see utils/secrets.js) from every record before any
+// transport sees it: message, stack, and structured meta.
+const redactSecrets = winston.format((info) => {
+  if (typeof info.message === 'string') info.message = redact(info.message);
+  if (typeof info.stack === 'string') info.stack = redact(info.stack);
+  for (const key of Object.keys(info)) {
+    if (key === 'message' || key === 'stack' || key === 'level') continue;
+    info[key] = redactDeep(info[key]);
+  }
+  return info;
+});
+
 const logger = winston.createLogger({
   level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
   levels,
   format: winston.format.combine(
     winston.format.errors({ stack: true }),
     winston.format.splat(),
+    // after splat: splat re-merges the original meta args
+    redactSecrets(),
     winston.format.json()
   ),
   defaultMeta: { service: 'ibr' },

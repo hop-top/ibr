@@ -3,6 +3,8 @@
  * Capacity: 100 entries per instance (shared across channels).
  */
 
+import { redactDeep } from '../utils/secrets.js';
+
 const SENSITIVE_PARAMS = ['token', 'key', 'password', 'api_key', 'secret'];
 
 /**
@@ -149,6 +151,6 @@ export class ObservabilityBuffer {
         if (this._buf.length >= this.capacity) {
             this._buf.shift();
         }
-        this._buf.push(entry);
+        this._buf.push(redactDeep(entry));
     }
 }
