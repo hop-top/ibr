@@ -428,6 +428,41 @@ describe('Operations --mode visual (explicit)', () => {
             expect(page.keyboard.type).toHaveBeenCalledWith('hello world');
         });
 
+        it('a secret placeholder is resolved only when typing into a grid cell, and never reaches the model', async () => {
+            process.env.IBR_SECRET_GRID_PW = 'grid-secret-value-1';
+            try {
+                gridSetup('{{secret:GRID_PW}}');
+                const ops = new Operations(makeCtx(page), { mode: 'visual' });
+                await ops.executeTask({
+                    ...TASK,
+                    instructions: [{ name: 'fill', prompt: 'type {{secret:GRID_PW}} in the canvas field' }],
+                });
+                expect(page.keyboard.type).toHaveBeenCalledWith('grid-secret-value-1');
+                expect(JSON.stringify(generateAIResponse.mock.calls)).not.toContain('grid-secret-value-1');
+            } finally {
+                delete process.env.IBR_SECRET_GRID_PW;
+            }
+        });
+
+        it('a secret placeholder is resolved when filling a visual element mark', async () => {
+            process.env.IBR_SECRET_MARK_PW = 'mark-secret-value-1';
+            try {
+                const target = makeLocator();
+                mockRepresent.mockResolvedValue({
+                    image: IMAGE_BUFFER, mime: 'image/png', markMap: elementMarkMap('@e2', target), strategy: 'elements',
+                });
+                generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e2', value: '{{secret:MARK_PW}}' }])));
+                const ops = new Operations(makeCtx(page), { mode: 'visual' });
+                await ops.executeTask({
+                    ...TASK,
+                    instructions: [{ name: 'fill', prompt: 'fill the password with {{secret:MARK_PW}}' }],
+                });
+                expect(target.fill).toHaveBeenCalledWith('mark-secret-value-1');
+            } finally {
+                delete process.env.IBR_SECRET_MARK_PW;
+            }
+        });
+
         it('press on a grid cell focuses the cell then presses the key', async () => {
             gridSetup('Enter');
 

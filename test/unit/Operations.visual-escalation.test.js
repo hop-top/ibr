@@ -371,6 +371,33 @@ describe('Operations auto-mode visual escalation', () => {
         expect(attemptHealSpy).not.toHaveBeenCalled();
     });
 
+    it('(h) a secret placeholder reaches the visual retry still as a placeholder and is resolved there', async () => {
+        process.env.IBR_SECRET_ESC_PW = 'esc-secret-value-1';
+        try {
+            const failingFillLocator = makeLocator();
+            failingFillLocator.fill = vi.fn().mockRejectedValue(new Error('element is not visible'));
+            resolveElement.mockReturnValue(failingFillLocator);
+
+            generateAIResponse
+                .mockResolvedValueOnce(aiResp(JSON.stringify({
+                    elements: [{ role: 'textbox', name: 'Password' }],
+                    type: 'fill',
+                    value: '{{secret:ESC_PW}}',
+                })))
+                .mockResolvedValueOnce(aiResp(JSON.stringify([{ mark: '@e2' }])));
+
+            const ops = new Operations(makeCtx(page), { mode: 'auto' });
+            const prompt = 'fill the password box with {{secret:ESC_PW}}';
+            await ops.executeTask({ ...TASK, instructions: [{ name: 'fill', prompt }] });
+
+            expect(visualLocator.fill).toHaveBeenCalledWith('esc-secret-value-1');
+            // the visual-find request carried the placeholder, never the value
+            expect(JSON.stringify(generateAIResponse.mock.calls)).not.toContain('esc-secret-value-1');
+        } finally {
+            delete process.env.IBR_SECRET_ESC_PW;
+        }
+    });
+
     it('(h) reuses the failed text action value when the visual retry types', async () => {
         const failingTypeLocator = makeLocator();
         failingTypeLocator.type = vi.fn().mockRejectedValue(new Error('element is not visible'));

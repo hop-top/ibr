@@ -21,7 +21,7 @@ import { createLaunchGuard, parseLaunchTimeoutMs, playwrightLaunchTimeout } from
 import { ContextPool, DEFAULT_MAX_CLIENTS, DEFAULT_QUEUE_TIMEOUT_MS } from './server/ContextPool.js';
 import logger from './utils/logger.js';
 import { buildCommandResult } from './server/commandResult.js';
-import { redact, redactedJson, registerSecret } from './utils/secrets.js';
+import { redact, redactedJson } from './utils/secrets.js';
 
 dotenv.config({ quiet: true });
 
@@ -84,7 +84,7 @@ function getOperationOptions() {
  */
 function emitNdjson(obj) {
   try {
-    process.stderr.write(JSON.stringify(obj) + '\n');
+    process.stderr.write(redactedJson(obj) + '\n');
   } catch {
     // ignore
   }
@@ -305,7 +305,6 @@ async function handleRequest(req, res) {
         return;
       }
       secrets = body.secrets;
-      for (const [name, value] of Object.entries(secrets)) registerSecret(name, value);
     }
     if (body.head !== undefined && typeof body.head !== 'boolean') {
       sendJSON(res, 400, { error: 'Malformed "head". Expected a boolean, e.g. {"head":true}.' });
@@ -332,7 +331,11 @@ async function handleRequest(req, res) {
     try {
       logger.info('Executing command', { prompt: prompt.slice(0, 80) });
 
-      if (secrets) slot.ops.secrets = secrets;
+      // The daemon never reads its own environment for secrets: only this
+      // request's map. Values are registered for redaction on first use and
+      // released when the request ends.
+      slot.ops.secrets = secrets ?? {};
+      slot.ops.secretEnv = false;
       if (body.head === true) slot.ops.captureHead = true;
 
       let taskDescription;
@@ -370,6 +373,7 @@ async function handleRequest(req, res) {
               'Run "ibr snap <url> -i" to inspect the page state before retrying.',
       });
     } finally {
+      slot.ops.releaseSecrets();
       // Always return slot — context is closed inside checkin()
       await pool.checkin(slot);
     }

@@ -24,7 +24,7 @@ import { CacheManager } from '../../../src/cache/CacheManager.js';
 import { fatalExit } from '../../../src/utils/fatalExit.js';
 import { resolveSecret, clearSecretRegistry } from '../../../src/utils/secrets.js';
 
-beforeEach(() => resolveSecret('SINK_PW', { env: { SINK_PW: VALUE } }));
+beforeEach(() => resolveSecret('SINK_PW', { env: { IBR_SECRET_SINK_PW: VALUE } }));
 afterEach(() => clearSecretRegistry());
 afterAll(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
 

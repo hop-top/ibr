@@ -72,7 +72,7 @@ describe('cli secret placeholders', () => {
         OPENAI_API_KEY: 'test-key',
         OPENAI_BASE_URL: ai.baseUrl,
         CACHE_DIR: tmp,
-        SITE_PASSWORD: SECRET,
+        IBR_SECRET_SITE_PASSWORD: SECRET,
       }, prompt);
       expect(r.code, r.stderr).toBe(0);
 
@@ -94,14 +94,38 @@ describe('cli secret placeholders', () => {
     }
   }, 60000);
 
-  it('missing env var: non-zero exit, names the placeholder, no model call', async () => {
+  it('missing IBR_SECRET_<NAME>: non-zero exit, names the placeholder, no browser launch, no model call', async () => {
     const ai = await startFakeAIServerE2E([]);
-    const env = { ...BASE_ENV, OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: ai.baseUrl, CACHE_DIR: tmp };
+    // A bogus browser binary: if ibr launched a browser before checking secrets the
+    // failure would be a browser error instead of SECRET_MISSING.
+    const env = {
+      ...BASE_ENV, OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: ai.baseUrl, CACHE_DIR: tmp,
+      BROWSER_EXECUTABLE_PATH: '/nonexistent/browser', IBR_SECRET_SITE_PASSWORD: '',
+    };
     try {
-      const r = await runIbr(['--mode', 'aria'], { ...env, SITE_PASSWORD: '' }, prompt);
+      const r = await runIbr(['--mode', 'aria'], env, prompt);
       expect(r.code).not.toBe(0);
-      expect(r.stdout + r.stderr).toContain('{{secret:SITE_PASSWORD}}');
+      const out = r.stdout + r.stderr;
+      expect(out).toContain('{{secret:SITE_PASSWORD}}');
+      expect(out).toContain('SECRET_MISSING');
+      expect(out).not.toMatch(/BROWSER_NOT_FOUND|launch/i);
+      expect(out).not.toContain('AI_PROVIDER');
+      expect(ai.requests).toHaveLength(0);
+    } finally {
+      await ai.close();
+    }
+  }, 60000);
+
+  it('arbitrary env vars are not reachable: {{secret:OPENAI_API_KEY}} is SECRET_MISSING', async () => {
+    const ai = await startFakeAIServerE2E([]);
+    const p = `url: ${web.baseUrl}/login-form.html\ninstructions:\n  - fill the password field with {{secret:OPENAI_API_KEY}}\n`;
+    try {
+      const r = await runIbr(['--mode', 'aria'], {
+        ...BASE_ENV, OPENAI_API_KEY: 'sk-test-key-never-readable', OPENAI_BASE_URL: ai.baseUrl, CACHE_DIR: tmp,
+      }, p);
+      expect(r.code).not.toBe(0);
       expect(r.stdout + r.stderr).toContain('SECRET_MISSING');
+      expect(r.stdout + r.stderr).not.toContain('sk-test-key-never-readable');
       expect(ai.requests).toHaveLength(0);
     } finally {
       await ai.close();

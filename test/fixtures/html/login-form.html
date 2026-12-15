@@ -7,8 +7,12 @@
     <label>Password <input id="pw" aria-label="Password" type="text"></label>
     <button type="button" id="go">Sign in</button>
     <input id="locked" aria-label="Locked" type="text" disabled>
+    <!-- truncates (maxlength) and reformats (mask): the page echoes what it kept, not what it was given -->
+    <input id="card" aria-label="Card" type="text" maxlength="10">
+    <input id="masked" aria-label="Masked" type="text">
   </form>
   <p id="echo"></p>
+  <p id="echo2"></p>
   <script>
     // The page itself echoes what is typed: into its text, the console and a
     // network request URL. Each is a place a secret value could leak from.
@@ -17,6 +21,17 @@
       document.getElementById('echo').textContent = 'typed ' + pw.value;
       console.log('pw changed: ' + pw.value);
       new Image().src = '/pixel.png?pw=' + encodeURIComponent(pw.value);
+    });
+    const card = document.getElementById('card');
+    const masked = document.getElementById('masked');
+    masked.addEventListener('input', () => {
+      masked.value = masked.value.replace(/\s/g, '').replace(/(.{4})/g, '$1 ').trim();
+    });
+    card.addEventListener('input', () => {
+      document.getElementById('echo2').textContent = 'card ' + card.value + ' masked ' + masked.value;
+    });
+    masked.addEventListener('input', () => {
+      document.getElementById('echo2').textContent = 'card ' + card.value + ' masked ' + masked.value;
     });
   </script>
 </body>
