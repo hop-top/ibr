@@ -611,7 +611,7 @@ describe('Operations: a fill the page swallowed is a failure', () => {
 
     const fillWith = (echo, value = 'hello world') => {
         const el = makeEl();
-        el.inputValue = vi.fn().mockResolvedValue(echo);
+        el.inputValue = vi.fn().mockResolvedValueOnce('').mockResolvedValue(echo); // before the fill, then after
         resolveElement.mockReturnValue(el);
         generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Q' }, value));
         return el;
@@ -632,12 +632,20 @@ describe('Operations: a fill the page swallowed is a failure', () => {
         expect(healSpy).not.toHaveBeenCalled();
     });
 
-    it('a masked or truncated echo still passes', async () => {
+    it('a masked echo (same digits, new separators) passes; a truncated one fails', async () => {
         fillWith('(555) 123-4567', '5551234567');
         await expect(run(makePage())).resolves.toBeUndefined();
         generateAIResponse.mockReset();
         fillWith('hello wo', 'hello world');
-        await expect(run(makePage())).resolves.toBeUndefined();
+        await expect(run(makePage())).rejects.toThrow(/fill did not take/);
+    });
+
+    it('the value before the fill counts: unchanged and different fails', async () => {
+        const el = makeEl();
+        el.inputValue = vi.fn().mockResolvedValueOnce('old text').mockResolvedValueOnce('old text');
+        resolveElement.mockReturnValue(el);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Q' }, 'new text'));
+        await expect(run(makePage())).rejects.toThrow(/fill did not take/);
     });
 
     it('a field that is not an input (no value to read) is not judged', async () => {
@@ -646,6 +654,24 @@ describe('Operations: a fill the page swallowed is a failure', () => {
         resolveElement.mockReturnValue(el);
         generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Q' }));
         await expect(run(makePage())).resolves.toBeUndefined();
+    });
+
+    it('a cut-short secret is registered for redaction even though the fill then fails', async () => {
+        process.env.IBR_SECRET_PW = 'S3cretValue!x';
+        try {
+            const el = fillWith('S3cretVal', '{{secret:PW}}'); // the page cut it short
+            const ops = new Operations({ aiProvider: { modelInstance: {} }, page: makePage() }, { mode: 'aria', secretEnv: true });
+            ops.secretEnv = true;
+            const register = vi.spyOn(ops.secretScope, 'register');
+            const err = await ops.executeTask({ url: 'https://example.com/', instructions: [{ name: 'fill', prompt: 'enter {{secret:PW}} in the field' }] }).catch((e) => e);
+            expect(err).toBeInstanceOf(Error);
+            expect(err.message).toMatch(/fill did not take/);
+            expect(register).toHaveBeenCalledWith('PW', 'S3cretVal');
+            expect(String(err.message)).not.toContain('S3cretValue');
+            expect(el.fill).toHaveBeenCalledTimes(1);
+        } finally {
+            delete process.env.IBR_SECRET_PW;
+        }
     });
 
     it('a secret fill that did not take fails without leaking the secret', async () => {
