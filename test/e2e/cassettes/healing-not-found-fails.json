@@ -1,0 +1,8 @@
+[
+  "{\"url\": \"{SERVER_URL}/continue-only.html\", \"instructions\": [{\"name\": \"click\", \"prompt\": \"click the Submit button\"}]}",
+  "{\"elements\": [], \"type\": \"click\", \"outcome\": \"not_found\"}",
+  "{\"elements\": [], \"type\": \"click\", \"outcome\": \"not_found\"}",
+  "{\"id\": \"auto-fix-none\", \"urlPattern\": \".*\", \"domMutations\": {\"remove\": [\"#nothing\"]}}",
+  "{\"id\": \"auto-fix-none\", \"urlPattern\": \".*\", \"domMutations\": {\"remove\": [\"#nothing\"]}}",
+  "{\"id\": \"auto-fix-none\", \"urlPattern\": \".*\", \"domMutations\": {\"remove\": [\"#nothing\"]}}"
+]

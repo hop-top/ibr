@@ -1,0 +1,4 @@
+[
+  "{\"url\": \"{SERVER_URL}/inert-trap.html\", \"instructions\": [{\"name\": \"fill\", \"prompt\": \"enter jad@example.com in the email field\"}]}",
+  "{\"elements\": [{\"name\": \"Email\"}], \"type\": \"fill\", \"value\": \"jad@example.com\"}"
+]

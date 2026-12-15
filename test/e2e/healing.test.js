@@ -136,4 +136,66 @@ describe('E2E — Self-Healing', () => {
     // Nothing persisted: a relocation is not an augmentation rule.
     await expect(fs.readFile(augmentationsFile, 'utf8')).rejects.toThrow();
   }, 60000);
+
+  const ndjson = (stderr) => stderr
+    .split('\n')
+    .filter(line => line.startsWith('{'))
+    .map(line => { try { return JSON.parse(line); } catch { return null; } })
+    .filter(Boolean);
+
+  const heal = (extra = {}) => ({
+    ...TEST_ENV,
+    IBR_AUGMENTATIONS_FILE: augmentationsFile,
+    IBR_LEARNINGS_FILE: learningsFile,
+    OPENAI_BASE_URL: ai.baseUrl,
+    ...extra,
+  });
+
+  it('fails with ELEMENT_NOT_FOUND when the model reports not_found and nothing heals it', async () => {
+    ai = await startFromCassette('healing-not-found-fails', { SERVER_URL: web.baseUrl });
+    const result = await runIbr([`url: ${web.baseUrl}/continue-only.html\ninstructions:\n - click the Submit button`], heal());
+    await ai.close();
+
+    expect(result.code).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain('ELEMENT_NOT_FOUND');
+    expect(result.stdout + result.stderr).toContain('HealingService: initiating Heal Mode');
+  }, 60000);
+
+  it('re-asks after not_found and acts on the element the fresh snapshot offers', async () => {
+    ai = await startFromCassette('healing-not-found-reask', { SERVER_URL: web.baseUrl });
+    const result = await runIbr([`url: ${web.baseUrl}/continue-only.html\ninstructions:\n - click the Submit button`], heal({ NDJSON_STREAM: 'true' }));
+    await ai.close();
+
+    expectExitOk(result);
+    const relocated = ndjson(result.stderr).filter(e => e.event === 'element.relocated');
+    expect(relocated).toHaveLength(1);
+    expect(relocated[0]).toMatchObject({ via: 'reask' });
+  }, 60000);
+
+  it('fills the visible input, never the inert hidden one sharing its label', async () => {
+    ai = await startFromCassette('healing-inert-trap', { SERVER_URL: web.baseUrl });
+    const result = await runIbr([`url: ${web.baseUrl}/inert-trap.html\ninstructions:\n - enter jad@example.com in the email field`], heal());
+    await ai.close();
+
+    expectExitOk(result);
+    expect(result.stdout + result.stderr).toContain('narrowed to the one usable candidate');
+  }, 60000);
+
+  it('picks the exact "Continue" button over "Continue with ..." substring matches', async () => {
+    ai = await startFromCassette('healing-exact-name', { SERVER_URL: web.baseUrl });
+    const result = await runIbr([`url: ${web.baseUrl}/continue-buttons.html\ninstructions:\n - click Continue`], heal());
+    await ai.close();
+
+    expectExitOk(result);
+    expect(result.stdout + result.stderr).toContain('exact accessible name');
+  }, 60000);
+
+  it('waits for a non-numeric wait prompt as a condition, polling the page', async () => {
+    ai = await startFromCassette('healing-wait-condition', { SERVER_URL: web.baseUrl });
+    const result = await runIbr([`url: ${web.baseUrl}/delayed-results.html\ninstructions:\n - wait until the results heading appears`], heal({ IBR_WAIT_TIMEOUT_MS: '20000', IBR_WAIT_POLL_MS: '300' }));
+    await ai.close();
+
+    expectExitOk(result);
+    expect(result.stdout + result.stderr).toContain('Waiting until');
+  }, 60000);
 });

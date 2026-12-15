@@ -1,0 +1,5 @@
+[
+  "{\"url\": \"{SERVER_URL}/continue-only.html\", \"instructions\": [{\"name\": \"click\", \"prompt\": \"click the Submit button\"}]}",
+  "{\"elements\": [], \"type\": \"click\", \"outcome\": \"not_found\"}",
+  "{\"elements\": [{\"role\": \"button\", \"name\": \"Continue\"}], \"type\": \"click\"}"
+]
