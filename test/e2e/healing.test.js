@@ -54,6 +54,7 @@ describe('E2E — Self-Healing', () => {
     augmentationsFile = path.join(testTmpDir, 'augmentations.json');
     learningsFile = path.join(testTmpDir, 'learnings.json');
     await fs.mkdir(testTmpDir, { recursive: true });
+    web.requests.length = 0;
   });
 
   it('should trigger Heal Mode and use learnings for intuition', async () => {
@@ -143,6 +144,15 @@ describe('E2E — Self-Healing', () => {
     .map(line => { try { return JSON.parse(line); } catch { return null; } })
     .filter(Boolean);
 
+  /** Poll the fixture server for the outcome beacons a page sent before it closed. */
+  async function expectOutcome(values) {
+    const want = values.map((v) => `/outcome.html?v=${encodeURIComponent(v)}`);
+    for (let i = 0; i < 40 && !want.every((w) => web.requests.includes(w)); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(web.requests.filter((u) => u.startsWith('/outcome.html'))).toEqual(expect.arrayContaining(want));
+  }
+
   const heal = (extra = {}) => ({
     ...TEST_ENV,
     IBR_AUGMENTATIONS_FILE: augmentationsFile,
@@ -179,6 +189,9 @@ describe('E2E — Self-Healing', () => {
 
     expectExitOk(result);
     expect(result.stdout + result.stderr).toContain('narrowed to the one usable candidate');
+    // The page's own report: the visible input got the text, the inert trap none.
+    await expectOutcome(['visible:jad@example.com']);
+    expect(web.requests.some((u) => u.includes('v=trap'))).toBe(false);
   }, 60000);
 
   it('picks the exact "Continue" button over "Continue with ..." substring matches', async () => {
@@ -188,6 +201,11 @@ describe('E2E — Self-Healing', () => {
 
     expectExitOk(result);
     expect(result.stdout + result.stderr).toContain('exact accessible name');
+    // Exactly the "Continue" button was clicked (title 'plain'), no substring match.
+    await expectOutcome(['plain']);
+    for (const other of ['phone', 'google', 'apple']) {
+      expect(web.requests.some((u) => u.includes(`v=${other}`))).toBe(false);
+    }
   }, 60000);
 
   it('waits for a non-numeric wait prompt as a condition, polling the page', async () => {
@@ -197,5 +215,29 @@ describe('E2E — Self-Healing', () => {
 
     expectExitOk(result);
     expect(result.stdout + result.stderr).toContain('Waiting until');
+    // A condition is judged with a yes/no verdict prompt.
+    expect(ai.requests.filter((b) => b.includes('Condition: until the results heading appears'))).toHaveLength(2);
+  }, 60000);
+
+  it('fails with EXTRACT_EMPTY when a tool declares fields and the page yields none', async () => {
+    const toolFile = path.join(testTmpDir, 'empty-fields.yaml');
+    await fs.writeFile(toolFile, [
+      'name: empty-fields',
+      'description: extract that comes back empty',
+      `url: "${web.baseUrl}/continue-only.html"`,
+      'fields:',
+      '  - title',
+      '  - price',
+      'instructions:',
+      '  - extract the product title and price',
+      '',
+    ].join('\n'));
+    ai = await startFromCassette('healing-extract-empty', { SERVER_URL: web.baseUrl });
+    const result = await runIbr(['tool', toolFile], heal());
+    await ai.close();
+
+    expect(result.code).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain('EXTRACT_EMPTY');
+    expect(result.stdout + result.stderr).toContain('HealingService: initiating Heal Mode');
   }, 60000);
 });
