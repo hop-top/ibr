@@ -33,6 +33,8 @@ let snapshot;
 function makePage() {
     const body = {
         count: vi.fn().mockResolvedValue(1),
+        click: vi.fn().mockResolvedValue(undefined),
+        scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
         ariaSnapshot: vi.fn().mockImplementation(async () => snapshot()),
     };
     return {
@@ -160,7 +162,7 @@ describe('Operations: wait with a non-numeric prompt is a condition', () => {
         expect(healSpy).not.toHaveBeenCalled();
     });
 
-    for (const [prompt, ms] of [['500ms', 500], ['1 minute', 60_000], ['5 sec.', 5000], ['2 mins', 120_000], ['10 results', 10_000]]) {
+    for (const [prompt, ms] of [['500ms', 500], ['1 minute', 60_000], ['5 sec.', 5000], ['2 mins', 120_000], ['10', 10_000]]) {
         it(`reads "${prompt}" as a timed wait of ${ms} ms, with no model call`, async () => {
             // Long sleeps fire at once; their requested delay is what we assert.
             const delays = [];
@@ -180,23 +182,52 @@ describe('Operations: wait with a non-numeric prompt is a condition', () => {
         });
     }
 
-    it('a click step whose prompt is a wait runs as a wait, not an element hunt', async () => {
-        generateAIResponse.mockResolvedValueOnce(FOUND);
-        const t = { url: 'https://example.com/', instructions: [{ name: 'click', prompt: 'wait for the search results page to load' }] };
+    const NO_ELEMENT = aiResp(JSON.stringify({ elements: [], type: 'click', outcome: 'no_element_needed' }));
+    const NOT_FOUND = aiResp(JSON.stringify({ elements: [], type: 'click', outcome: 'not_found' }));
+    const clickTask = (prompt) => ({ url: 'https://example.com/', instructions: [{ name: 'click', prompt }] });
 
-        await expect(mk(makePage()).executeTask(t)).resolves.toBeUndefined();
+    it('a click step that is wait-shaped with nothing to click runs as a wait', async () => {
+        generateAIResponse.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(FOUND);
 
-        const sent = generateAIResponse.mock.calls[0][1].map((m) => m.content).join('\n');
+        await expect(mk(makePage()).executeTask(clickTask('wait for the search results page to load'))).resolves.toBeUndefined();
+
+        const sent = generateAIResponse.mock.calls[1][1].map((m) => m.content).join('\n');
         expect(sent).toMatch(/Condition: wait for the search results page to load/);
         expect(healSpy).not.toHaveBeenCalled();
     });
 
-    it('a click step "wait 1 second" sleeps instead of failing', async () => {
-        const t = { url: 'https://example.com/', instructions: [{ name: 'click', prompt: 'wait 0.1 seconds' }] };
+    it('a click step "wait 0.1 seconds" with nothing to click sleeps instead of failing', async () => {
+        generateAIResponse.mockResolvedValueOnce(NO_ELEMENT);
         const t0 = Date.now();
-        await expect(mk(makePage()).executeTask(t)).resolves.toBeUndefined();
+        await expect(mk(makePage()).executeTask(clickTask('wait 0.1 seconds'))).resolves.toBeUndefined();
         expect(Date.now() - t0).toBeGreaterThanOrEqual(90);
-        expect(generateAIResponse).not.toHaveBeenCalled();
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it('"wait for the Submit button then click it" still clicks when the model finds the button', async () => {
+        generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify({ elements: [{ role: 'button', name: 'Submit' }], type: 'click' })));
+        const page = makePage();
+
+        await mk(page).executeTask(clickTask('wait for the Submit button then click it'));
+
+        expect(page.getByRole().click).toHaveBeenCalledTimes(1);
+        expect(generateAIResponse).toHaveBeenCalledTimes(1); // no wait verdict
+    });
+
+    it('a "Wait list" button is clicked, not waited for', async () => {
+        generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify({ elements: [{ role: 'button', name: 'Wait list' }], type: 'click' })));
+        const page = makePage();
+
+        await mk(page).executeTask(clickTask('wait list'));
+
+        expect(page.getByRole().click).toHaveBeenCalledTimes(1);
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it('a non-wait-shaped click with nothing to click still fails', async () => {
+        generateAIResponse.mockResolvedValue(NOT_FOUND);
+        const err = await mk(makePage()).executeTask(clickTask('click the Wait list button')).catch((e) => e);
+        expect(err.code).toBe('ELEMENT_NOT_FOUND');
     });
 
     it('honours IBR_WAIT_TIMEOUT_MS=0 as a single check and ignores negatives', async () => {

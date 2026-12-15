@@ -423,15 +423,6 @@ export class Operations {
     async #executeInstruction(instruction) {
         if (PAGE_STEP_INSTRUCTIONS.has(instruction.name)) this._pageStepCount++;
         this._healCalls = 0;
-        // A planner step labelled `click` whose prompt is a wait ("wait for the
-        // results page to load") has no element to click: run it as a wait.
-        if (instruction.name === 'click') {
-            const asWait = waitPromptOf(instruction.prompt);
-            if (asWait) {
-                logger.info(`click step reads as a wait, running it as one: ${instruction.prompt}`);
-                return await this.#waitInstruction({ ...instruction, name: 'wait', prompt: asWait });
-            }
-        }
         switch (instruction.name) {
             case 'loop':
                 return await this.#loopInstruction(instruction);
@@ -1756,6 +1747,20 @@ export class Operations {
                 ({ action, isAria } = await this.#resolveTextAction(instruction, context));
             }
             this.#checkActionSecrets(action);
+
+            // A step planned as `click` that reads like a wait ("wait for the
+            // results page to load") with nothing to click is a wait. Only when
+            // the model found no element: "Wait list" or "wait for X then click
+            // it" still click.
+            if (instruction.name === 'click' && !action?.elements?.length
+                && (action?.outcome === 'no_element_needed' || action?.outcome === 'not_found')) {
+                const asWait = waitPromptOf(instruction.prompt);
+                if (asWait) {
+                    logger.info(`${context}: click step reads as a wait and has nothing to click, running it as a wait: ${instruction.prompt}`);
+                    await this.#waitInstruction({ ...instruction, name: 'wait', prompt: asWait });
+                    return;
+                }
+            }
 
             // The model reported `not_found` for an acting step: a failure in
             // every mode. Re-ask once, then visual (auto) and healing relocate;
