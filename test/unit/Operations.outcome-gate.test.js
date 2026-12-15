@@ -204,7 +204,7 @@ describe('Operations: wait with a non-numeric prompt is a condition', () => {
         expect(logger.warn.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/capped at 600s/);
     });
 
-, async () => {
+    it('a click step that is wait-shaped with nothing to click runs as a wait', async () => {
         generateAIResponse.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(FOUND);
 
         await expect(mk(makePage()).executeTask(clickTask('wait for the search results page to load'))).resolves.toBeUndefined();
