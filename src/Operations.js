@@ -70,6 +70,20 @@ const isEmptyValue = (v) =>
     || (Array.isArray(v) && v.every(isEmptyValue))
     || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isEmptyValue));
 
+/**
+ * Whether a field kept what was filled into it. Masks and separators are
+ * ignored (a phone mask), and a shorter prefix counts (maxlength); an empty
+ * or different value does not.
+ */
+function fillTook(echoed, wanted) {
+    if (wanted === '') return true;
+    const alnum = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    const got = alnum(echoed);
+    const want = alnum(wanted);
+    if (!want) return echoed.length > 0 || wanted.length === 0;
+    return got.length > 0 && (want.startsWith(got) || got.includes(want));
+}
+
 /** Compare field names ignoring case and `_` / `-` / space. */
 const normKey = (k) => String(k).toLowerCase().replace(/[\s_-]+/g, '');
 
@@ -677,10 +691,18 @@ export class Operations {
         const resolved = this.#secretText(value);
         await this.#secretAct(async () => {
             await locator[method](resolved);
-            if (resolved === value) return;
+            let echoed;
             try {
-                this.#registerEcho(value, resolved, await locator.inputValue({ timeout: 1000 }));
+                echoed = await locator.inputValue({ timeout: 1000 });
             } catch { /* not an input element: nothing to read back */ }
+            // A fill the page swallowed (a modal in front, a script resetting the
+            // field) must not pass as done. Compared in place: neither value is
+            // ever logged or put in the error.
+            if (method === 'fill' && typeof echoed === 'string' && !fillTook(echoed, resolved)) {
+                throw new Error('fill did not take: the field does not hold the requested value (match=false)');
+            }
+            if (resolved === value) return;
+            this.#registerEcho(value, resolved, echoed);
         });
     }
 

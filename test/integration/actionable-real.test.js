@@ -45,6 +45,30 @@ describe('actionableState on a real page', () => {
     });
 });
 
+describe('an open modal dialog', () => {
+    const MODAL = '<input id="email" aria-label="Email"><dialog id="d"><p>Cookies?</p><button>OK</button></dialog><script>document.getElementById("d").showModal()</script>';
+
+    it('makes a target outside it not actionable, and one inside it actionable', async () => {
+        await page.setContent(MODAL);
+        expect(await actionableState(page.locator('#email'), 'fill')).toMatchObject({ ok: false, hard: true, reasons: ['outside the open modal'] });
+        expect(await actionableState(page.getByRole('button', { name: 'OK' }), 'click')).toMatchObject({ ok: true });
+    });
+
+    it('imposes no limit once the dialog is closed', async () => {
+        await page.setContent(MODAL);
+        await page.evaluate(() => document.getElementById('d').close());
+        expect(await actionableState(page.locator('#email'), 'fill')).toMatchObject({ ok: true });
+    });
+
+    it('waitActionable fails fast on it (hard state)', async () => {
+        process.env.IBR_ACTIONABLE_TIMEOUT_MS = '20000';
+        await page.setContent(MODAL);
+        const t0 = Date.now();
+        await expect(waitActionable(page.locator('#email'), 'fill')).rejects.toMatchObject({ name: 'TargetNotActionable' });
+        expect(Date.now() - t0).toBeLessThan(6000);
+    }, 15000);
+});
+
 describe('waitActionable on a real page', () => {
     it('waits past 3s for a button that enables at ~4s', async () => {
         process.env.IBR_ACTIONABLE_TIMEOUT_MS = '8000';
