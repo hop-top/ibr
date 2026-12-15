@@ -69,9 +69,19 @@ export async function actionableState(locator, actionType) {
     // outside it unreachable; the page does not mark that as [inert].
     if (typeof locator.evaluate === 'function'
         && await probe((o) => locator.evaluate((el) => {
-            let modal = null;
-            try { modal = [...document.querySelectorAll(':modal')].pop() ?? null; } catch { return false; }
-            return !!modal && !modal.contains(el);
+            let modals = [];
+            try { modals = [...document.querySelectorAll(':modal')]; } catch { return false; }
+            if (!modals.length) return false;
+            // contains() stops at a shadow root: climb through the hosts.
+            const inside = (modal) => {
+                for (let n = el; n; ) {
+                    if (modal.contains(n)) return true;
+                    const root = n.getRootNode();
+                    n = root instanceof ShadowRoot ? root.host : null;
+                }
+                return false;
+            };
+            return !modals.some(inside);
         }, undefined, o)) === true) {
         reasons.push('outside the open modal');
         hard = true;
