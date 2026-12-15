@@ -302,6 +302,58 @@ describe('Operations: extract with declared fields that all come back empty', ()
         expect(typeof healSpy.mock.calls[0][5]?.verify).toBe('function');
     });
 
+    it('keys differing only in case, "_", "-" or spaces count as the declared fields', async () => {
+        generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify([{ product_title: 'Foo', Price: '$5' }])));
+        const ops = mk(makePage());
+        await ops.executeTask(task({ fields: ['title', 'price'] }));
+        // "Price" matches; product_title is extra: usable, no re-ask, no heal
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+        expect(healSpy).not.toHaveBeenCalled();
+        const t2 = task({ fields: ['product title'] });
+        generateAIResponse.mockReset();
+        generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify([{ 'Product-Title': 'Foo' }])));
+        await mk(makePage()).executeTask(t2);
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it('values under undeclared keys are a key mismatch: re-asked with the names, never healed', async () => {
+        generateAIResponse
+            .mockResolvedValueOnce(aiResp(JSON.stringify([{ product_title: 'Foo', cost: '$5' }])))
+            .mockResolvedValueOnce(FULL);
+        const ops = mk(makePage());
+
+        await ops.executeTask(task());
+
+        expect(ops.extracts).toEqual([[{ title: 'Foo', price: '$5' }]]);
+        const asked = JSON.stringify(generateAIResponse.mock.calls[1][1]);
+        expect(asked).toMatch(/exactly these keys: title, price/);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('a mismatch the re-ask does not fix keeps the data and does not fail or heal', async () => {
+        const wrong = aiResp(JSON.stringify([{ product_title: 'Foo' }]));
+        generateAIResponse.mockResolvedValue(wrong);
+        const ops = mk(makePage());
+
+        await expect(ops.executeTask(task())).resolves.toBeUndefined();
+
+        expect(ops.extracts).toEqual([[{ product_title: 'Foo' }]]);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('declared fields are named in the extract prompt; undeclared extracts get the plain prompt', async () => {
+        generateAIResponse.mockResolvedValue(FULL);
+        await mk(makePage()).executeTask(task());
+        expect(JSON.stringify(generateAIResponse.mock.calls[0][1])).toMatch(/exactly these keys: title, price/);
+
+        generateAIResponse.mockReset();
+        generateAIResponse.mockResolvedValue(FULL);
+        const plain = task();
+        delete plain.instructions[0].fields;
+        await mk(makePage()).executeTask(plain);
+        expect(JSON.stringify(generateAIResponse.mock.calls[0][1])).not.toMatch(/exactly these keys/);
+    });
+
     it('treats an empty record list as empty too', async () => {
         generateAIResponse.mockResolvedValue(aiResp('[]'));
         const err = await mk(makePage()).executeTask(task()).catch((e) => e);

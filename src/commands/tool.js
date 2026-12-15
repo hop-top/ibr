@@ -337,12 +337,6 @@ export function buildPrompt(tool) {
     lines.push(`url: ${tool.url}`);
   }
 
-  // Declared fields enable the empty-extract gate (see utils/declaredFields.js).
-  const fields = Array.isArray(tool.fields) ? tool.fields.map(String).filter(Boolean) : [];
-  if (fields.length > 0) {
-    lines.push(`fields: ${fields.join(', ')}`);
-  }
-
   const instructions = Array.isArray(tool.instructions) ? tool.instructions : [];
   if (instructions.length > 0) {
     lines.push('instructions:');

@@ -1,22 +1,8 @@
 /**
- * Declared extract fields travel with a task as one `fields:` line next to
- * `url:` (written by `ibr tool` from the tool YAML's `fields:` list). The
- * line is read and removed here, before the planner sees the text, so the
- * planner prompt is identical for tasks that declare no fields.
+ * Declared extract fields (a tool YAML's `fields:` list, or `declaredFields`
+ * on Operations) are put on the plan's extract step after planning. They
+ * travel out-of-band: the text the planner sees is never touched.
  */
-const FIELDS_LINE = /^fields:[ \t]*(.*)$/m;
-
-/**
- * @param {string} text
- * @returns {{text: string, fields: string[]}} text without the line, and the names
- */
-export function splitDeclaredFields(text) {
-    const m = FIELDS_LINE.exec(text);
-    if (!m) return { text, fields: [] };
-    const fields = m[1].split(',').map((f) => f.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
-    const stripped = text.replace(FIELDS_LINE, '').replace(/\n{2,}/g, '\n').replace(/^\n/, '');
-    return { text: stripped, fields };
-}
 
 /** The extract steps of a plan, nested bodies included. */
 function extractSteps(instructions, out = []) {
