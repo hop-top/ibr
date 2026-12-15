@@ -41,6 +41,7 @@ import { CliError, ensureCliError } from './utils/cliErrors.js';
 import { createRequire } from 'module';
 import { waitActionable, narrowToActionable, firstActionable, describeCandidates, exactNameLocator } from './utils/actionable.js';
 import { readMsEnv, readIntEnv } from './utils/envMs.js';
+import { withTimeout } from './utils/withTimeout.js';
 import { splitDeclaredFields, applyDeclaredFields } from './utils/declaredFields.js';
 import { parseWaitDuration, waitPromptOf } from './utils/waitDuration.js';
 import crypto from 'crypto';
@@ -84,6 +85,11 @@ const WAIT_CONDITION_POLL_MS = 1000;
 const WAIT_CONDITION_MAX_CHECKS = 6;
 /** Longest gap the check backoff grows to. */
 const WAIT_CONDITION_MAX_BACKOFF_MS = 8000;
+/** Head capture bound (IBR_HEAD_TIMEOUT_MS). */
+const HEAD_CAPTURE_TIMEOUT_MS = 10000;
+/** Scrolling the page into view: step and time caps (an infinite feed never settles). */
+const PREPARE_MAX_SCROLLS = 40;
+const PREPARE_MAX_MS = 15000;
 /** Healer calls allowed per instruction, across every rung (IBR_HEAL_BUDGET). */
 const HEAL_BUDGET_PER_STEP = 3;
 
@@ -823,7 +829,13 @@ export class Operations {
      */
     async #captureHead() {
         try {
-            this.head = await collectHead(this.ctx.page);
+            // page.evaluate() has no timeout of its own: bound the read so a
+            // wedged page cannot hold the run (it still gets its extracts).
+            this.head = await withTimeout(
+                collectHead(this.ctx.page),
+                readMsEnv('IBR_HEAD_TIMEOUT_MS', HEAD_CAPTURE_TIMEOUT_MS, { allowZero: false }),
+                'head capture',
+            );
         } catch (err) {
             logger.warn('Head metadata capture failed', { error: err.message });
             this.head = { error: err.message };
@@ -3132,22 +3144,38 @@ export class Operations {
         await new Promise((resolve) => setTimeout(resolve, delay + Math.random() * INSTRUCTION_EXECUTION_JITTER_MS - INSTRUCTION_EXECUTION_JITTER_MS / 2));
     }
 
+    /**
+     * Scroll down until the page stops growing, so lazy content is present.
+     * Bounded: a page that grows on every scroll (an infinite feed) must not
+     * hold the run forever, so it stops after PREPARE_MAX_SCROLLS steps or
+     * PREPARE_MAX_MS, and each page call is itself time-boxed.
+     * IBR_PREPARE_MAX_SCROLLS / IBR_PREPARE_MAX_MS override; 0 skips it.
+     */
     async #preparePage() {
+        const maxScrolls = readIntEnv('IBR_PREPARE_MAX_SCROLLS', PREPARE_MAX_SCROLLS);
+        const maxMs = readMsEnv('IBR_PREPARE_MAX_MS', PREPARE_MAX_MS);
+        if (maxScrolls === 0 || maxMs === 0) return;
+        const deadline = Date.now() + maxMs;
+        const bounded = (fn) => withTimeout(this.ctx.page.evaluate(fn), Math.max(1, deadline - Date.now()), 'page preparation');
         let lastWindowScrollY;
         let scrollCount = 0;
-        while (true) {
-            const windowScrollY = await this.ctx.page.evaluate(() => window.scrollY);
-            if (windowScrollY === lastWindowScrollY) {
-                scrollCount++;
-                if (scrollCount >= 2) {
-                    break;
+        try {
+            for (let step = 0; step < maxScrolls && Date.now() < deadline; step++) {
+                const windowScrollY = await bounded(() => window.scrollY);
+                if (windowScrollY === lastWindowScrollY) {
+                    scrollCount++;
+                    if (scrollCount >= 2) return;
+                } else {
+                    scrollCount = 0;
+                    lastWindowScrollY = windowScrollY;
                 }
-            } else {
-                scrollCount = 0;
-                lastWindowScrollY = windowScrollY;
+                await bounded(() => window.scrollTo(0, window.scrollY + window.screen.height * 0.5));
+                await this.#waitJitteredDelay(PAGE_LOADING_DELAY_MS);
             }
-            await this.ctx.page.evaluate(() => window.scrollTo(0, window.scrollY + window.screen.height*0.5));
-            await this.#waitJitteredDelay(PAGE_LOADING_DELAY_MS);
+            logger.warn('Page kept growing while scrolling it into view; continuing with what loaded', { maxScrolls, maxMs });
+        } catch (err) {
+            if (err?.name !== 'TimeoutError') throw err;
+            logger.warn('Page did not answer while scrolling it into view; continuing', { error: err.message });
         }
     }
 
