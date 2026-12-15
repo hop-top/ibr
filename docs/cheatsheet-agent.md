@@ -290,6 +290,20 @@ The event fires once, only after the action on the new target succeeds.
 
 If no rung finds a single unambiguous match the run fails with
 `ELEMENT_NOT_FOUND` naming both the original and the re-asked descriptor.
+
+### Always-heal error codes
+
+Every step that cannot complete is re-asked and/or healed before it fails;
+none is a silent skip.
+
+| Code | Meaning | Do |
+|------|---------|----|
+| `ELEMENT_NOT_FOUND` | model answered `not_found` (or the target matched nothing) and re-ask, visual, healing found nothing | restate the prompt against a real element; `ibr snap -i` |
+| `ELEMENT_AMBIGUOUS` | several matches; no single usable candidate, re-ask or healing resolved it | name the element more specifically |
+| `WAIT_CONDITION_TIMEOUT` | non-numeric `wait` condition never held (`IBR_WAIT_TIMEOUT_MS`) | check the condition; numeric `wait` for a fixed delay |
+| `EXTRACT_EMPTY` | extract declared `fields`, all empty after re-ask and heal | page blocked/not loaded; inspect with `ibr snap` |
+
+Only `no_element_needed`, an undefined outcome and page-level scrolls skip.
 Another page is never searched. **DO** treat `element.relocated` in a
 replayed plan or tool as a sign that the plan is stale and should be
 refreshed.

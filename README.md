@@ -398,7 +398,7 @@ falling back to dom mode: empty
 | `visual` | Canvas apps, custom widgets, unlabelled elements, overlays blocking text find/act |
 | `auto` | Unknown sites; safe default — quality-checked per page; escalates to visual as last resort when text fails |
 
-**Auto-escalation ladder** (`--mode auto`): when the aria + dom text-based attempt fails, ibr escalates to `--mode visual` (screenshot + Set-of-Marks). Two failure points trigger it: the model reports it could not find the element (`"outcome": "not_found"`), or the element is found but the action throws (click/type/etc.). An instruction that legitimately needs no element — a page-level scroll, an optional action the model marks `"no_element_needed"` — is skipped as before and never spends an escalation. The visual attempt is capped at `VISUAL_MAX_ESCALATIONS` (default 3 per run; explicit `--mode visual` ignores the cap). Each escalation is logged via progress feedback. On an action failure a visual-informed healing step follows if visual also fails. When the model itself reports `not_found` (no element at all), a visual attempt that resolves nothing leaves the instruction skipped. A descriptor the model *did* return but that matches nothing on the page (for example a control relabelled since the plan was made) is handled by [element relocation](#element-relocation). This allows recovery from obstructions (modals, paywalls) the text representation cannot describe.
+**Auto-escalation ladder** (`--mode auto`): when the aria + dom text-based attempt fails, ibr escalates to `--mode visual` (screenshot + Set-of-Marks). Two failure points trigger it: the model reports it could not find the element (`"outcome": "not_found"`), or the element is found but the action throws (click/type/etc.). An instruction that legitimately needs no element — a page-level scroll, an optional action the model marks `"no_element_needed"` — is skipped as before and never spends an escalation. A `not_found` reply on a click/fill/type/press is a failure in every mode: one re-ask first, then the visual rung (`--mode auto`), then healing, then `ELEMENT_NOT_FOUND`. The visual attempt is capped at `VISUAL_MAX_ESCALATIONS` (default 3 per run; explicit `--mode visual` ignores the cap). Each escalation is logged via progress feedback. On an action failure a visual-informed healing step follows if visual also fails. A descriptor the model *did* return but that matches nothing on the page (for example a control relabelled since the plan was made) is handled by [element relocation](#element-relocation). This allows recovery from obstructions (modals, paywalls) the text representation cannot describe.
 
 If the visual attempt itself errors — the vision call fails, or acting on the resolved mark throws — the error is **absorbed** so the instruction still falls through to healing, and the run frequently still succeeds. It is not silent: each absorbed error is emitted as a `visual.escalation_failed` NDJSON event and recorded on the run in `visualEscalationFailures` (empty on a clean run), so an automated consumer can tell a genuinely clean run from one that healed past a real fault. See [docs/cheatsheet-agent.md](docs/cheatsheet-agent.md#absorbed-escalation-failures-visualescalation_failed).
 
@@ -1039,8 +1039,9 @@ same page, cheapest first:
 3.  **Healing relocate**: Heal Mode may propose
     `{ "action": "relocate", "descriptor": { "role": ..., "name": ... } }`. It is
     scored on the new locator (exactly one match, visible, enabled) and the
-    action is retried there once. This hypothesis is offered only when the
-    original target matches nothing; overlay removal behaves as before.
+    action is retried there once. This hypothesis is offered when the
+    original target matches nothing, matches several elements, or is hidden or
+    disabled; overlay removal behaves as before.
     Relocations are not saved as augmentation rules or learnings.
 
 If every rung fails the run stops with `ELEMENT_NOT_FOUND`, naming both the
@@ -1053,6 +1054,27 @@ doomed heal no longer waits the 30 s Playwright default.
 
 Relocation works on the current page only: if the target moved to another
 page, `ibr` does not navigate there.
+
+#### Always-heal contract
+
+An instruction that cannot complete never ends in a silent skip or a raw
+Playwright error; it enters the recovery ladder above and then fails with a
+distinct code:
+
+| Failure | Recovery | Final error |
+|---------|----------|-------------|
+| Model answers `not_found` for a click/fill/type/press (any mode) | re-ask, visual (`--mode auto`), healing relocate | `ELEMENT_NOT_FOUND` |
+| Descriptor matches several elements | exact accessible name, prompt scope, the one visible/enabled/editable candidate, re-ask listing the candidates, healing relocate | `ELEMENT_AMBIGUOUS` |
+| Target hidden, disabled, read-only (fill/type) or inside `[inert]` | healing (overlay removal or relocate); never acted on | `RUNTIME_ERROR` |
+| `wait` with a non-numeric prompt (a condition) | polled until true; on timeout, healing verified against the condition | `WAIT_CONDITION_TIMEOUT` |
+| `extract` declaring `fields`, every field empty | re-ask once, heal once | `EXTRACT_EMPTY` |
+
+A skip remains only for `no_element_needed`, an undefined outcome, and
+page-level scrolls. Accessible names match exactly first; substring matching
+applies only when nothing matches exactly. A numeric `wait` ("5", "2 seconds")
+still sleeps. Condition waits use `IBR_WAIT_TIMEOUT_MS` (default 30000) and
+`IBR_WAIT_POLL_MS` (default 1000); the actionability wait is
+`IBR_ACTIONABLE_TIMEOUT_MS` (default 3000).
 
 ### Run Recording (`xrr` SDK)
 

@@ -11,6 +11,10 @@ As a user, I want `ibr` to autonomously identify and bypass page obstructions (l
 - [x] It uses `fit` TS SDK to manage the iterative healing session and rewards.
 - [x] A planned target that matches nothing because the page changed (e.g. a relabelled control) is relocated on the same page: one re-ask with a fresh snapshot, then visual (`--mode auto`), then a healing `relocate` hypothesis scored on the new locator.
 - [x] A relocation is accepted only on exactly one visible, enabled match, is never persisted as a rule, and emits `element.relocated` only after the action succeeds.
+- [x] Always-heal: any job, step or sequence that cannot complete enters healing; none ends in a silent skip. A `not_found` reply on click/fill/type/press fails in every mode (re-ask, visual under `--mode auto`, healing relocate, then `ELEMENT_NOT_FOUND`); only `no_element_needed`, an undefined outcome and page-level scrolls skip.
+- [x] An ambiguous match is narrowed deterministically (exact accessible name, prompt scope, the single visible/enabled/editable candidate), else re-asked with the candidates listed, else healed by relocate, else `ELEMENT_AMBIGUOUS`; a raw strict-mode error never escapes.
+- [x] A target that is hidden, disabled, read-only (fill/type) or inert is never acted on, in any mode; it goes to healing.
+- [x] A non-numeric `wait` is a condition: polled, then healed against the condition, then `WAIT_CONDITION_TIMEOUT`. An `extract` declaring `fields` that all come back empty is re-asked once, healed once, then `EXTRACT_EMPTY`.
 
 ## Scenarios
 
@@ -26,7 +30,22 @@ As a user, I want `ibr` to autonomously identify and bypass page obstructions (l
 **Then** it should re-ask once with a fresh snapshot, act on `combobox "Field"`, and emit `element.relocated` with `via: "reask"`.
 **And** if nothing on the page matches unambiguously, it should fail with `ELEMENT_NOT_FOUND` naming both descriptors instead of timing out.
 
-Out of scope: a target that moved to another page; `ibr` does not navigate to find it.
+### Silent Failure
+**Given** a page with only a "Continue" button and a step "click Submit" the model reports as `not_found`.
+**When** `ibr` runs the step.
+**Then** it re-asks once, offers healing a relocate, and fails with `ELEMENT_NOT_FOUND` instead of exiting 0 having done nothing.
+
+### Inert Look-alike
+**Given** a visible text input and an inert, invisible password input sharing its label.
+**When** a fill matches both.
+**Then** `ibr` fills the visible one, and never the inert one.
+
+### Condition Wait
+**Given** `wait until the results heading appears` on a page that renders it late.
+**When** `ibr` runs the step.
+**Then** it polls the page until the condition holds, and on timeout heals, then fails with `WAIT_CONDITION_TIMEOUT`.
+
+Out of scope: a target that moved to another page; `ibr` does not navigate to find it. A post-click "did the page change" check is not part of this contract.
 
 ## E2E Coverage
 
@@ -61,6 +80,13 @@ Relocation — [healing.test.js](../../test/e2e/healing.test.js),
 run exits 0 and emits one `element.relocated` with `via: "reask"`, and nothing
 is written to the augmentations store. The visual and healing rungs are covered
 by unit tests (`Operations.find-miss-reask.test.js`, `HealingService.test.js`).
+
+Always-heal — [healing.test.js](../../test/e2e/healing.test.js) (cassettes
+`healing-not-found-fails`, `healing-not-found-reask`, `healing-inert-trap`,
+`healing-exact-name`, `healing-wait-condition`; fixtures `continue-only.html`,
+`inert-trap.html`, `continue-buttons.html`, `delayed-results.html`). Unit:
+`Operations.not-found-heals`, `Operations.target-actionable`,
+`Operations.outcome-gate`.
 
 **Expected E2E coverage for full criteria** (not yet asserted):
 
