@@ -354,6 +354,44 @@ describe('Operations: extract with declared fields that all come back empty', ()
         expect(JSON.stringify(generateAIResponse.mock.calls[0][1])).not.toMatch(/exactly these keys/);
     });
 
+    it('declared keys present but empty is EXTRACT_EMPTY whatever other keys say', async () => {
+        generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ name: '', price: '', note: 'no products' }])));
+        const t = task({ fields: ['name', 'price'] });
+
+        const err = await mk(makePage()).executeTask(t).catch((e) => e);
+
+        expect(err.code).toBe('EXTRACT_EMPTY');
+        expect(healSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('an {error: ...} extract has no declared key: a key mismatch (re-ask, kept), not EXTRACT_EMPTY', async () => {
+        generateAIResponse.mockResolvedValue(aiResp(JSON.stringify([{ error: 'page blocked' }])));
+        const ops = mk(makePage());
+
+        await expect(ops.executeTask(task())).resolves.toBeUndefined();
+
+        expect(ops.extracts).toEqual([[{ error: 'page blocked' }]]);
+        expect(generateAIResponse).toHaveBeenCalledTimes(2);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('keys that matched by normalisation are renamed to the declared names', async () => {
+        generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify([{ Title: 'Foo', 'PRICE': '$5', extra: 'x' }])));
+        const ops = mk(makePage());
+        await ops.executeTask(task());
+        expect(ops.extracts).toEqual([[{ title: 'Foo', price: '$5', extra: 'x' }]]);
+    });
+
+    it('heal verification needs a populated declared field, not just "not empty"', async () => {
+        generateAIResponse.mockResolvedValue(EMPTY);
+        await mk(makePage()).executeTask(task()).catch(() => {});
+        const verify = healSpy.mock.calls[0][5].verify;
+        generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify([{ unrelated: 'text' }])));
+        expect(await verify()).toBe(false);
+        generateAIResponse.mockResolvedValueOnce(FULL);
+        expect(await verify()).toBe(true);
+    });
+
     it('treats an empty record list as empty too', async () => {
         generateAIResponse.mockResolvedValue(aiResp('[]'));
         const err = await mk(makePage()).executeTask(task()).catch((e) => e);

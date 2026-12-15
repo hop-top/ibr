@@ -88,15 +88,18 @@ function fillTook(echoed, wanted) {
 const normKey = (k) => String(k).toLowerCase().replace(/[\s_-]+/g, '');
 
 /**
- * How an extract relates to its declared fields:
- *  'ok'       some declared field has a value (keys matched ignoring case and `_`/`-`/space)
- *  'mismatch' no declared field has a value but other keys do: the model used
- *             different key names, the data is there
- *  'empty'    nothing anywhere
+ * How an extract relates to its declared fields (keys compared ignoring case
+ * and `_` / `-` / space):
+ *  'ok'       some declared field has a value
+ *  'empty'    declared keys are present but hold nothing, or there is nothing
+ *             at all: whatever other keys exist
+ *  'mismatch' no record has any declared key, yet other keys hold values: the
+ *             model used different key names (or answered with an error note)
  */
 function classifyExtract(extract, fields) {
     const want = new Set(fields.map(normKey));
     const records = Array.isArray(extract) ? extract : [extract];
+    let declaredPresent = false;
     let other = false;
     for (const r of records) {
         if (!(r && typeof r === 'object' && !Array.isArray(r))) {
@@ -105,12 +108,30 @@ function classifyExtract(extract, fields) {
         }
         for (const [k, v] of Object.entries(r)) {
             if (k.startsWith('_')) continue; // reserved (_x refs)
-            if (isEmptyValue(v)) continue;
-            if (want.has(normKey(k))) return 'ok';
-            other = true;
+            if (want.has(normKey(k))) {
+                if (!isEmptyValue(v)) return 'ok';
+                declaredPresent = true;
+            } else if (!isEmptyValue(v)) {
+                other = true;
+            }
         }
     }
-    return other ? 'mismatch' : 'empty';
+    return !declaredPresent && other ? 'mismatch' : 'empty';
+}
+
+/** Rename keys that matched a declared field by normalisation to the declared name. */
+function remapDeclaredKeys(extract, fields) {
+    const byNorm = new Map(fields.map((f) => [normKey(f), f]));
+    const fix = (r) => {
+        if (!(r && typeof r === 'object' && !Array.isArray(r))) return r;
+        const out = {};
+        for (const [k, v] of Object.entries(r)) {
+            const name = byNorm.get(normKey(k));
+            out[name && !(name in r && name !== k) ? name : k] = v;
+        }
+        return out;
+    };
+    return Array.isArray(extract) ? extract.map(fix) : fix(extract);
 }
 
 /** Asked of the model only when fields are declared (other prompts stay byte-identical). */
@@ -1305,7 +1326,8 @@ export class Operations {
             // failure (re-ask once, heal once, else EXTRACT_EMPTY).
             if (hasDeclaredFields(instruction)) {
                 const kind = classifyExtract(extract, instruction.fields);
-                if (kind === 'mismatch') extract = await this.#reaskFieldNames(context, instruction, extract);
+                if (kind === 'ok') extract = remapDeclaredKeys(extract, instruction.fields);
+                else if (kind === 'mismatch') extract = await this.#reaskFieldNames(context, instruction, extract);
                 else if (kind === 'empty') extract = await this.#recoverEmptyExtract(context, instruction);
             }
 
@@ -1411,7 +1433,7 @@ export class Operations {
         this.#resetVisualRepresentation();
         const again = await this.#extractOnce(instruction,
             `Note: the previous answer used other key names. Return each record with exactly these keys: ${fields.join(', ')}.`);
-        if (classifyExtract(again, fields) === 'ok') return again;
+        if (classifyExtract(again, fields) === 'ok') return remapDeclaredKeys(again, fields);
         logger.warn(`${context}: keys still differ from the declared fields; keeping the extracted values`, { fields });
         return extract;
     }
@@ -1428,7 +1450,9 @@ export class Operations {
         const note = `Note: the previous answer left every requested field (${fields.join(', ')}) empty. ` +
             `Look again at the current page and fill them from it; leave a field empty only if the page truly lacks it.`;
         const again = await this.#extractOnce(instruction, note);
-        if (classifyExtract(again, fields) !== 'empty') return again;
+        const againKind = classifyExtract(again, fields);
+        if (againKind === 'ok') return remapDeclaredKeys(again, fields);
+        if (againKind === 'mismatch') return again; // values exist under other keys: nothing to heal
 
         const error = new CliError(
             'EXTRACT_EMPTY',
@@ -1446,7 +1470,7 @@ export class Operations {
                     baseline: false, // the re-ask above just came back empty
                     verify: async () => {
                         const e = await this.#extractOnce(instruction, null);
-                        if (classifyExtract(e, fields) === 'empty') return false;
+                        if (classifyExtract(e, fields) !== 'ok') return false;
                         healed = e;
                         return true;
                     },
