@@ -2854,6 +2854,16 @@ export class Operations {
             return null;
         }
 
+        // A secret is never typed into an element chosen from a screenshot:
+        // whatever has focus there may be an overlay, not the field.
+        if ((instruction.name === 'fill' || instruction.name === 'type')
+            && (findSecretNames(String(failedActionValue ?? '')).length > 0 || findSecretNames(String(instruction.prompt ?? '')).length > 0)) {
+            logger.warn('Auto-escalation: not typing a secret into a visually chosen target, skipping visual attempt', {
+                instructionIndex: this.executionIndex,
+            });
+            return null;
+        }
+
         if (this._visualEscalationsUsed >= this.visualMaxEscalations) {
             streamer.visualEscalationCapped({
                 instructionIndex: this.executionIndex,
@@ -3060,12 +3070,25 @@ export class Operations {
                 {
                     const resolved = this.#secretText(action.value);
                     await this.#secretAct(async () => {
+                        const read = async () => {
+                            try {
+                                const v = await this.ctx.page.evaluate(() => {
+                                    const el = document.activeElement;
+                                    return el && typeof el.value === 'string' ? el.value : null;
+                                });
+                                return typeof v === 'string' ? v : undefined;
+                            } catch { return undefined; /* focus is not a text field */ }
+                        };
+                        const before = actionType === 'fill' ? await read() : undefined;
                         await this.ctx.page.keyboard.type(resolved);
-                        if (resolved === action.value) return;
-                        try {
-                            const echoed = await this.ctx.page.evaluate(() => document.activeElement?.value ?? '');
-                            this.#registerEcho(action.value, resolved, echoed);
-                        } catch { /* focus is not a text field */ }
+                        const echoed = await read();
+                        if (resolved !== action.value) this.#registerEcho(action.value, resolved, echoed);
+                        // Typing appends: the field must now hold what it held plus the
+                        // text (or pass the same mask test as a fill). Compared in place.
+                        if (actionType === 'fill' && typeof echoed === 'string' && resolved !== ''
+                            && !(fillTook(before, echoed, resolved) || echoed.normalize('NFC').endsWith(resolved.normalize('NFC')))) {
+                            throw new Error('fill did not take: the focused field does not hold the requested value (match=false)');
+                        }
                     });
                 }
                 break;
