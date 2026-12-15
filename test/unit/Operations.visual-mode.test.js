@@ -482,10 +482,12 @@ describe('Operations --mode visual (explicit)', () => {
                 // the focused field kept a reformatted/truncated form of what was typed
                 page.evaluate.mockImplementation(async (fn) => (String(fn).includes('activeElement') ? 'grid-secr' : 0));
                 const ops = new Operations(makeCtx(page), { mode: 'visual' });
-                await ops.executeTask({
+                // The field kept a cut-short form: the fill is judged failed, but what
+                // it kept is registered for redaction BEFORE that judgement.
+                await expect(ops.executeTask({
                     ...TASK,
                     instructions: [{ name: 'fill', prompt: 'type {{secret:GRID_PW2}} in the canvas field' }],
-                });
+                })).rejects.toThrow();
                 const { redact } = await import('../../src/utils/secrets.js');
                 expect(redact('page shows grid-secr here')).toBe('page shows {{secret:GRID_PW2}} here');
             } finally {
@@ -499,10 +501,12 @@ describe('Operations --mode visual (explicit)', () => {
                 gridSetup('{{secret:GRID_PW3}}');
                 page.evaluate.mockImplementation(async (fn) => (String(fn).includes('activeElement') ? 'zq9' : 0));
                 const ops = new Operations(makeCtx(page), { mode: 'visual' });
-                await ops.executeTask({
+                // The field kept a cut-short form: the fill is judged failed, but what
+                // it kept is registered for redaction BEFORE that judgement.
+                await expect(ops.executeTask({
                     ...TASK,
                     instructions: [{ name: 'fill', prompt: 'type {{secret:GRID_PW3}} in the canvas field' }],
-                });
+                })).rejects.toThrow();
                 const { redact } = await import('../../src/utils/secrets.js');
                 expect(redact('field zq9')).toBe('field {{secret:GRID_PW3}}');
                 // an unrelated short echo (not a prefix) would NOT be registered
