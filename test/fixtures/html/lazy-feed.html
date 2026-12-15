@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Lazy feed</title></head>
+<body style="margin:0">
+  <!-- An async loader: when the sentinel nears the viewport, 10 more items
+       arrive 150 ms later (as a fetch or IntersectionObserver feed would). -->
+  <main id="feed"></main>
+  <div id="sentinel" style="height:1px"></div>
+  <script>
+    var feed = document.getElementById('feed');
+    var loading = false;
+    function add() {
+      for (var i = 0; i < 10; i++) {
+        var p = document.createElement('p');
+        p.className = 'item';
+        p.style.cssText = 'height:120px;margin:0';
+        p.textContent = 'item ' + feed.children.length;
+        feed.appendChild(p);
+      }
+    }
+    add();
+    new IntersectionObserver(function (entries) {
+      if (!entries[0].isIntersecting || loading || feed.children.length >= 200) return;
+      loading = true;
+      setTimeout(function () { add(); loading = false; }, 150);
+    }, { rootMargin: '200px' }).observe(document.getElementById('sentinel'));
+  </script>
+</body>
+</html>

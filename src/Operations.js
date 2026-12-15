@@ -3302,6 +3302,7 @@ export class Operations {
         let prev = null;
         let growthSteps = 0;
         let stuck = 0;
+        let settledAtBottom = false;
         try {
             for (let step = 0; step < PREPARE_MAX_TOTAL_STEPS; step++) {
                 if (Date.now() >= deadline) {
@@ -3325,13 +3326,25 @@ export class Operations {
                 }
                 stuck = prev && m.y === prev.y && m.h === prev.h ? stuck + 1 : 0;
                 const atBottom = m.y + m.vh >= m.h - 1;
-                if (stuck >= 2 || (prev && atBottom && m.h === prev.h)) return;
+                if (stuck >= 2 || (prev && atBottom && m.h === prev.h)) {
+                    // Content that arrives by fetch or an IntersectionObserver shows
+                    // up after the scroll, not within it: give the page one settle
+                    // delay at the bottom and look again before calling it the end.
+                    if (settledAtBottom) return;
+                    settledAtBottom = true;
+                    await this.#waitJitteredDelay(PAGE_LOADING_DELAY_MS);
+                    stuck = 0;
+                    continue;
+                }
+                if (grew || (prev && m.y !== prev.y)) settledAtBottom = false;
                 prev = m;
                 if (grew) {
                     await bounded(() => window.scrollTo(0, window.scrollY + window.screen.height * 0.5));
                     await this.#waitJitteredDelay(PAGE_LOADING_DELAY_MS);
                 } else {
                     await bounded(() => window.scrollBy(0, window.innerHeight));
+                    // two frames: layout and observers run before the next measure
+                    await bounded(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
                 }
             }
             logger.warn('Stopped scrolling a very long page into view', { steps: PREPARE_MAX_TOTAL_STEPS });
