@@ -292,7 +292,7 @@ describe('HealingService', () => {
       expect(page.getByRole).not.toHaveBeenCalled();
     });
 
-    it('keeps the removal path unchanged when the target matches nothing', async () => {
+    it('rejects a removal before mutating when the target matches nothing', async () => {
       const removal = { id: 'fix-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
       healerReturns(removal);
       const service = new HealingService(mockOps);
@@ -302,11 +302,10 @@ describe('HealingService', () => {
 
       const fix = await service.attemptHeal(page, { prompt: 'c' }, target, new Error('x'));
 
-      // Removal is still tested against the ORIGINAL target, which matches
-      // nothing, so it cannot be accepted.
+      // The ORIGINAL target matches nothing: a removal cannot heal it, so it is
+      // rejected before it touches the page.
       expect(fix).toBeNull();
-      expect(page.evaluate).toHaveBeenCalled();
-      expect(target.isVisible).toHaveBeenCalled();
+      expect(page.evaluate).not.toHaveBeenCalled();
       expect(page.getByRole).not.toHaveBeenCalled();
     });
   });
@@ -365,6 +364,48 @@ describe('HealingService', () => {
     });
   });
 
+  describe('fill/type/press heals need the gate to flip', () => {
+    const rule = { id: 'rm-gate', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+    const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
+
+    async function heal(target, name = 'fill') {
+      generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+      const service = new HealingService(mockOps);
+      await service.init();
+      const page = makePage();
+      const fix = await service.attemptHeal(page, { name, prompt: 'x' }, target, new Error('x'));
+      return { fix, page };
+    }
+
+    it('rejects a rule when the target was already actionable before it', async () => {
+      const { fix } = await heal(makeLocator(true));
+      expect(fix).toBeNull();
+    });
+
+    it('accepts a rule after which a previously hidden target is actionable', async () => {
+      const target = makeLocator(false);
+      const { fix } = await heal({ ...target, isVisible: vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true) });
+      // before: hidden (not ok); the scorer then sees it visible and enabled
+      expect(fix?.id).toBe('rm-gate');
+    });
+  });
+
+  it('a new attemptHeal drops the previous call\'s pending learning', async () => {
+    const rule = { id: 'old-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+    generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+    const service = new HealingService({ ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } });
+    await service.init();
+    const record = vi.spyOn(service.learningsStore, 'recordSuccess');
+    const first = await service.attemptHeal(makePage(), { prompt: 'click' }, makeLocator(true), new Error('x'));
+    expect(first?.id).toBe('old-1');
+
+    generateAIResponse.mockResolvedValue({ content: '{"id":"nope"}', usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+    await service.attemptHeal(makePage(), { prompt: 'click' }, makeLocator(false), new Error('x'));
+    await service.commit(first);
+
+    expect(record).not.toHaveBeenCalled();
+  });
+
   describe('a heal with no target and no outcome check', () => {
     it('rejects a removal before mutating the page', async () => {
       const rule = { id: 'rm-9', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
@@ -415,6 +456,24 @@ describe('HealingService', () => {
     it('rejects when the click still fails after the rule', async () => {
       const { fix } = await scoreWith([false, false]);
       expect(fix).toBeNull();
+    });
+
+    it('measures the click state once and carries it between hypotheses', async () => {
+      const second = { id: 'rm-2', urlPattern: 'example\\.com', domMutations: { remove: ['.second'] } };
+      generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+      const service = new HealingService(mockOps);
+      await service.init();
+      const target = makeLocator(true);
+      const outcomes = [false, false, true]; // before (once), after rule 1, after rule 2
+      target.click = vi.fn(async () => { if (!outcomes.shift()) throw new Error('intercepted'); });
+      await service.attemptHeal(makePage(), { name: 'click', prompt: 'click' }, target, new Error('x'));
+      const scorer = Session.mock.calls.at(-1)[2];
+
+      const reward = await scorer.score(JSON.stringify(second), {});
+
+      expect(reward.score).toBe(1);
+      expect(target.click).toHaveBeenCalledTimes(3); // not 4: the second hypothesis did not re-measure
+      expect(target.click.mock.calls.every(([o]) => o.timeout === 500)).toBe(true);
     });
 
     it('does not use a trial click for a fill', async () => {
