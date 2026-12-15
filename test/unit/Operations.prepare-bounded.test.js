@@ -79,6 +79,8 @@ describe('page preparation is bounded', () => {
         await run(makePage(evaluate));
 
         expect(st.y + 800).toBeGreaterThanOrEqual(st.h - 1); // reached the bottom
+        // each non-growth step lets two animation frames pass before measuring again
+        expect(evaluate.mock.calls.some(([fn]) => String(fn).includes('requestAnimationFrame'))).toBe(true);
         expect(st.scrolls).toBeGreaterThan(20); // far more than the cap of 6
     });
 
@@ -86,6 +88,25 @@ describe('page preparation is bounded', () => {
         const evaluate = vi.fn().mockResolvedValue(0);
         await run(makePage(evaluate));
         expect(evaluate.mock.calls.length).toBeLessThanOrEqual(1);
+    });
+
+    it('at the bottom it waits one settle delay and re-measures; content that arrived keeps it going', async () => {
+        // A page that reaches its bottom, then (only after the next measure) grows.
+        const st = { y: 0, h: 1600, measures: 0, grewOnce: false };
+        const evaluate = vi.fn(async (fn) => {
+            const src = String(fn);
+            if (src.includes('requestAnimationFrame')) return undefined;
+            if (src.includes('scrollBy') || src.includes('scrollTo')) { st.y = Math.min(st.y + 800, st.h - 800); return undefined; }
+            st.measures++;
+            // the first time we sit at the bottom, a late loader adds content
+            if (!st.grewOnce && st.y + 800 >= st.h && st.measures > 2) { st.grewOnce = true; st.h = 6400; }
+            return { y: st.y, h: st.h, vh: 800 };
+        });
+
+        await run(makePage(evaluate));
+
+        expect(st.grewOnce).toBe(true);
+        expect(st.y + 800).toBeGreaterThanOrEqual(st.h - 1); // and it went on to the new bottom
     });
 
     it('a short page that fits the viewport ends at once', async () => {

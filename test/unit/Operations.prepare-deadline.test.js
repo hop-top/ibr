@@ -26,6 +26,7 @@ function hugePage(lagMs) {
     const evaluate = vi.fn(async (fn) => {
         await new Promise((r) => setTimeout(r, lagMs));
         const src = String(fn);
+        if (src.includes('requestAnimationFrame')) return undefined;
         if (src.includes('scrollTo') || src.includes('scrollBy')) {
             st.scrolls++;
             st.y += src.includes('scrollBy') ? 800 : 300;
@@ -60,11 +61,27 @@ describe('preparation total time bound (settle delay 150 ms)', () => {
     });
 
     it('does not pay the settle delay on steps where the page did not grow', async () => {
-        const { st, page } = hugePage(5);
+        const countDelays = async (env) => {
+            Object.assign(process.env, env);
+            const { st, page } = hugePage(1);
+            let delays = 0;
+            const realSetTimeout = global.setTimeout;
+            const spy = vi.spyOn(global, 'setTimeout').mockImplementation((fn, d, ...rest) => {
+                if (d === 150) delays++; // the settle delay
+                return realSetTimeout(fn, d, ...rest);
+            });
+            try {
+                await new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' }).executeTask({ url: 'https://example.com/', instructions: [] });
+            } finally {
+                spy.mockRestore();
+                delete process.env.IBR_PREPARE_MAX_SCROLLS;
+            }
+            return { delays, scrolls: st.scrolls };
+        };
+        const without = await countDelays({ IBR_PREPARE_MAX_SCROLLS: '0' }); // preparation skipped: the run's own delays
+        const prepared = await countDelays({});
 
-        await new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' }).executeTask({ url: 'https://example.com/', instructions: [] });
-
-        // 600 ms at 150 ms per step would allow ~4 scrolls; without the delay far more
-        expect(st.scrolls).toBeGreaterThan(20);
+        expect(prepared.scrolls).toBeGreaterThan(10); // plenty of non-growth steps ran...
+        expect(prepared.delays).toBe(without.delays); // ...and none of them added a settle delay
     });
 });
