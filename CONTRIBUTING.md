@@ -115,18 +115,13 @@ BROWSER_E2E=camoufox npm run test:e2e        # adds test/e2e/camoufox.happy-path
 See [docs/testing-camoufox.md](docs/testing-camoufox.md). Lightpanda has its
 own gate (`BROWSER_E2E=lightpanda`, [docs/testing-lightpanda.md](docs/testing-lightpanda.md)).
 
-### Two known pre-existing failures
+### Known failures
 
-Both fail on a clean checkout of `main`. If you see only these, you have not
-broken anything:
-
-| Test | File | Why |
-|------|------|-----|
-| `068: ArXiv AI Research Feed` | `test/e2e/showcase/business-manager.test.js` | Network-dependent — hits a live site |
-| `snap current (BROWSER_REUSE_PAGE)` | `test/e2e/cli-browser-features.test.js` | Pre-existing |
-
-Please don't "fix" these as a side effect of an unrelated change; if you want
-to take one on, make it its own change with its own reasoning.
+None: the full suite is expected to pass on a clean checkout of `main`. The
+showcase tests replay recorded AI cassettes against local fixture pages (no live
+network); a failure in one usually means a prompt or request text changed so the
+recorded request no longer matches. Keep prompts byte-identical for runs that do
+not use the new feature, or re-record the affected cassette per the xrr guide.
 
 ## Making a change
 
