@@ -2156,7 +2156,6 @@ export class Operations {
      * non-acting steps (scroll) keep the historical skip.
      */
     #isActingMiss(action, instruction) {
-        if (this.mode === 'visual') return false;
         if (action?.outcome !== 'not_found' || action?.elements?.length) return false;
         return ACTING_TYPES.has(String(action.type ?? instruction.name).toLowerCase());
     }
@@ -2314,9 +2313,23 @@ export class Operations {
               `Look again at the current page; choose the element that fulfils the instruction, or return no elements with outcome "not_found" if none does.`
             : `Note: the element chosen previously, ${fromDesc}, matched nothing on the current page. ` +
               `Choose the element on the current page that fulfils the instruction, or return no elements if none does.`;
-        const { action: reAction, isAria } = await this.#resolveTextAction(instruction, context, { note, useCache: false });
+        let reAction;
+        let isAria = staleIsAria;
+        if (this.mode === 'visual') {
+            // Explicit visual mode never reads the text snapshot: look again
+            // at a fresh capture instead.
+            this.#resetVisualRepresentation();
+            reAction = await this.#resolveVisualAction({ ...instruction, prompt: `${instruction.prompt}\n\n${note}` }, action?.value);
+            if (reAction?.visual) {
+                logger.info(`${context}: re-ask found the target on a fresh capture`, { label: reAction.visual.label });
+                const locatorDesc = reAction.visual.locator ? `visual-mark=${reAction.visual.label}` : `visual-grid=${reAction.visual.label}`;
+                return { action: reAction, isAria, descriptor: reAction.elements[0], locator: reAction.visual.locator ?? null, locatorDesc, via: 'reask' };
+            }
+        } else {
+            ({ action: reAction, isAria } = await this.#resolveTextAction(instruction, context, { note, useCache: false }));
+        }
 
-        const reDescriptor = reAction?.elements?.[0];
+        const reDescriptor = this.mode === 'visual' ? null : reAction?.elements?.[0];
         let reDesc = 'none';
         let reason = 'returned no element';
         if (reDescriptor) {
@@ -2627,7 +2640,7 @@ export class Operations {
             if (label != null) {
                 logger.warn('Visual find: model returned a label not present in markMap', { label, availableLabels: labels });
             }
-            return { elements: [], type: actionType, value };
+            return { elements: [], type: actionType, value, outcome: 'not_found' };
         }
 
         return {
