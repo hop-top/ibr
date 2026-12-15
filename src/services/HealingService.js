@@ -113,13 +113,18 @@ async function targetUnusableReason(locator, actionType) {
   return null;
 }
 
+/** Bound of one trial click (it waits for actionability, so keep it short). */
+const TRIAL_CLICK_TIMEOUT_MS = 500;
+
 /**
  * Would a click land? Playwright's trial click runs every actionability check
- * and the hit-target check without clicking. Bounded; any failure is false.
+ * and the hit-target check, and stops short of the click. It still moves the
+ * pointer over the target, so hover handlers (mouseover) fire. Bounded to
+ * TRIAL_CLICK_TIMEOUT_MS; any failure is false.
  */
 async function trialClick(locator) {
   try {
-    return (await boundedCheck(async (o) => { await locator.click({ trial: true, timeout: o.timeout }); return true; })) === true;
+    return (await boundedCheck(async (o) => { await locator.click({ trial: true, timeout: o.timeout }); return true; }, TRIAL_CLICK_TIMEOUT_MS)) === true;
   } catch {
     return false;
   }
@@ -213,14 +218,33 @@ class HealingScorer {
         }
       }
 
-      // Click heals: the click itself is the test. A trial click (no side
-      // effects) must fail before the rule and pass after it.
+      // A removal needs a target that exists: one matching nothing cannot be
+      // healed by removing something, so reject before touching the page.
+      if (!this.verify && await targetMatchesNothing(this.targetLocator)) {
+        logger.debug('HealingScorer: removal rejected, the target matches nothing', { ruleId: rule.id });
+        return { score: 0.0, breakdown: { target: 0.0 } };
+      }
+
+      // Click heals: the click itself is the test. A trial click must fail
+      // before the rule and pass after it. The state before is measured once
+      // and carried forward from the previous hypothesis' state after.
       const trial = this.actionType === 'click' && typeof this.targetLocator?.click === 'function';
       if (trial && !this.verify) {
-        this.trialBefore = await trialClick(this.targetLocator);
-        if (this.trialBefore) {
+        this.trialState ??= await trialClick(this.targetLocator);
+        if (this.trialState) {
           logger.debug('HealingScorer: the click already works, nothing to attribute', { ruleId: rule.id });
           return { score: 0.0, breakdown: { trialBefore: 1.0 } };
+        }
+      }
+
+      // fill/type/press: the same idea with the action gate. Already
+      // actionable before the rule means the rule cannot be credited.
+      const gated = !trial && !this.verify && this.actionType && this.actionType !== 'click';
+      if (gated) {
+        this.gateState ??= (await actionableState(this.targetLocator, this.actionType)).ok;
+        if (this.gateState) {
+          logger.debug('HealingScorer: the target is already actionable, nothing to attribute', { ruleId: rule.id });
+          return { score: 0.0, breakdown: { actionableBefore: 1.0 } };
         }
       }
 
@@ -251,6 +275,7 @@ class HealingScorer {
 
       if (trial) {
         const after = await trialClick(this.targetLocator);
+        this.trialState = after; // the next hypothesis starts from this state
         return after
           ? { score: 1.0, breakdown: { trialBefore: 0.0, trialAfter: 1.0 }, metadata: { rule } }
           : { score: 0.0, breakdown: { trialBefore: 0.0, trialAfter: 0.0 } };
@@ -267,6 +292,7 @@ class HealingScorer {
         if (this.actionType && !(await actionableState(this.targetLocator, this.actionType)).ok) {
           return { score: 0.0, breakdown: { visible: 1.0, enabled: 1.0, actionable: 0.0 } };
         }
+        this.gateState = true;
         return { score: 1.0, breakdown: { visible: 1.0, enabled: 1.0 }, metadata: { rule } };
       }
       
@@ -322,6 +348,7 @@ export class HealingService {
    * @param {{image?: Buffer, mime?: string, markMap?: Map}} [visualContext]
    */
   async attemptHeal(page, instruction, targetLocator, error, visualContext = null, { verify = null, baseline, allowRelocate: relocateOverride, actionType: actionTypeOverride } = {}) {
+    this.pendingLearning = null; // a learning from an earlier call is never committed by this one
     logger.info('HealingService: initiating Heal Mode', { instruction: instruction.prompt });
     
     const named = String(actionTypeOverride ?? instruction.name).toLowerCase();
