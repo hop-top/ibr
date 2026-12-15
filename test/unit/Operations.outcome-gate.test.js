@@ -1,0 +1,178 @@
+/**
+ * Outcome gates:
+ *  - a "wait" whose prompt is not a number is a CONDITION: the page is
+ *    polled until the condition holds; on timeout the step fails into
+ *    healing, then WAIT_CONDITION_TIMEOUT. A numeric prompt still sleeps.
+ *  - an extract that declares `fields` and returns every field empty is
+ *    re-asked once, healed once, then fails with EXTRACT_EMPTY.
+ *
+ * Stubbed page and AI — no browser, no network.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('../../src/ai/provider.js');
+vi.mock('../../src/cache/CacheManager.js');
+vi.mock('../../src/utils/logger.js');
+
+import { generateAIResponse } from '../../src/ai/provider.js';
+import { CacheManager } from '../../src/cache/CacheManager.js';
+import { HealingService } from '../../src/services/HealingService.js';
+import { Operations } from '../../src/Operations.js';
+
+CacheManager.mockImplementation(function () { return ({
+    init: vi.fn().mockResolvedValue(undefined),
+    generateKey: vi.fn().mockReturnValue('k'),
+    get: vi.fn().mockResolvedValue(null),
+    set: vi.fn().mockResolvedValue(undefined),
+    recordSuccess: vi.fn().mockResolvedValue(undefined),
+    recordFailure: vi.fn().mockResolvedValue(undefined),
+}); });
+
+let snapshot;
+function makePage() {
+    const body = {
+        count: vi.fn().mockResolvedValue(1),
+        ariaSnapshot: vi.fn().mockImplementation(async () => snapshot()),
+    };
+    return {
+        content: vi.fn().mockResolvedValue('<html><head></head><body></body></html>'),
+        goto: vi.fn().mockResolvedValue(undefined),
+        waitForLoadState: vi.fn().mockResolvedValue(undefined),
+        evaluate: vi.fn().mockResolvedValue(0),
+        url: vi.fn().mockReturnValue('https://example.com/'),
+        locator: vi.fn().mockReturnValue(body),
+        getByRole: vi.fn().mockReturnValue(body),
+        getByText: vi.fn().mockReturnValue(body),
+    };
+}
+
+const aiResp = (content) => ({ content, usage: { promptTokens: 1, completionTokens: 1 } });
+const FOUND = aiResp(JSON.stringify({ elements: [{ role: 'heading', name: 'Results' }], type: 'click' }));
+const NONE = aiResp(JSON.stringify({ elements: [], type: 'click' }));
+const mk = (page) => new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
+
+describe('Operations: wait with a non-numeric prompt is a condition', () => {
+    let healSpy;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        generateAIResponse.mockReset();
+        process.env.IBR_WAIT_TIMEOUT_MS = '120';
+        process.env.IBR_WAIT_POLL_MS = '10';
+        let n = 0;
+        snapshot = () => `- generic "tick ${n++}"`;
+        healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+    });
+    afterEach(() => {
+        healSpy.mockRestore();
+        delete process.env.IBR_WAIT_TIMEOUT_MS;
+        delete process.env.IBR_WAIT_POLL_MS;
+    });
+
+    const task = (prompt) => ({ url: 'https://example.com/', instructions: [{ name: 'wait', prompt }] });
+
+    it('returns as soon as the condition holds, polling the page', async () => {
+        generateAIResponse.mockResolvedValueOnce(NONE).mockResolvedValueOnce(NONE).mockResolvedValueOnce(FOUND);
+
+        await expect(mk(makePage()).executeTask(task('until the results appear'))).resolves.toBeUndefined();
+
+        expect(generateAIResponse).toHaveBeenCalledTimes(3);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('fails into healing on timeout, then raises WAIT_CONDITION_TIMEOUT', async () => {
+        generateAIResponse.mockResolvedValue(NONE);
+
+        const err = await mk(makePage()).executeTask(task('until the results appear')).catch((e) => e);
+
+        expect(err.code).toBe('WAIT_CONDITION_TIMEOUT');
+        expect(healSpy).toHaveBeenCalledTimes(1);
+        // healing is verified against the condition, not against a target
+        expect(typeof healSpy.mock.calls[0][5]?.verify).toBe('function');
+    });
+
+    it('succeeds when healing makes the condition hold', async () => {
+        generateAIResponse.mockResolvedValue(NONE);
+        healSpy.mockResolvedValue({ id: 'fix', urlPattern: '.', domMutations: { remove: ['#x'] } });
+
+        await expect(mk(makePage()).executeTask(task('until the results appear'))).resolves.toBeUndefined();
+    });
+
+    it('does not call the model again while the page is unchanged', async () => {
+        snapshot = () => '- generic "static"';
+        generateAIResponse.mockResolvedValue(NONE);
+
+        await mk(makePage()).executeTask(task('until the results appear')).catch(() => {});
+
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it('still sleeps for a numeric prompt, no model call, no healing', async () => {
+        const t0 = Date.now();
+        await mk(makePage()).executeTask(task('0.2 seconds'));
+        expect(Date.now() - t0).toBeGreaterThanOrEqual(190);
+
+        expect(generateAIResponse).not.toHaveBeenCalled();
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('Operations: extract with declared fields that all come back empty', () => {
+    let healSpy;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        generateAIResponse.mockReset();
+        snapshot = () => '- heading "Page"';
+        healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+    });
+    afterEach(() => healSpy.mockRestore());
+
+    const task = (extra = {}) => ({
+        url: 'https://example.com/',
+        instructions: [{ name: 'extract', prompt: 'get title and price', fields: ['title', 'price'], ...extra }],
+    });
+    const EMPTY = aiResp(JSON.stringify([{ title: '', price: null }]));
+    const FULL = aiResp(JSON.stringify([{ title: 'Foo', price: '$5' }]));
+
+    it('re-asks once and accepts a populated answer', async () => {
+        generateAIResponse.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce(FULL);
+        const ops = mk(makePage());
+
+        await ops.executeTask(task());
+
+        expect(generateAIResponse).toHaveBeenCalledTimes(2);
+        expect(ops.extracts).toEqual([[{ title: 'Foo', price: '$5' }]]);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('heals once after the re-ask, then fails with EXTRACT_EMPTY', async () => {
+        generateAIResponse.mockResolvedValue(EMPTY);
+
+        const err = await mk(makePage()).executeTask(task()).catch((e) => e);
+
+        expect(err.code).toBe('EXTRACT_EMPTY');
+        expect(healSpy).toHaveBeenCalledTimes(1);
+        expect(typeof healSpy.mock.calls[0][5]?.verify).toBe('function');
+    });
+
+    it('treats an empty record list as empty too', async () => {
+        generateAIResponse.mockResolvedValue(aiResp('[]'));
+        const err = await mk(makePage()).executeTask(task()).catch((e) => e);
+        expect(err.code).toBe('EXTRACT_EMPTY');
+    });
+
+    it('does not gate when only some fields are empty', async () => {
+        generateAIResponse.mockResolvedValueOnce(aiResp(JSON.stringify([{ title: 'Foo', price: '' }])));
+        await expect(mk(makePage()).executeTask(task())).resolves.toBeUndefined();
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not gate an extract that declares no fields', async () => {
+        generateAIResponse.mockResolvedValueOnce(aiResp('[]'));
+        const t = task();
+        delete t.instructions[0].fields;
+        await expect(mk(makePage()).executeTask(t)).resolves.toBeUndefined();
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+});
