@@ -1103,12 +1103,32 @@ event `{step, iteration, reason}`, and the run goes on. The same miss on the
 first iteration, any other step type (a fill) and descriptor errors still fail
 the run.
 
-A fill is read back after it runs: a field that does not hold the value (a modal
-swallowed it, a script reset it) is a failure that goes to healing. Masks and
-`maxlength` truncation are tolerated; neither value is ever logged. A target
-outside an open modal `<dialog>` is not actionable. Hidden/disabled/inert and
-read-only only apply to the actions that need them: `press` needs the element
-attached, not visible or enabled.
+A fill is read back: the field's value is read before and after the fill. A
+field that is empty afterwards, or unchanged from before while differing from the
+target, is a failure that goes to healing. A mask that only added, dropped or
+reordered separators (a phone mask, `2026-12-15` shown as `12/15/2026`) passes
+when the same letters and digits are there; a truncated or extended value does
+not, and a value without letters or digits passes only by equality (Unicode
+compared in NFC). Neither value is ever logged, and a secret the field kept in a
+changed form is registered for redaction before the verdict. The read-back cannot
+tell that the right text went into the wrong field. With `--mode auto`, a fill or
+type whose value holds a `{{secret:...}}` placeholder is never retried through a
+visual grid or mark (whatever has focus there may be an overlay); a non-secret
+visual grid fill is read back from the focused field.
+
+A target outside an open modal `<dialog>` (checked through shadow roots, against
+every open modal) is not actionable and fails after 3 s like an inert one.
+Hidden/disabled/inert and read-only only apply to the actions that need them:
+`press` needs the element attached, not visible or enabled.
+
+A timed `wait` longer than 10 minutes is capped at 10 minutes with a warning.
+
+**Click heal cost.** A removal heal for a click is scored with Playwright trial
+clicks (each bounded to 500 ms): one to see that the click fails before any rule,
+carried over between hypotheses, and one after each rule. A trial click moves the
+pointer over the target, so hover handlers fire. A fill/type/press heal is
+scored with one extra action-gate check instead. A removal is never tried when the
+target matches nothing.
 
 **Cost per instruction, worst case.** Healing is capped at `IBR_HEAL_BUDGET`
 (3) healer calls per instruction, each trying up to 3 hypotheses, so a step that
@@ -1132,8 +1152,12 @@ never gated.
 
 Page preparation and head capture are bounded, so a page that never settles
 (an endless feed) cannot hold a run: a finite page is scrolled to its bottom,
-however long; an endless one stops after 40 growth steps or 15 s of growth (`IBR_PREPARE_MAX_SCROLLS`, `IBR_PREPARE_MAX_MS`; `0` skips it),
-and `--head-json` capture stops after 10 s (`IBR_HEAD_TIMEOUT_MS`).
+however long, and an endless one stops after 40 growth steps
+(`IBR_PREPARE_MAX_SCROLLS`). `IBR_PREPARE_MAX_MS` (default 20000) is the TOTAL
+time of the whole preparation, finite page or not, and a log line says when it
+was hit; `0` for either skips the preparation. Steps where the page did not grow
+scroll a viewport with no delay. `--head-json` capture stops after 10 s
+(`IBR_HEAD_TIMEOUT_MS`).
 
 ### Run Recording (`xrr` SDK)
 
