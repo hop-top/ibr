@@ -147,6 +147,8 @@ If the visual attempt errors, the error is absorbed and the instruction falls th
 
 Element relocation: a returned descriptor that matches nothing on the page (e.g. a relabelled control) is re-asked once with a fresh snapshot, then tried visually (`--mode auto`), then offered to healing as a relocate hypothesis. Success emits an `element.relocated` NDJSON event `{step, from, to, via}` (`via`: `reask` / `visual` / `healing`), only after the action succeeds; failure raises `ELEMENT_NOT_FOUND` naming both descriptors. Same page only, no navigation.
 
+Always-heal: `not_found` on a click/fill/type/press (any mode) re-asks, heals, then raises `ELEMENT_NOT_FOUND`; an ambiguous match narrows to the one visible/enabled/editable candidate (exact accessible name first) or raises `ELEMENT_AMBIGUOUS`; hidden/disabled/inert targets are never acted on; a non-numeric `wait` is a condition (`WAIT_CONDITION_TIMEOUT`); an `extract` declaring `fields` that all come back empty raises `EXTRACT_EMPTY`.
+
 The model's `outcome` on an element-less reply decides whether escalation happens at all:
 
 | `outcome` | Means | Auto-mode effect |
