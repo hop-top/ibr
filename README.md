@@ -1096,9 +1096,28 @@ action budget (`BROWSER_TIMEOUT`, 30000 by default; `IBR_ACTIONABLE_TIMEOUT_MS`
 overrides, `0` = check once). A target inside `[inert]`, or read-only for
 `fill`, fails after 3 s: waiting rarely changes it.
 
-In a loop body, a step whose target is gone after the re-ask and healing (for
-example "click Load more" on the last page) ends the loop and is logged; it
-does not fail the run.
+In a loop body, a `click` whose target is still gone after the re-ask and
+healing, on the second iteration or later (for example "click Load more" on the
+last page), ends the loop: it is logged and emitted as a `loop.ended` NDJSON
+event `{step, iteration, reason}`, and the run goes on. The same miss on the
+first iteration, any other step type (a fill) and descriptor errors still fail
+the run.
+
+A fill is read back after it runs: a field that does not hold the value (a modal
+swallowed it, a script reset it) is a failure that goes to healing. Masks and
+`maxlength` truncation are tolerated; neither value is ever logged. A target
+outside an open modal `<dialog>` is not actionable. Hidden/disabled/inert and
+read-only only apply to the actions that need them: `press` needs the element
+attached, not visible or enabled.
+
+**Cost per instruction, worst case.** Healing is capped at `IBR_HEAL_BUDGET`
+(3) healer calls per instruction, each trying up to 3 hypotheses, so a step that
+fails everything can cost one action call, one re-ask, one visual attempt
+(`--mode auto`) and up to 9 healer calls. A `wait` condition costs one model
+call per check (verdict, with the page snapshot), at most 6 plus the reserved
+last one, then up to 3 more to verify each healing hypothesis; set a short
+`IBR_WAIT_TIMEOUT_MS`, or use a duration, for waits that need no judgement.
+Extracts with declared fields add one re-ask and up to 3 verification extracts.
 
 A healed rule that is checked by outcome (a wait condition, an empty extract)
 is accepted only when its selectors matched something and the outcome flipped
@@ -1112,8 +1131,8 @@ extract instruction when using the SDK. An extract with no declared fields is
 never gated.
 
 Page preparation and head capture are bounded, so a page that never settles
-(an endless feed) cannot hold a run: scrolling it into view stops after 40
-steps or 15 s (`IBR_PREPARE_MAX_SCROLLS`, `IBR_PREPARE_MAX_MS`; `0` skips it),
+(an endless feed) cannot hold a run: a finite page is scrolled to its bottom,
+however long; an endless one stops after 40 growth steps or 15 s of growth (`IBR_PREPARE_MAX_SCROLLS`, `IBR_PREPARE_MAX_MS`; `0` skips it),
 and `--head-json` capture stops after 10 s (`IBR_HEAD_TIMEOUT_MS`).
 
 ### Run Recording (`xrr` SDK)

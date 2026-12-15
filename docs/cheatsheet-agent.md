@@ -272,6 +272,7 @@ string field is present on failures).
 | `visual.escalation` | `--mode auto` escalated a failed text find/act to a visual attempt; `instructionIndex` + `reason` + `escalationsUsed` + `cap` |
 | `visual.escalation_capped` | `VISUAL_MAX_ESCALATIONS` reached — no visual attempt made, the failure goes straight to healing; `instructionIndex` + `cap` |
 | `visual.escalation_failed` | A visual attempt **errored and was absorbed**; `instructionIndex` + `phase` + `error`, plus `code`/`target` when known. See below |
+| `loop.ended` | A loop ended because its body's click target was gone after re-ask and healing (2nd iteration or later); `step` + `iteration` + `reason`. Not an error |
 | `element.relocated` | A target that matched nothing was found again on the same page and the action on it **succeeded**; `step` + `from` + `to` + `via`. See below |
 
 ### Relocated targets (`element.relocated`)
