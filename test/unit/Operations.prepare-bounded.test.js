@@ -109,6 +109,38 @@ describe('page preparation is bounded', () => {
         expect(st.y + 800).toBeGreaterThanOrEqual(st.h - 1); // and it went on to the new bottom
     });
 
+    /** A finite 4-viewport page whose rAF step really runs the page function in node. */
+    function pageRunningSettle() {
+        const st = { y: 0, h: 3200, settles: 0 };
+        const evaluate = vi.fn(async (fn) => {
+            const src = String(fn);
+            if (src.includes('requestAnimationFrame')) { st.settles++; return await fn(); }
+            if (src.includes('scrollBy') || src.includes('scrollTo')) { st.y = Math.min(st.y + 800, st.h - 800); return undefined; }
+            return { y: st.y, h: st.h, vh: 800 };
+        });
+        return { st, evaluate };
+    }
+
+    it('a page whose requestAnimationFrame never fires (hidden tab, CDP attach) settles in ~50 ms per step', async () => {
+        globalThis.requestAnimationFrame = () => 0; // never calls back
+        try {
+            const { st, evaluate } = pageRunningSettle();
+            const t0 = Date.now();
+            await run(makePage(evaluate));
+            expect(st.settles).toBeGreaterThan(0);
+            expect(Date.now() - t0).toBeLessThan(2500);
+        } finally {
+            delete globalThis.requestAnimationFrame;
+        }
+    });
+
+    it('a page with no requestAnimationFrame at all does not throw', async () => {
+        delete globalThis.requestAnimationFrame;
+        const { st, evaluate } = pageRunningSettle();
+        await expect(run(makePage(evaluate))).resolves.toBeUndefined();
+        expect(st.settles).toBeGreaterThan(0);
+    });
+
     it('a short page that fits the viewport ends at once', async () => {
         const { st, evaluate } = scrollModel({ height: 800 });
         await run(makePage(evaluate));
