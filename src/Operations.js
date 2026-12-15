@@ -1835,17 +1835,23 @@ export class Operations {
             // results page to load") with nothing to click is a wait. Only when
             // the model found no element: "Wait list" or "wait for X then click
             // it" still click.
-            if (instruction.name === 'click' && !action?.elements?.length
+            if (instruction.name === 'click' && !instruction._afterWait && !action?.elements?.length
                 && (action?.outcome === 'no_element_needed' || action?.outcome === 'not_found')) {
                 // "wait for the popup then click Close": the wait part, then the click.
-                const compound = /^(.*?)[\s,]+\b(?:then|and)\s+((?:click|press|tap|hit|select|choose|open|close|dismiss|submit|accept|confirm)\b.*)$/i.exec(instruction.prompt ?? '');
-                const asWait = waitPromptOf(compound ? compound[1] : instruction.prompt);
+                // Split on the LAST "then" before any action verb; "and" only splits
+                // before an unambiguous click verb ("Save and Close" is a button name).
+                const prompt = instruction.prompt ?? '';
+                const compound = /^(.*)[\s,]+\bthen\s+((?:click|press|tap|hit|select|choose|open|close|dismiss|submit|accept|confirm)\b.*)$/is.exec(prompt)
+                    ?? /^(.*)[\s,]+\band\s+((?:click|press|tap|hit)\b.*)$/is.exec(prompt);
+                const asWait = waitPromptOf(compound ? compound[1] : prompt);
                 if (asWait) {
                     logger.info(`${context}: click step reads as a wait and has nothing to click, running it as a wait: ${instruction.prompt}`);
                     await this.#waitInstruction({ ...instruction, name: 'wait', prompt: asWait });
                     if (compound) {
-                        logger.info(`${context}: the wait is over, now: ${compound[2]}`);
-                        await this.#actionInstruction({ ...instruction, prompt: compound[2] });
+                        // The tail alone ("click it") has no referent: resolve the
+                        // whole prompt again, without routing it to a wait a second time.
+                        logger.info(`${context}: the wait is over, now acting on: ${instruction.prompt}`);
+                        await this.#actionInstruction({ ...instruction, _afterWait: true });
                     }
                     return;
                 }
