@@ -482,6 +482,43 @@ Return valid JSON array ONLY. Nothing else.${verdictBlock}`;
   ];
 }
 
+// ── wait-condition verdict ──────────────────────────────────────────────────
+// A wait prompt that is not a duration states a condition, positive ("until
+// the results appear") or negative ("until the spinner disappears"). Finding
+// elements cannot express the negative form, so the condition path asks a
+// yes/no question instead. Used ONLY by the wait-condition path; every other
+// prompt (and the cassettes keyed on them) is unchanged.
+function makeConditionVerdictMessage(condition, pageContext) {
+  const systemPrompt = `You are helping the user automate the browser by judging whether a condition currently holds on the page.
+
+You will be given a condition and a snapshot of the page. Decide whether the condition is TRUE right now. A condition about something disappearing, closing or finishing is TRUE only when that thing is absent or done in the snapshot; a condition about something appearing is TRUE only when it is present.
+
+Return ONLY a JSON object: {"holds": true} or {"holds": false}.
+Do not include any other text, explanation, or markdown formatting.`;
+
+  return [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: `Condition: ${condition}\nPage snapshot:\n${pageContext}` }
+  ];
+}
+
+/** Parse a verdict reply; anything unclear is false (keep waiting). */
+function parseConditionVerdict(output) {
+  const text = String(output ?? '').trim();
+  if (!text) return false;
+  try {
+    const m = /\{[\s\S]*\}/.exec(text);
+    const obj = JSON.parse(m ? m[0] : text);
+    if (typeof obj === 'boolean') return obj;
+    const v = obj?.holds ?? obj?.result ?? obj?.verdict;
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'string') return /^(true|yes)$/i.test(v.trim());
+  } catch {
+    // fall through to the plain-word reading
+  }
+  return /^(true|yes)\b/i.test(text);
+}
+
 export {
   makeTaskDescriptionMessage,
   // aria mode
@@ -497,4 +534,7 @@ export {
   // visual mode (Set-of-Marks)
   makeVisualFindMessage,
   makeVisualExtractMessage,
+  // wait-condition verdict
+  makeConditionVerdictMessage,
+  parseConditionVerdict,
 };

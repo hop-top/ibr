@@ -121,8 +121,11 @@ class HealingScorer {
    * @param {{allowRelocate?: boolean}} [opts] - relocation is only scored
    *   when the original target matches nothing
    */
-  constructor(page, targetLocator, { allowRelocate = false, verify = null, actionType = null } = {}) {
+  constructor(page, targetLocator, { allowRelocate = false, verify = null, actionType = null, baseline } = {}) {
     this.verify = verify;
+    // Known state of the outcome before any mutation (false when the caller just
+    // observed the failure); undefined = measured lazily before the first rule.
+    this.outcomeBaseline = baseline;
     this.actionType = actionType;
     this.page = page;
     this.targetLocator = targetLocator;
@@ -176,7 +179,19 @@ class HealingScorer {
       }
 
       logger.debug('HealingScorer: testing rule', { ruleId: rule.id, mutations: rule.domMutations });
-      
+
+      // Outcome-checked heal (no target): take the baseline BEFORE the
+      // mutation, so only a false -> true change can be credited to it.
+      let baseline = null;
+      if (this.verify) {
+        if (this.outcomeBaseline === undefined) this.outcomeBaseline = await this.verify();
+        baseline = this.outcomeBaseline;
+        if (baseline) {
+          logger.debug('HealingScorer: outcome already holds before the rule, nothing to attribute', { ruleId: rule.id });
+          return { score: 0.0, breakdown: { baseline: 1.0 } };
+        }
+      }
+
       const removed = await this.page.evaluate((r) => {
         let n = 0;
         (r.domMutations?.remove ?? []).forEach((sel) => {
@@ -196,8 +211,9 @@ class HealingScorer {
       }
 
       if (this.verify) {
-        // Outcome-checked heal (no target): accept only if the condition now holds.
+        // Accept only a false -> true change after a rule that matched.
         const ok = await this.verify();
+        this.outcomeBaseline = ok; // the next hypothesis starts from this state
         return ok ? { score: 1.0, breakdown: { outcome: 1.0 }, metadata: { rule } } : { score: 0.0, breakdown: { outcome: 0.0 } };
       }
 
@@ -254,7 +270,7 @@ export class HealingService {
    * @param {Error} error
    * @param {{image?: Buffer, mime?: string, markMap?: Map}} [visualContext]
    */
-  async attemptHeal(page, instruction, targetLocator, error, visualContext = null, { verify = null, allowRelocate: relocateOverride, actionType: actionTypeOverride } = {}) {
+  async attemptHeal(page, instruction, targetLocator, error, visualContext = null, { verify = null, baseline, allowRelocate: relocateOverride, actionType: actionTypeOverride } = {}) {
     logger.info('HealingService: initiating Heal Mode', { instruction: instruction.prompt });
     
     const named = String(actionTypeOverride ?? instruction.name).toLowerCase();
@@ -350,7 +366,7 @@ ${iclContext}${cloudContext}${relocateContext}${visualContextText}`;
       }
     };
 
-    const scorer = new HealingScorer(page, targetLocator, { allowRelocate, verify, actionType });
+    const scorer = new HealingScorer(page, targetLocator, { allowRelocate, verify, actionType, baseline });
     const session = new Session(healerAdvisor, executionAdapter, scorer, {
       mode: 'multi-turn',
       maxSteps: 3,

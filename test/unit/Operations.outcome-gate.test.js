@@ -48,8 +48,9 @@ function makePage() {
 }
 
 const aiResp = (content) => ({ content, usage: { promptTokens: 1, completionTokens: 1 } });
-const FOUND = aiResp(JSON.stringify({ elements: [{ role: 'heading', name: 'Results' }], type: 'click' }));
-const NONE = aiResp(JSON.stringify({ elements: [], type: 'click' }));
+// A wait condition is judged with a yes/no verdict.
+const FOUND = aiResp(JSON.stringify({ holds: true }));
+const NONE = aiResp(JSON.stringify({ holds: false }));
 const mk = (page) => new Operations({ aiProvider: { modelInstance: {} }, page }, { mode: 'aria' });
 
 describe('Operations: wait with a non-numeric prompt is a condition', () => {
@@ -105,6 +106,121 @@ describe('Operations: wait with a non-numeric prompt is a condition', () => {
         await mk(makePage()).executeTask(task('until the results appear')).catch(() => {});
 
         expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it('a negative condition is held only when the verdict says so', async () => {
+        // "until the spinner disappears": a finder would see the spinner and
+        // return at once; the verdict waits for the page that lacks it.
+        generateAIResponse.mockResolvedValueOnce(NONE).mockResolvedValueOnce(FOUND);
+
+        await expect(mk(makePage()).executeTask(task('until the spinner disappears'))).resolves.toBeUndefined();
+
+        expect(generateAIResponse).toHaveBeenCalledTimes(2);
+        const sent = generateAIResponse.mock.calls[0][1].map((m) => m.content).join('\n');
+        expect(sent).toMatch(/Condition: until the spinner disappears/);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('caps the model checks of a page that keeps changing', async () => {
+        process.env.IBR_WAIT_TIMEOUT_MS = '400';
+        process.env.IBR_WAIT_POLL_MS = '1';
+        generateAIResponse.mockResolvedValue(NONE);
+
+        const err = await mk(makePage()).executeTask(task('until the results appear')).catch((e) => e);
+
+        expect(err.code).toBe('WAIT_CONDITION_TIMEOUT');
+        // every poll changed the snapshot; the cap (6) bounds the asks
+        expect(generateAIResponse.mock.calls.length).toBeLessThanOrEqual(6);
+        expect(generateAIResponse.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('backs off between model checks instead of asking on every change', async () => {
+        process.env.IBR_WAIT_TIMEOUT_MS = '300';
+        process.env.IBR_WAIT_POLL_MS = '20';
+        generateAIResponse.mockResolvedValue(NONE);
+        const stamps = [];
+        generateAIResponse.mockImplementation(async () => { stamps.push(Date.now()); return NONE; });
+
+        await mk(makePage()).executeTask(task('until the results appear')).catch(() => {});
+
+        // 20 ms polls over 300 ms is ~15 changes; doubling gaps allow far fewer
+        expect(stamps.length).toBeLessThanOrEqual(6);
+        const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
+        expect(gaps[1] ?? 40).toBeGreaterThanOrEqual(30);
+    });
+
+    it('sees a condition that came true by the deadline (reserved last check)', async () => {
+        process.env.IBR_WAIT_TIMEOUT_MS = '100';
+        process.env.IBR_WAIT_POLL_MS = '10';
+        // false on the early checks, true only on the final forced one
+        let calls = 0;
+        generateAIResponse.mockImplementation(async () => (++calls >= 4 ? FOUND : NONE));
+
+        await expect(mk(makePage()).executeTask(task('until the results appear'))).resolves.toBeUndefined();
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    for (const [prompt, ms] of [['500ms', 500], ['1 minute', 60_000], ['5 sec.', 5000], ['2 mins', 120_000], ['10 results', 10_000]]) {
+        it(`reads "${prompt}" as a timed wait of ${ms} ms, with no model call`, async () => {
+            // Long sleeps fire at once; their requested delay is what we assert.
+            const delays = [];
+            const realSetTimeout = global.setTimeout;
+            const spy = vi.spyOn(global, 'setTimeout').mockImplementation((fn, d, ...rest) => {
+                if (d >= 400) { delays.push(d); return realSetTimeout(fn, 0, ...rest); }
+                return realSetTimeout(fn, d, ...rest);
+            });
+            try {
+                await mk(makePage()).executeTask(task(prompt));
+            } finally {
+                spy.mockRestore();
+            }
+            expect(delays).toContain(ms);
+            expect(generateAIResponse).not.toHaveBeenCalled();
+            expect(healSpy).not.toHaveBeenCalled();
+        });
+    }
+
+    it('a click step whose prompt is a wait runs as a wait, not an element hunt', async () => {
+        generateAIResponse.mockResolvedValueOnce(FOUND);
+        const t = { url: 'https://example.com/', instructions: [{ name: 'click', prompt: 'wait for the search results page to load' }] };
+
+        await expect(mk(makePage()).executeTask(t)).resolves.toBeUndefined();
+
+        const sent = generateAIResponse.mock.calls[0][1].map((m) => m.content).join('\n');
+        expect(sent).toMatch(/Condition: wait for the search results page to load/);
+        expect(healSpy).not.toHaveBeenCalled();
+    });
+
+    it('a click step "wait 1 second" sleeps instead of failing', async () => {
+        const t = { url: 'https://example.com/', instructions: [{ name: 'click', prompt: 'wait 0.1 seconds' }] };
+        const t0 = Date.now();
+        await expect(mk(makePage()).executeTask(t)).resolves.toBeUndefined();
+        expect(Date.now() - t0).toBeGreaterThanOrEqual(90);
+        expect(generateAIResponse).not.toHaveBeenCalled();
+    });
+
+    it('honours IBR_WAIT_TIMEOUT_MS=0 as a single check and ignores negatives', async () => {
+        process.env.IBR_WAIT_TIMEOUT_MS = '0';
+        generateAIResponse.mockResolvedValue(NONE);
+        const err = await mk(makePage()).executeTask(task('until the results appear')).catch((e) => e);
+        expect(err.code).toBe('WAIT_CONDITION_TIMEOUT');
+        expect(generateAIResponse).toHaveBeenCalledTimes(1);
+
+        process.env.IBR_WAIT_TIMEOUT_MS = '-5';
+        process.env.IBR_WAIT_POLL_MS = '-1';
+        generateAIResponse.mockReset();
+        generateAIResponse.mockResolvedValue(FOUND);
+        await expect(mk(makePage()).executeTask(task('until the results appear'))).resolves.toBeUndefined();
+    });
+
+    it('heals with the baseline known false and verifies the flip', async () => {
+        generateAIResponse.mockResolvedValue(NONE);
+
+        await mk(makePage()).executeTask(task('until the results appear')).catch(() => {});
+
+        const opts = healSpy.mock.calls[0][5];
+        expect(opts.baseline).toBe(false);
+        expect(opts.allowRelocate).toBe(false);
     });
 
     it('still sleeps for a numeric prompt, no model call, no healing', async () => {

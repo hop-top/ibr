@@ -346,6 +346,59 @@ describe('HealingService', () => {
     });
   });
 
+  describe('outcome-verified heals need a false -> true flip', () => {
+    const rule = { id: 'rm-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
+    const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
+
+    async function heal({ verify, baseline, removed = 1 }) {
+      generateAIResponse.mockResolvedValue({ content: JSON.stringify(rule), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
+      const service = new HealingService(mockOps);
+      await service.init();
+      const record = vi.spyOn(service.learningsStore, 'recordSuccess');
+      const page = makePage();
+      page.evaluate = vi.fn().mockResolvedValue(removed);
+      const opts = { verify, allowRelocate: false };
+      if (baseline !== undefined) opts.baseline = baseline;
+      const fix = await service.attemptHeal(page, { prompt: 'wait' }, null, new Error('x'), null, opts);
+      return { fix, record };
+    }
+
+    it('accepts and persists a rule after which the outcome flips to true', async () => {
+      const verify = vi.fn().mockResolvedValue(true);
+      const { fix, record } = await heal({ verify, baseline: false });
+      expect(fix?.id).toBe('rm-1');
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(verify).toHaveBeenCalledTimes(1); // known baseline: no extra check
+    });
+
+    it('measures the baseline before the mutation when the caller has none', async () => {
+      const order = [];
+      const verify = vi.fn(async () => { order.push('verify'); return order.length > 1; });
+      const { fix } = await heal({ verify });
+      expect(order).toEqual(['verify', 'verify']);
+      expect(fix?.id).toBe('rm-1');
+    });
+
+    it('rejects when the outcome already held before the rule (no causality)', async () => {
+      const verify = vi.fn().mockResolvedValue(true);
+      const { fix, record } = await heal({ verify }); // measured baseline = true
+      expect(fix).toBeNull();
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('rejects a rule that matched nothing even if the outcome now holds', async () => {
+      const verify = vi.fn().mockResolvedValue(true);
+      const { fix, record } = await heal({ verify, baseline: false, removed: 0 });
+      expect(fix).toBeNull();
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the outcome stays false', async () => {
+      const { fix } = await heal({ verify: vi.fn().mockResolvedValue(false), baseline: false });
+      expect(fix).toBeNull();
+    });
+  });
+
   describe('scorer target checks are time-bounded', () => {
     const rule = { id: 'fix-1', urlPattern: 'example\\.com', domMutations: { remove: ['.overlay'] } };
     const mockOps = { ctx: { aiProvider: { modelInstance: { id: 'fake-model' } } } };
