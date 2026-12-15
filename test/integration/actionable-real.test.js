@@ -54,6 +54,29 @@ describe('an open modal dialog', () => {
         expect(await actionableState(page.getByRole('button', { name: 'OK' }), 'click')).toMatchObject({ ok: true });
     });
 
+    it('a control inside a shadow root within the open dialog is actionable and clickable', async () => {
+        await page.setContent(`<input id="email"><dialog id="d"><div id="host"></div></dialog><script>
+            const root = document.getElementById('host').attachShadow({ mode: 'open' });
+            root.innerHTML = '<button id="deep" onclick="document.title=\\'clicked\\'">Deep OK</button>';
+            document.getElementById('d').showModal();
+        </script>`);
+        const deep = page.getByRole('button', { name: 'Deep OK' });
+        expect(await actionableState(deep, 'click')).toMatchObject({ ok: true });
+        await waitActionable(deep, 'click');
+        await deep.click({ timeout: 3000 });
+        expect(await page.title()).toBe('clicked');
+        expect(await actionableState(page.locator('#email'), 'fill')).toMatchObject({ ok: false });
+    });
+
+    it('with two open modals a target inside either counts', async () => {
+        await page.setContent(`<input id="a"><dialog id="d1"><button id="b1">One</button></dialog>
+            <dialog id="d2"><button id="b2">Two</button></dialog>
+            <script>document.getElementById('d1').showModal(); document.getElementById('d2').showModal();</script>`);
+        expect(await actionableState(page.locator('#b2'), 'click')).toMatchObject({ ok: true });
+        expect(await actionableState(page.locator('#b1'), 'click')).toMatchObject({ ok: true });
+        expect(await actionableState(page.locator('#a'), 'fill')).toMatchObject({ ok: false });
+    });
+
     it('imposes no limit once the dialog is closed', async () => {
         await page.setContent(MODAL);
         await page.evaluate(() => document.getElementById('d').close());
