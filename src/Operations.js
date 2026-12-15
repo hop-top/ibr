@@ -461,7 +461,7 @@ export class Operations {
      * → finds row containing "jad+rami@ideacrafters.com"
      * → scopes getByRole('link', { name: 'delete' }) to that row
      */
-    async #scopeByPromptContext(descriptor, prompt, actionType) {
+    async #scopeByPromptContext(descriptor, prompt, actionType, { exact = false } = {}) {
         // Extract potential scoping text: email addresses, quoted
         // strings, or text after "next to" / "near" / "for" / "of"
         const patterns = [
@@ -479,6 +479,7 @@ export class Operations {
         const page = this.ctx.page;
         const { role, name } = descriptor;
         if (!role || !name) return null;
+        const byRole = exact ? { name, exact: true } : { name };
 
         // Scope: find the nearest ancestor row/cell/group that
         // contains both the scope text and the target element.
@@ -490,7 +491,7 @@ export class Operations {
             // [1] = nearest ancestor of this type (not the outermost)
             const parent = textLocator.locator(`xpath=ancestor::${ancestor}[1]`);
             try {
-                const all = parent.getByRole(role, { name });
+                const all = parent.getByRole(role, byRole);
                 const count = await all.count();
                 // Only a usable match counts; never an unfiltered .first().
                 const scoped = count > 0 ? await firstActionable(all, count, actionType) : null;
@@ -505,7 +506,7 @@ export class Operations {
         for (let i = 0; i < 6; i++) {
             walker = walker.locator('..');
             try {
-                const all = walker.getByRole(role, { name });
+                const all = walker.getByRole(role, byRole);
                 const count = await all.count();
                 const scoped = count > 0 ? await firstActionable(all, count, actionType) : null;
                 if (scoped) return scoped;
@@ -1691,6 +1692,7 @@ export class Operations {
         this._secretScopePrompt = instruction.prompt;
         let action;
         let relocation = null;
+        let preResolved = null;
         const actionStartMs = Date.now();
         try {
             await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
@@ -1750,6 +1752,9 @@ export class Operations {
                 }
                 relocation = { from: 'not_found', to: found.locatorDesc, via: found.via };
                 ({ action, isAria } = found);
+                // Keep the locator the re-ask or healing settled on (scoped,
+                // healed): recomputing it from the descriptor loses that.
+                if (found.locator && !action.visual) preResolved = { locator: found.locator, locatorDesc: found.locatorDesc };
             }
 
             if (action && action.elements && action.elements.length > 0) {
@@ -1813,6 +1818,8 @@ export class Operations {
 
                         return;
                     }
+                } else if (preResolved) {
+                    ({ locator, locatorDesc } = preResolved);
                 } else {
                     ({ locator, locatorDesc } = this.#locatorForDescriptor(descriptor, isAria));
                 }
@@ -1855,7 +1862,10 @@ export class Operations {
                     const resolved = await this.#resolveAmbiguous(context, instruction, action, descriptor, locator, locatorDesc, isAria);
                     if (resolved) {
                         ({ action, isAria, descriptor, locator, locatorDesc } = resolved);
-                        if (resolved.relocation) relocation = resolved.relocation;
+                        if (resolved.relocation) {
+                            // One event per step: keep the first `from`.
+                            relocation = relocation ? { ...resolved.relocation, from: relocation.from } : resolved.relocation;
+                        }
                     }
                 }
 
@@ -2220,17 +2230,22 @@ export class Operations {
         const kind = String(action.type ?? instruction.name).toLowerCase();
         const pick = (loc, desc, why) => {
             logger.info(`${context}: Multiple matches (${count}), ${why}`);
-            return { action, isAria, descriptor, locator: loc, locatorDesc: desc };
+            return {
+                action, isAria, descriptor, locator: loc, locatorDesc: desc,
+                relocation: { from: locatorDesc, to: desc, via: 'narrowing' },
+            };
         };
 
+        let exactMatches = 0;
         const exact = await exactNameLocator(this.ctx.page, descriptor);
         if (exact) {
             const n = await exact.count();
             if (n === 1) return pick(exact, `exact(${JSON.stringify(descriptor)})`, 'exact accessible name');
-            if (n > 1) { locator = exact; count = n; }
+            if (n > 1) { locator = exact; count = n; exactMatches = n; }
         }
         if (instruction.prompt) {
-            const scoped = await this.#scopeByPromptContext(descriptor, instruction.prompt, kind);
+            // When several elements carry the exact name, scope among those only.
+            const scoped = await this.#scopeByPromptContext(descriptor, instruction.prompt, kind, { exact: exactMatches > 1 });
             if (scoped) return pick(scoped, `scoped(${JSON.stringify(descriptor)})`, 'scoped to prompt context');
         }
         const narrowed = await narrowToActionable(locator, count, kind);

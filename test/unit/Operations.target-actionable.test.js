@@ -39,6 +39,7 @@ import { CacheManager } from '../../src/cache/CacheManager.js';
 import { resolveElement, selectMode } from '../../src/utils/ariaSimplifier.js';
 import { HealingService } from '../../src/services/HealingService.js';
 import { augmentationEngine } from '../../src/services/AugmentationEngine.js';
+import { streamer } from '../../src/observability/NdjsonStreamer.js';
 import { Operations } from '../../src/Operations.js';
 
 CacheManager.mockImplementation(function () { return ({
@@ -531,5 +532,47 @@ describe('Operations: one heal budget per instruction', () => {
         expect(a.fill).toHaveBeenCalledTimes(1);
         expect(b.fill).toHaveBeenCalledTimes(1);
         upsert.mockRestore();
+    });
+});
+
+describe('Operations: narrowing an ambiguous target is reported', () => {
+    let healSpy;
+    let relocatedSpy;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        process.env.IBR_ACTIONABLE_TIMEOUT_MS = '50';
+        generateAIResponse.mockReset();
+        healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+        relocatedSpy = vi.spyOn(streamer, 'elementRelocated');
+    });
+
+    afterEach(() => {
+        healSpy.mockRestore();
+        relocatedSpy.mockRestore();
+        delete process.env.IBR_ACTIONABLE_TIMEOUT_MS;
+    });
+
+    it('emits element.relocated via narrowing once the action succeeds', async () => {
+        const [hidden, good] = [makeEl({ visible: false }), makeEl()];
+        resolveElement.mockReturnValue(makeMulti([hidden, good]));
+        generateAIResponse.mockResolvedValueOnce(fillOn(ROLE_ONLY));
+
+        await run(makePage());
+
+        expect(good.fill).toHaveBeenCalledTimes(1);
+        expect(relocatedSpy).toHaveBeenCalledTimes(1);
+        expect(relocatedSpy).toHaveBeenCalledWith(expect.objectContaining({ via: 'narrowing', from: JSON.stringify(ROLE_ONLY) }));
+    });
+
+    it('does not emit it when the action on the narrowed target fails', async () => {
+        const [hidden, good] = [makeEl({ visible: false }), makeEl()];
+        good.fill.mockRejectedValue(new Error('detached'));
+        resolveElement.mockReturnValue(makeMulti([hidden, good]));
+        generateAIResponse.mockResolvedValueOnce(fillOn(ROLE_ONLY));
+
+        await run(makePage()).catch(() => {});
+
+        expect(relocatedSpy).not.toHaveBeenCalled();
     });
 });
