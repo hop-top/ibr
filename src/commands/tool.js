@@ -17,6 +17,9 @@
  *       description: "Number of results"
  *       default: "5"
  *   url: "https://www.google.com"
+ *   fields:            # optional: names the extract must return; if every one
+ *     - title          # comes back empty the step re-asks, heals, then fails
+ *     - url            # with EXTRACT_EMPTY (single-extract tools only)
  *   instructions:
  *     - search for {{query}}
  *     - extract the top {{count}} results with their URLs
@@ -332,6 +335,12 @@ export function buildPrompt(tool) {
 
   if (tool.url) {
     lines.push(`url: ${tool.url}`);
+  }
+
+  // Declared fields enable the empty-extract gate (see utils/declaredFields.js).
+  const fields = Array.isArray(tool.fields) ? tool.fields.map(String).filter(Boolean) : [];
+  if (fields.length > 0) {
+    lines.push(`fields: ${fields.join(', ')}`);
   }
 
   const instructions = Array.isArray(tool.instructions) ? tool.instructions : [];
