@@ -53,6 +53,29 @@ import { assertSecretsAvailable, substituteSecrets, findSecretNames, createSecre
  * UNSUPPORTED_VISUAL_ACTION error — never silently downgraded to a click,
  * and never silently skipped.
  */
+/** Whether an extract instruction declares the fields it expects back. */
+function hasDeclaredFields(instruction) {
+    return Array.isArray(instruction?.fields) && instruction.fields.length > 0;
+}
+
+const isEmptyValue = (v) =>
+    v == null
+    || (typeof v === 'string' && v.trim() === '')
+    || (Array.isArray(v) && v.every(isEmptyValue))
+    || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isEmptyValue));
+
+/** True when no record carries a non-empty value for any declared field. */
+function isEmptyExtract(extract, fields) {
+    const records = Array.isArray(extract) ? extract : [extract];
+    return records.every((r) => (r && typeof r === 'object' && !Array.isArray(r))
+        ? fields.every((f) => isEmptyValue(r[f]))
+        : isEmptyValue(r));
+}
+
+/** Condition waits: overall budget and poll interval (env-overridable). */
+const WAIT_CONDITION_TIMEOUT_MS = 30000;
+const WAIT_CONDITION_POLL_MS = 1000;
+
 const VISUAL_ACTION_TYPES = new Set(['click', 'fill', 'type', 'press']);
 
 /** Action types that need a page element; a miss on one is a failure. */
@@ -1172,6 +1195,12 @@ export class Operations {
 
             this.#updateTokenUsage(response.usage);
 
+            // Outcome gate: declared fields that ALL came back empty are a
+            // failure (re-ask once, heal once, else EXTRACT_EMPTY).
+            if (hasDeclaredFields(instruction) && isEmptyExtract(extract, instruction.fields)) {
+                extract = await this.#recoverEmptyExtract(context, instruction);
+            }
+
             this.extracts.push(redactDeep(extract));
 
             // Emit one NDJSON event per extracted field
@@ -1229,6 +1258,80 @@ export class Operations {
                 ? error
                 : ensureCliError(error, 'RUNTIME_ERROR', { message: errMsg });
         }
+    }
+
+    /**
+     * A fresh, uncached extraction of the current page (no map replay).
+     * @returns {Promise<Array>}
+     */
+    async #extractOnce(instruction, note = null) {
+        const prompt = note ? `${instruction.prompt}\n\n${note}` : instruction.prompt;
+        if (this.mode === 'visual') {
+            const visual = await this.#resolveVisualExtract(prompt);
+            return visual.extract;
+        }
+        const { context: pageContext, isAria } = await this.#getPageContext();
+        const makeExtract = isAria ? makeExtractInstructionMessage : makeExtractInstructionMessageDom;
+        const response = await generateAIResponse(
+            this.ctx.aiProvider.modelInstance,
+            makeExtract(prompt, pageContext),
+            { temperature: this.temperature }
+        );
+        this.#updateTokenUsage(response.usage);
+        const output = response.content?.trim();
+        let extract = [];
+        try {
+            if (output) {
+                const parsed = parseExtractionResponse(output);
+                extract = Array.isArray(parsed) ? parsed : [parsed];
+            }
+        } catch (parseErr) {
+            logger.warn(createParseErrorMessage('extraction', output, parseErr));
+        }
+        return isAria ? extract : stripExtractRefs(extract).items;
+    }
+
+    /**
+     * Declared fields all came back empty: re-ask once with a fresh
+     * snapshot, then give healing one outcome-verified attempt, then fail
+     * with EXTRACT_EMPTY. Returns the first populated extract.
+     */
+    async #recoverEmptyExtract(context, instruction) {
+        const fields = instruction.fields;
+        logger.info(`${context}: every declared field is empty, re-asking once`, { fields });
+        this.#resetVisualRepresentation();
+        const note = `Note: the previous answer left every requested field (${fields.join(', ')}) empty. ` +
+            `Look again at the current page and fill them from it; leave a field empty only if the page truly lacks it.`;
+        const again = await this.#extractOnce(instruction, note);
+        if (!isEmptyExtract(again, fields)) return again;
+
+        const error = new CliError(
+            'EXTRACT_EMPTY',
+            `Extract returned no value for any declared field (${fields.join(', ')}): "${instruction.prompt}". ` +
+            `The page may not show the data (blocked, still loading, or changed). ` +
+            `Run "ibr snap <url> -i" to inspect the page.`,
+            { step: this.executionIndex, action: 'extract' }
+        );
+        if (!this.ignoreAugmentations) {
+            let healed = null;
+            const fix = await this.healingService.attemptHeal(
+                this.ctx.page, instruction, null, error, null,
+                {
+                    allowRelocate: false,
+                    verify: async () => {
+                        const e = await this.#extractOnce(instruction, null);
+                        if (isEmptyExtract(e, fields)) return false;
+                        healed = e;
+                        return true;
+                    },
+                },
+            );
+            if (fix && healed && fix.action !== 'switch_provider' && fix.action !== 'relocate') {
+                await this.augmentationEngine.upsertRule(fix);
+                return healed;
+            }
+        }
+        throw error;
     }
 
     /**
@@ -3165,9 +3268,64 @@ export class Operations {
             instructionIndex: this.executionIndex
         });
 
-        const seconds = parseInt(instruction.prompt, 10) || 5;
-        logger.info(`${context}: Waiting for ${seconds} seconds`);
-        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+        const prompt = String(instruction.prompt ?? '').trim();
+        const timed = /^(?:for\s+)?(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)?$/i.exec(prompt);
+        if (!prompt || timed) {
+            const seconds = (timed ? Number(timed[1]) : 0) || 5;
+            logger.info(`${context}: Waiting for ${seconds} seconds`);
+            await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+            logger.info(`${context} completed`);
+            return;
+        }
+        await this.#waitForCondition(context, instruction);
         logger.info(`${context} completed`);
     }
+
+    /**
+     * A non-numeric wait prompt is a condition ("until the results appear").
+     * Poll the page until the model confirms it holds (the model is only
+     * asked again after the snapshot changed). On timeout the step fails
+     * into healing — a hypothesis is accepted only if the condition then
+     * holds — and finally raises WAIT_CONDITION_TIMEOUT.
+     */
+    async #waitForCondition(context, instruction) {
+        const timeoutMs = Number(process.env.IBR_WAIT_TIMEOUT_MS) || WAIT_CONDITION_TIMEOUT_MS;
+        const pollMs = Number(process.env.IBR_WAIT_POLL_MS) || WAIT_CONDITION_POLL_MS;
+        logger.info(`${context}: Waiting until: ${instruction.prompt}`, { timeoutMs });
+
+        let lastContext = null;
+        const holds = async ({ force = false } = {}) => {
+            const { context: pageContext } = await this.#getPageContext();
+            if (!force && pageContext === lastContext) return false;
+            lastContext = pageContext;
+            const found = await this.#findElements(instruction.prompt);
+            return Array.isArray(found) && found.length > 0;
+        };
+
+        const deadline = Date.now() + timeoutMs;
+        for (;;) {
+            if (await holds()) return;
+            if (Date.now() >= deadline) break;
+            await new Promise((resolve) => setTimeout(resolve, pollMs));
+        }
+
+        const timeout = new CliError(
+            'WAIT_CONDITION_TIMEOUT',
+            `Condition not met within ${Math.round(timeoutMs / 1000)}s: "${instruction.prompt}". ` +
+            `Run "ibr snap <url> -i" to inspect the page, or use a numeric wait for a fixed delay.`,
+            { step: this.executionIndex, action: 'wait' }
+        );
+        if (!this.ignoreAugmentations) {
+            const fix = await this.healingService.attemptHeal(
+                this.ctx.page, instruction, null, timeout, null,
+                { verify: () => holds({ force: true }), allowRelocate: false },
+            );
+            if (fix && fix.action !== 'switch_provider' && fix.action !== 'relocate') {
+                await this.augmentationEngine.upsertRule(fix);
+                return;
+            }
+        }
+        throw timeout;
+    }
+
 }

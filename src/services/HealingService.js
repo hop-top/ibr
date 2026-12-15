@@ -141,7 +141,8 @@ class HealingScorer {
    * @param {{allowRelocate?: boolean}} [opts] - relocation is only scored
    *   when the original target matches nothing
    */
-  constructor(page, targetLocator, { allowRelocate = false } = {}) {
+  constructor(page, targetLocator, { allowRelocate = false, verify = null } = {}) {
+    this.verify = verify;
     this.page = page;
     this.targetLocator = targetLocator;
     this.allowRelocate = allowRelocate;
@@ -198,6 +199,12 @@ class HealingScorer {
         });
       }, rule);
 
+      if (this.verify) {
+        // Outcome-checked heal (no target): accept only if the condition now holds.
+        const ok = await this.verify();
+        return ok ? { score: 1.0, breakdown: { outcome: 1.0 }, metadata: { rule } } : { score: 0.0, breakdown: { outcome: 0.0 } };
+      }
+
       const isVisible = await boundedCheck((o) => this.targetLocator.isVisible(o));
       const isEnabled = await boundedCheck((o) => this.targetLocator.isEnabled(o));
       
@@ -246,7 +253,7 @@ export class HealingService {
    * @param {Error} error
    * @param {{image?: Buffer, mime?: string, markMap?: Map}} [visualContext]
    */
-  async attemptHeal(page, instruction, targetLocator, error, visualContext = null) {
+  async attemptHeal(page, instruction, targetLocator, error, visualContext = null, { verify = null, allowRelocate: relocateOverride } = {}) {
     logger.info('HealingService: initiating Heal Mode', { instruction: instruction.prompt });
     
     const url = page.url();
@@ -257,7 +264,7 @@ export class HealingService {
     // relabelled control); an existing target keeps the removal-only prompt.
     const matchesNothing = await targetMatchesNothing(targetLocator);
     const unusableReason = matchesNothing ? null : await targetUnusableReason(targetLocator);
-    const allowRelocate = matchesNothing || unusableReason !== null;
+    const allowRelocate = relocateOverride === false ? false : (matchesNothing || unusableReason !== null);
 
     // 1. Get similar learnings to guide inference
     const similarRules = this.learningsStore.getSimilarLearnings(signature, errorType);
@@ -286,7 +293,9 @@ export class HealingService {
           ? `\n\nYou can also suggest switching to one of these cloud providers if the site is blocking local traffic: ${availableCloud.join(', ')}.
 If you want to switch, return ONLY this JSON: { "id": "infra-switch", "action": "switch_provider", "provider": "provider-name" }`
           : '';
-        const relocateContext = unusableReason
+        const relocateContext = !allowRelocate
+          ? ''
+          : unusableReason
           ? `\n\nThe target ${unusableReason === 'ambiguous' ? 'matches several elements' : 'is hidden or disabled'}, so it cannot be acted on. If exactly one other element on the current page fulfils the operation, return ONLY this JSON instead:
 { "id": "relocate-${Date.now()}", "action": "relocate", "descriptor": { "role": "aria-role", "name": "accessible name" } }`
           : allowRelocate
@@ -338,7 +347,7 @@ ${iclContext}${cloudContext}${relocateContext}${visualContextText}`;
       }
     };
 
-    const scorer = new HealingScorer(page, targetLocator, { allowRelocate });
+    const scorer = new HealingScorer(page, targetLocator, { allowRelocate, verify });
     const session = new Session(healerAdvisor, executionAdapter, scorer, {
       mode: 'multi-turn',
       maxSteps: 3,
