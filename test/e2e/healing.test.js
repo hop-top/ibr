@@ -147,10 +147,13 @@ describe('E2E — Self-Healing', () => {
   /** Poll the fixture server for the outcome beacons a page sent before it closed. */
   async function expectOutcome(values) {
     const want = values.map((v) => `/outcome.html?v=${encodeURIComponent(v)}`);
-    for (let i = 0; i < 40 && !want.every((w) => web.requests.includes(w)); i++) {
+    const seen = () => web.requests.filter((u) => u.startsWith('/outcome.html'));
+    for (let i = 0; i < 40 && seen().length < want.length; i++) {
       await new Promise((r) => setTimeout(r, 100));
     }
-    expect(web.requests.filter((u) => u.startsWith('/outcome.html'))).toEqual(expect.arrayContaining(want));
+    await new Promise((r) => setTimeout(r, 300)); // let a wrong extra beacon arrive
+    // Exactly these reports, nothing else.
+    expect(seen()).toEqual(want);
   }
 
   const heal = (extra = {}) => ({
@@ -169,6 +172,7 @@ describe('E2E — Self-Healing', () => {
     expect(result.code).not.toBe(0);
     expect(result.stdout + result.stderr).toContain('ELEMENT_NOT_FOUND');
     expect(result.stdout + result.stderr).toContain('HealingService: initiating Heal Mode');
+    expect(web.requests.filter((u) => u.startsWith('/outcome.html'))).toEqual([]); // nothing was clicked
   }, 60000);
 
   it('re-asks after not_found and acts on the element the fresh snapshot offers', async () => {
@@ -180,6 +184,7 @@ describe('E2E — Self-Healing', () => {
     const relocated = ndjson(result.stderr).filter(e => e.event === 'element.relocated');
     expect(relocated).toHaveLength(1);
     expect(relocated[0]).toMatchObject({ via: 'reask' });
+    await expectOutcome(['continued']); // the page really got the click
   }, 60000);
 
   it('fills the visible input, never the inert hidden one sharing its label', async () => {
@@ -189,9 +194,20 @@ describe('E2E — Self-Healing', () => {
 
     expectExitOk(result);
     expect(result.stdout + result.stderr).toContain('narrowed to the one usable candidate');
-    // The page's own report: the visible input got the text, the inert trap none.
+    // The page's own report, exactly: the visible input got the text, and the
+    // inert trap (first in the DOM) got nothing.
     await expectOutcome(['visible:jad@example.com']);
-    expect(web.requests.some((u) => u.includes('v=trap'))).toBe(false);
+  }, 60000);
+
+  it('fills behind an open modal dialog only after healing removed it', async () => {
+    ai = await startFromCassette('healing-dialog-modal', { SERVER_URL: web.baseUrl });
+    const result = await runIbr([`url: ${web.baseUrl}/dialog-modal.html\ninstructions:\n - enter jad@example.com in the email field`], heal());
+    await ai.close();
+
+    expectExitOk(result);
+    expect(result.stdout + result.stderr).toContain('HealingService: found successful fix');
+    // The field holds the text (not swallowed by the modal), reported once.
+    await expectOutcome(['behind:jad@example.com']);
   }, 60000);
 
   it('picks the exact "Continue" button over "Continue with ..." substring matches', async () => {
@@ -203,9 +219,6 @@ describe('E2E — Self-Healing', () => {
     expect(result.stdout + result.stderr).toContain('exact accessible name');
     // Exactly the "Continue" button was clicked (title 'plain'), no substring match.
     await expectOutcome(['plain']);
-    for (const other of ['phone', 'google', 'apple']) {
-      expect(web.requests.some((u) => u.includes(`v=${other}`))).toBe(false);
-    }
   }, 60000);
 
   it('waits for a non-numeric wait prompt as a condition, polling the page', async () => {

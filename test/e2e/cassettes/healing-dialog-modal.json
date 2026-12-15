@@ -1,0 +1,6 @@
+[
+  "{\"url\": \"{SERVER_URL}/dialog-modal.html\", \"instructions\": [{\"name\": \"fill\", \"prompt\": \"enter jad@example.com in the email field\"}]}",
+  "{\"elements\": [{\"name\": \"Email\"}], \"type\": \"fill\", \"value\": \"jad@example.com\"}",
+  "[]",
+  "{\"id\": \"auto-fix-dialog\", \"urlPattern\": \".*\", \"domMutations\": {\"remove\": [\"#d\"]}}"
+]
