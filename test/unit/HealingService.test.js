@@ -202,6 +202,22 @@ describe('HealingService', () => {
       expect(generateAIResponse.mock.calls[0][1][0].content).not.toMatch(/relocate/);
     });
 
+    it('offers relocation for an inert or read-only single match (fill), not for a usable one', async () => {
+      healerReturns(relocateRule);
+      const service = new HealingService(mockOps);
+      await service.init();
+      const inert = { ...makeTarget(1, true), evaluate: vi.fn(async (fn) => fn.toString().includes('inert')) };
+      const readOnly = { ...makeTarget(1, true), isEditable: vi.fn().mockResolvedValue(false) };
+      const usable = { ...makeTarget(1, true), isEditable: vi.fn().mockResolvedValue(true), evaluate: vi.fn().mockResolvedValue(false) };
+
+      for (const [target, name, offered] of [[inert, 'click', true], [readOnly, 'fill', true], [readOnly, 'click', false], [usable, 'fill', false]]) {
+        generateAIResponse.mockClear();
+        await service.attemptHeal(pageWith(makeCandidate()), { name, prompt: 'x' }, target, new Error('x'));
+        const content = generateAIResponse.mock.calls[0][1][0].content;
+        expect(/"action": "relocate"/.test(content)).toBe(offered);
+      }
+    });
+
     it('rejects a relocation while the original target is a usable single match', async () => {
       healerReturns(relocateRule);
       const service = new HealingService(mockOps);

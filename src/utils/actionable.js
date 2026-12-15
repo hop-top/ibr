@@ -45,9 +45,12 @@ export async function actionableState(locator, actionType) {
         const n = await probe((o) => locator.count(o));
         if (n === 0) return { ok: false, hard: false, reasons: ['detached'] };
     }
-    const visible = typeof locator.isVisible === 'function' ? await probe((o) => locator.isVisible(o)) : undefined;
+    // A key press goes to the focused element: it needs the element attached
+    // (and not inert / behind a modal, below), not visible or enabled.
+    const pointer = actionType !== 'press';
+    const visible = pointer && typeof locator.isVisible === 'function' ? await probe((o) => locator.isVisible(o)) : undefined;
     if (visible === false) reasons.push('not visible');
-    const enabled = typeof locator.isEnabled === 'function' ? await probe((o) => locator.isEnabled(o)) : undefined;
+    const enabled = pointer && typeof locator.isEnabled === 'function' ? await probe((o) => locator.isEnabled(o)) : undefined;
     if (enabled === false) reasons.push('disabled');
     if (EDITABLE_TYPES.has(actionType) && typeof locator.isEditable === 'function') {
         const editable = await probe((o) => locator.isEditable(o));

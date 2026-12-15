@@ -96,14 +96,16 @@ async function targetMatchesNothing(locator) {
  * that is unknown). 'ambiguous': several matches; 'unusable': one match
  * that is hidden or disabled. Relocation is offered for any of these.
  */
-async function targetUnusableReason(locator) {
+async function targetUnusableReason(locator, actionType) {
   if (locator == null || typeof locator.count !== 'function') return null;
   try {
     const n = await locator.count();
     if (n > 1) return 'ambiguous';
-    if (n === 1 && typeof locator.isVisible === 'function' && typeof locator.isEnabled === 'function') {
-      const usable = (await boundedCheck((o) => locator.isVisible(o))) && (await boundedCheck((o) => locator.isEnabled(o)));
-      return usable ? null : 'unusable';
+    if (n === 1) {
+      // The same gate the action passes: hidden, disabled, inert, read-only
+      // (fill) or behind a modal all make the target unusable.
+      const state = await actionableState(locator, actionType ?? 'click');
+      return state.ok ? null : 'unusable';
     }
   } catch {
     return null;
@@ -331,7 +333,7 @@ export class HealingService {
     // Relocation is offered only for a target that matches nothing (e.g. a
     // relabelled control); an existing target keeps the removal-only prompt.
     const matchesNothing = await targetMatchesNothing(targetLocator);
-    const unusableReason = matchesNothing ? null : await targetUnusableReason(targetLocator);
+    const unusableReason = matchesNothing ? null : await targetUnusableReason(targetLocator, actionType);
     const allowRelocate = relocateOverride === false ? false : (matchesNothing || unusableReason !== null);
 
     // 1. Get similar learnings to guide inference
@@ -364,7 +366,7 @@ If you want to switch, return ONLY this JSON: { "id": "infra-switch", "action": 
         const relocateContext = !allowRelocate
           ? ''
           : unusableReason
-          ? `\n\nThe target ${unusableReason === 'ambiguous' ? 'matches several elements' : 'is hidden or disabled'}, so it cannot be acted on. If exactly one other element on the current page fulfils the operation, return ONLY this JSON instead:
+          ? `\n\nThe target ${unusableReason === 'ambiguous' ? 'matches several elements' : 'is hidden, disabled, inert, read-only or behind a modal'}, so it cannot be acted on. If exactly one other element on the current page fulfils the operation, return ONLY this JSON instead:
 { "id": "relocate-${Date.now()}", "action": "relocate", "descriptor": { "role": "aria-role", "name": "accessible name" } }`
           : allowRelocate
           ? `\n\nThe target matches NO element on the current page; it may have been renamed or relabelled. If an element on the current page fulfils the operation under a different name, return ONLY this JSON instead:
