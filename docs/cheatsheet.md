@@ -236,6 +236,27 @@ kill $(jq .pid ~/.ibr/server.json)  # stop daemon
 
 ---
 
+## Secrets (`{{secret:NAME}}`)
+
+```bash
+export SITE_PASSWORD="$(op read 'op://Private/Example/password')"   # any env source
+ibr "url: https://example.com/login
+instructions:
+  - fill the password field with {{secret:SITE_PASSWORD}}"
+```
+
+Model sees only the placeholder; ibr types the value locally; value is scrubbed from logs, cache, results, errors.
+Unset `NAME` -> `SECRET_MISSING` (names the placeholder). Daemon: request body `"secrets":{"NAME":"..."}`
+(`ibr --daemon` forwards it from your env).
+
+## Head metadata
+
+```bash
+ibr snap --head <url>                  # raw <meta>, <link>, JSON-LD (no AI)
+ibr --head-json head.json "<prompt>"   # alongside extracts ("-" = stdout)
+# daemon: {"command":"task","args":["<prompt>"],"head":true} -> {extracts, head, ...}
+```
+
 ## DOM Inspector (`ibr snap`)
 
 Inspect page structure without AI or browser session.
