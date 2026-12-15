@@ -1849,6 +1849,14 @@ export class Operations {
                         }
                     };
 
+                    // The same gate every attempt passes: a retry after a heal
+                    // never acts on a target that is still hidden, disabled,
+                    // read-only or inert.
+                    const gatedAction = async () => {
+                        if (ACTING_TYPES.has(actionType)) await waitActionable(locator, actionType);
+                        await performAction();
+                    };
+
                     try {
                         // Scroll inside the recovery try: a stale locator
                         // times out here first, and that failure needs the
@@ -1918,7 +1926,7 @@ export class Operations {
                                 relocation = { from: relocation?.from ?? locatorDesc, to, via: 'healing' };
                                 locator = fix.locator;
                                 locatorDesc = to;
-                                await performAction();
+                                await gatedAction();
                             } else if (fix) {
                                 if (fix.action === 'switch_provider') {
                                     logger.info(`${context}: Switching infrastructure`, { provider: fix.provider });
@@ -1963,15 +1971,16 @@ export class Operations {
                                         // Re-resolve the locator on the new page
                                         // Note: this assumes descriptor is still valid
                                         locator = resolveElement(newPage, descriptor);
-                                        await performAction();
+                                        await gatedAction();
                                         return;
                                     }
                                 }
 
-                                await this.augmentationEngine.upsertRule(fix);
-                                // Retry action ONCE
+                                // Retry action ONCE; persist the rule only after the
+                                // gated retry succeeded.
                                 logger.info(`${context}: Retrying action after successful heal`, { ruleId: fix.id });
-                                await performAction();
+                                await gatedAction();
+                                await this.augmentationEngine.upsertRule(fix);
                             } else {
                                 throw actionError;
                             }

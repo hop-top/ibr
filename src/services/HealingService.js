@@ -10,32 +10,12 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
 import { redactDeep } from '../utils/secrets.js';
+import { boundedCheck } from '../utils/boundedCheck.js';
+import { actionableState } from '../utils/actionable.js';
+
+export { boundedCheck, TARGET_CHECK_TIMEOUT_MS } from '../utils/boundedCheck.js';
 
 const LEARNINGS_PATH = path.join(os.homedir(), '.ibr', 'learnings.json');
-
-/**
- * Upper bound for each scorer check on the target. Playwright's isEnabled
- * waits for a match (30 s default) and isVisible ignores its timeout, so a
- * locator that matches nothing would otherwise stall every scorer step.
- */
-export const TARGET_CHECK_TIMEOUT_MS = 2000;
-
-/**
- * Run one locator state check with a hard bound. A timeout (the option or
- * the race) counts as false; any other error propagates.
- */
-export async function boundedCheck(check, timeoutMs = TARGET_CHECK_TIMEOUT_MS) {
-  let timer;
-  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
-  try {
-    return await Promise.race([check({ timeout: timeoutMs }), expired]);
-  } catch (err) {
-    if (err?.name === 'TimeoutError') return false;
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /**
  * LearningsStore — indexes successful heals by structural signature and error type.
@@ -141,8 +121,9 @@ class HealingScorer {
    * @param {{allowRelocate?: boolean}} [opts] - relocation is only scored
    *   when the original target matches nothing
    */
-  constructor(page, targetLocator, { allowRelocate = false, verify = null } = {}) {
+  constructor(page, targetLocator, { allowRelocate = false, verify = null, actionType = null } = {}) {
     this.verify = verify;
+    this.actionType = actionType;
     this.page = page;
     this.targetLocator = targetLocator;
     this.allowRelocate = allowRelocate;
@@ -172,6 +153,10 @@ class HealingScorer {
     logger.debug('HealingScorer: check relocated target state', { isVisible, isEnabled });
 
     if (isVisible && isEnabled) {
+      // Same gate the action itself passes: inert / read-only never scores.
+      if (this.actionType && !(await actionableState(candidate, this.actionType)).ok) {
+        return { score: 0.0, breakdown: { unique: 1.0, visible: 1.0, enabled: 1.0, actionable: 0.0 } };
+      }
       return { score: 1.0, breakdown: { unique: 1.0, visible: 1.0, enabled: 1.0 }, metadata: { rule } };
     }
     return { score: 0.0, breakdown: { unique: 1.0, visible: isVisible ? 1.0 : 0.0, enabled: isEnabled ? 1.0 : 0.0 } };
@@ -192,12 +177,23 @@ class HealingScorer {
 
       logger.debug('HealingScorer: testing rule', { ruleId: rule.id, mutations: rule.domMutations });
       
-      await this.page.evaluate((r) => {
-        r.domMutations?.remove?.forEach(sel => {
-            const el = document.querySelector(sel);
-            if (el) el.remove();
+      const removed = await this.page.evaluate((r) => {
+        let n = 0;
+        (r.domMutations?.remove ?? []).forEach((sel) => {
+          let el = null;
+          try { el = document.querySelector(sel); } catch { el = null; }
+          if (el) { el.remove(); n += 1; }
         });
+        return n;
       }, rule);
+
+      // A rule whose selectors match nothing changes nothing: whatever the
+      // page does next is not evidence the rule works, and it must never be
+      // scored as a fix or persisted.
+      if (!(removed > 0)) {
+        logger.debug('HealingScorer: rejecting no-op removal rule', { ruleId: rule.id });
+        return { score: 0.0, breakdown: { matched: 0.0 } };
+      }
 
       if (this.verify) {
         // Outcome-checked heal (no target): accept only if the condition now holds.
@@ -211,6 +207,11 @@ class HealingScorer {
       logger.debug('HealingScorer: check target state', { isVisible, isEnabled });
 
       if (isVisible && isEnabled) {
+        // Same gate the action itself passes: a target still inert or
+        // read-only is not healed by removing something else.
+        if (this.actionType && !(await actionableState(this.targetLocator, this.actionType)).ok) {
+          return { score: 0.0, breakdown: { visible: 1.0, enabled: 1.0, actionable: 0.0 } };
+        }
         return { score: 1.0, breakdown: { visible: 1.0, enabled: 1.0 }, metadata: { rule } };
       }
       
@@ -253,9 +254,11 @@ export class HealingService {
    * @param {Error} error
    * @param {{image?: Buffer, mime?: string, markMap?: Map}} [visualContext]
    */
-  async attemptHeal(page, instruction, targetLocator, error, visualContext = null, { verify = null, allowRelocate: relocateOverride } = {}) {
+  async attemptHeal(page, instruction, targetLocator, error, visualContext = null, { verify = null, allowRelocate: relocateOverride, actionType: actionTypeOverride } = {}) {
     logger.info('HealingService: initiating Heal Mode', { instruction: instruction.prompt });
     
+    const named = String(actionTypeOverride ?? instruction.name).toLowerCase();
+    const actionType = ['click', 'fill', 'type', 'press'].includes(named) ? named : null;
     const url = page.url();
     const html = await page.content(); // Fallback context
     const signature = createDomSignature(html);
@@ -347,7 +350,7 @@ ${iclContext}${cloudContext}${relocateContext}${visualContextText}`;
       }
     };
 
-    const scorer = new HealingScorer(page, targetLocator, { allowRelocate, verify });
+    const scorer = new HealingScorer(page, targetLocator, { allowRelocate, verify, actionType });
     const session = new Session(healerAdvisor, executionAdapter, scorer, {
       mode: 'multi-turn',
       maxSteps: 3,
