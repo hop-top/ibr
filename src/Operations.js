@@ -3255,6 +3255,8 @@ export class Operations {
                     h: document.documentElement.scrollHeight,
                     vh: window.innerHeight,
                 }));
+                // Nothing measurable (no document, a stub): nothing to scroll.
+                if (!m || typeof m.h !== 'number' || typeof m.y !== 'number') return;
                 if (prev && m.h > prev.h) {
                     growthSteps++;
                     growthMs += Date.now() - stepStart;

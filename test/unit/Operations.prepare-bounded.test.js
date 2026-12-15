@@ -81,6 +81,12 @@ describe('page preparation is bounded', () => {
         expect(st.scrolls).toBeGreaterThan(100); // far more than the cap of 6
     });
 
+    it('a page that cannot be measured is left alone, not scrolled 2000 times', async () => {
+        const evaluate = vi.fn().mockResolvedValue(0);
+        await run(makePage(evaluate));
+        expect(evaluate.mock.calls.length).toBeLessThanOrEqual(1);
+    });
+
     it('a short page that fits the viewport ends at once', async () => {
         const { st, evaluate } = scrollModel({ height: 800 });
         await run(makePage(evaluate));
