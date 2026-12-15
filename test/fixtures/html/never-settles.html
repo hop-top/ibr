@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Never settles</title>
+  <meta name="description" content="An endless feed: every scroll appends more content.">
+</head>
+<body>
+  <main id="feed"></main>
+  <script>
+    // Always taller than the viewport, and taller after every scroll, so the
+    // scroll position never stops changing (an infinite timeline).
+    var feed = document.getElementById('feed');
+    function more() {
+      for (var i = 0; i < 20; i++) {
+        var p = document.createElement('p');
+        p.style.height = '120px';
+        p.textContent = 'post ' + feed.children.length;
+        feed.appendChild(p);
+      }
+    }
+    more();
+    window.addEventListener('scroll', more);
+    setInterval(more, 50);
+  </script>
+</body>
+</html>
