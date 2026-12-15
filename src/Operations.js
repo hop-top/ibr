@@ -41,6 +41,7 @@ import { CliError, ensureCliError } from './utils/cliErrors.js';
 import { createRequire } from 'module';
 import { waitActionable, narrowToActionable, firstActionable, describeCandidates, exactNameLocator } from './utils/actionable.js';
 import { readMsEnv, readIntEnv } from './utils/envMs.js';
+import { splitDeclaredFields, applyDeclaredFields } from './utils/declaredFields.js';
 import { parseWaitDuration, waitPromptOf } from './utils/waitDuration.js';
 import crypto from 'crypto';
 import { collectHead } from './utils/headMetadata.js';
@@ -841,6 +842,21 @@ export class Operations {
         this.taskText = text;
         this.#adoptSecrets(text);
 
+        // A `fields:` line (from a tool YAML) declares what the extract must
+        // return. The planner never sees it; it is put on the plan below.
+        const declared = splitDeclaredFields(text);
+        if (declared.fields.length) {
+            const plan = await this.#parsePlan(text, declared.text);
+            if (!applyDeclaredFields(plan, declared.fields)) {
+                logger.warn('Declared fields not applied: the plan needs exactly one extract step without its own fields', { fields: declared.fields });
+            }
+            return plan;
+        }
+        return await this.#parsePlan(text, text);
+    }
+
+    /** Plan for `text` (cache key) using `planText` (what the planner is shown). */
+    async #parsePlan(text, planText) {
         // Plan cache: same text + model + parser prompt + ibr version replays
         // the parse result with no LLM call. --param / tool params / stdin are
         // already interpolated into `text`, so they are part of the key.
@@ -866,7 +882,7 @@ export class Operations {
             }
         }
 
-        const taskDescription = await this.#parseTaskViaLlm(text);
+        const taskDescription = await this.#parseTaskViaLlm(planText);
         try { assertKnownInstructions(taskDescription.instructions); } catch { return taskDescription; } // never cache a plan we cannot run
         await this.cacheManager.set('plan', planKey, { plan: taskDescription, metadata: { ibrVersion: IBR_VERSION } });
         return taskDescription;
