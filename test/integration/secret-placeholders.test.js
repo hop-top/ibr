@@ -214,25 +214,35 @@ describe('secret placeholders', () => {
     expect(cached).not.toContain('Username');
   });
 
-  it('a field that truncates or reformats the value does not leak the echoed form to the model', async () => {
+  it('a field that reformats the value does not leak the echoed form to the model', async () => {
     generateText
-      .mockResolvedValueOnce(reply({ elements: [{ role: 'textbox', name: 'Card' }], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }))
       .mockResolvedValueOnce(reply({ elements: [{ role: 'textbox', name: 'Masked' }], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }))
       .mockResolvedValueOnce(reply([{ seen: 'ok' }]));
     await ops.executeTask(task([
-      { name: 'fill', prompt: 'fill the card field with {{secret:SITE_PASSWORD}}' },
       { name: 'fill', prompt: 'fill the masked field with {{secret:SITE_PASSWORD}}' },
       { name: 'extract', prompt: 'extract what the page echoed' },
     ]));
 
-    const truncated = await page.inputValue('#card');
     const formatted = await page.inputValue('#masked');
-    expect(truncated).toBe(SECRET.slice(0, 10));
     expect(formatted).toContain(' ');
-    // the page echo (#echo2) and both field values are in the snapshot the model got for the extract
     const sent = sentToModel();
-    expect(sent).not.toContain(truncated);
     expect(sent).not.toContain(formatted);
     expect(sent).toContain('{{secret:SITE_PASSWORD}}');
+  });
+
+  it('a field that truncates the value fails the fill, and what it kept is redacted', async () => {
+    generateText
+      .mockResolvedValueOnce(reply({ elements: [{ role: 'textbox', name: 'Card' }], type: 'fill', value: '{{secret:SITE_PASSWORD}}', outcome: 'found' }));
+    const err = await ops.executeTask(task([
+      { name: 'fill', prompt: 'fill the card field with {{secret:SITE_PASSWORD}}' },
+    ])).catch((e) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect(String(err.message)).toMatch(/fill did not take/);
+    const truncated = await page.inputValue('#card');
+    expect(truncated).toBe(SECRET.slice(0, 10));
+    expect(String(err.message)).not.toContain(truncated);
+    const { redact } = await import('../../src/utils/secrets.js');
+    expect(redact(`echo ${truncated}`)).toBe('echo {{secret:SITE_PASSWORD}}');
   });
 });
