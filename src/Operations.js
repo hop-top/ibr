@@ -130,7 +130,7 @@ const HEAD_CAPTURE_TIMEOUT_MS = 10000;
 /** Scrolling the page into view: step and time caps (an infinite feed never settles). */
 /** Caps count only steps where the document grew (an endless feed). */
 const PREPARE_MAX_SCROLLS = 40;
-const PREPARE_MAX_MS = 15000;
+const PREPARE_MAX_MS = 20000;
 /** Absolute step ceiling for a finite page that is absurdly long. */
 const PREPARE_MAX_TOTAL_STEPS = 2000;
 /** Healer calls allowed per instruction, across every rung (IBR_HEAL_BUDGET). */
@@ -3233,23 +3233,31 @@ export class Operations {
     /**
      * Scroll down so lazy content is present: to the bottom of a finite page,
      * however long, and for as long as an endless one keeps growing, within
-     * a cap. The cap (PREPARE_MAX_SCROLLS steps / PREPARE_MAX_MS) counts only
-     * steps where the document grew; a page that stops growing is scrolled
-     * to its bottom and ends there. Each page call is time-boxed.
-     * IBR_PREPARE_MAX_SCROLLS / IBR_PREPARE_MAX_MS override; 0 skips it.
+     * two bounds:
+     *  - IBR_PREPARE_MAX_MS (default 20 s) is the TOTAL time of the whole
+     *    preparation, whatever the page does;
+     *  - IBR_PREPARE_MAX_SCROLLS (default 40) counts only steps where the
+     *    document grew.
+     * A step that did not grow the page scrolls a full viewport with no delay;
+     * only a growing page gets the settle delay. Each page call is time-boxed.
+     * `0` for either skips the preparation.
      */
     async #preparePage() {
         const maxScrolls = readIntEnv('IBR_PREPARE_MAX_SCROLLS', PREPARE_MAX_SCROLLS);
         const maxMs = readMsEnv('IBR_PREPARE_MAX_MS', PREPARE_MAX_MS);
         if (maxScrolls === 0 || maxMs === 0) return;
-        const bounded = (fn) => withTimeout(this.ctx.page.evaluate(fn), maxMs, 'page preparation');
+        const started = Date.now();
+        const deadline = started + maxMs;
+        const bounded = (fn) => withTimeout(this.ctx.page.evaluate(fn), Math.max(1, deadline - Date.now()), 'page preparation');
         let prev = null;
         let growthSteps = 0;
-        let growthMs = 0;
         let stuck = 0;
-        let stepStart = Date.now();
         try {
             for (let step = 0; step < PREPARE_MAX_TOTAL_STEPS; step++) {
+                if (Date.now() >= deadline) {
+                    logger.warn('Page preparation hit its time bound; continuing with what loaded', { maxMs, steps: step });
+                    return;
+                }
                 const m = await bounded(() => ({
                     y: window.scrollY,
                     h: document.documentElement.scrollHeight,
@@ -3257,11 +3265,11 @@ export class Operations {
                 }));
                 // Nothing measurable (no document, a stub): nothing to scroll.
                 if (!m || typeof m.h !== 'number' || typeof m.y !== 'number') return;
-                if (prev && m.h > prev.h) {
+                const grew = !!prev && m.h > prev.h;
+                if (grew) {
                     growthSteps++;
-                    growthMs += Date.now() - stepStart;
-                    if (growthSteps >= maxScrolls || growthMs >= maxMs) {
-                        logger.warn('Page kept growing while scrolling it into view; continuing with what loaded', { growthSteps, maxScrolls, growthMs, maxMs });
+                    if (growthSteps >= maxScrolls) {
+                        logger.warn('Page kept growing while scrolling it into view; continuing with what loaded', { growthSteps, maxScrolls });
                         return;
                     }
                 }
@@ -3269,14 +3277,17 @@ export class Operations {
                 const atBottom = m.y + m.vh >= m.h - 1;
                 if (stuck >= 2 || (prev && atBottom && m.h === prev.h)) return;
                 prev = m;
-                stepStart = Date.now();
-                await bounded(() => window.scrollTo(0, window.scrollY + window.screen.height * 0.5));
-                await this.#waitJitteredDelay(PAGE_LOADING_DELAY_MS);
+                if (grew) {
+                    await bounded(() => window.scrollTo(0, window.scrollY + window.screen.height * 0.5));
+                    await this.#waitJitteredDelay(PAGE_LOADING_DELAY_MS);
+                } else {
+                    await bounded(() => window.scrollBy(0, window.innerHeight));
+                }
             }
             logger.warn('Stopped scrolling a very long page into view', { steps: PREPARE_MAX_TOTAL_STEPS });
         } catch (err) {
             if (err?.name !== 'TimeoutError') throw err;
-            logger.warn('Page did not answer while scrolling it into view; continuing', { error: err.message });
+            logger.warn('Page did not answer within the preparation time bound; continuing', { error: err.message });
         }
     }
 
