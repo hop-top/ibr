@@ -1454,6 +1454,7 @@ export class Operations {
             );
             if (fix && healed && fix.action !== 'switch_provider' && fix.action !== 'relocate') {
                 await this.augmentationEngine.upsertRule(fix);
+                await this.healingService.commit(fix);
                 return healed;
             }
         }
@@ -2115,6 +2116,7 @@ export class Operations {
                                         // Note: this assumes descriptor is still valid
                                         locator = resolveElement(newPage, descriptor);
                                         await gatedAction();
+                                        await this.healingService.commit(fix);
                                         return;
                                     }
                                 }
@@ -2124,6 +2126,7 @@ export class Operations {
                                 logger.info(`${context}: Retrying action after successful heal`, { ruleId: fix.id });
                                 await gatedAction();
                                 await this.augmentationEngine.upsertRule(fix);
+                                await this.healingService.commit(fix);
                             } else {
                                 throw actionError;
                             }
@@ -3545,6 +3548,7 @@ export class Operations {
             );
             if (fix && fix.action !== 'switch_provider' && fix.action !== 'relocate') {
                 await this.augmentationEngine.upsertRule(fix);
+                await this.healingService.commit(fix);
                 return;
             }
         }

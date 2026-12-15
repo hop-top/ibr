@@ -112,6 +112,18 @@ async function targetUnusableReason(locator) {
 }
 
 /**
+ * Would a click land? Playwright's trial click runs every actionability check
+ * and the hit-target check without clicking. Bounded; any failure is false.
+ */
+async function trialClick(locator) {
+  try {
+    return (await boundedCheck(async (o) => { await locator.click({ trial: true, timeout: o.timeout }); return true; })) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * HealingScorer — verifies if a proposed fix makes the target element clickable.
  */
 class HealingScorer {
@@ -178,6 +190,13 @@ class HealingScorer {
           return await this.scoreRelocate(rule);
       }
 
+      // Nothing to judge a removal against (no target, no outcome check):
+      // reject it BEFORE it touches the page. Relocate is the only option.
+      if (!this.verify && !this.targetLocator) {
+        logger.debug('HealingScorer: removal rejected, no target to verify it against', { ruleId: rule.id });
+        return { score: 0.0, breakdown: { target: 0.0 } };
+      }
+
       logger.debug('HealingScorer: testing rule', { ruleId: rule.id, mutations: rule.domMutations });
 
       // Outcome-checked heal (no target): take the baseline BEFORE the
@@ -189,6 +208,17 @@ class HealingScorer {
         if (baseline) {
           logger.debug('HealingScorer: outcome already holds before the rule, nothing to attribute', { ruleId: rule.id });
           return { score: 0.0, breakdown: { baseline: 1.0 } };
+        }
+      }
+
+      // Click heals: the click itself is the test. A trial click (no side
+      // effects) must fail before the rule and pass after it.
+      const trial = this.actionType === 'click' && typeof this.targetLocator?.click === 'function';
+      if (trial && !this.verify) {
+        this.trialBefore = await trialClick(this.targetLocator);
+        if (this.trialBefore) {
+          logger.debug('HealingScorer: the click already works, nothing to attribute', { ruleId: rule.id });
+          return { score: 0.0, breakdown: { trialBefore: 1.0 } };
         }
       }
 
@@ -215,6 +245,13 @@ class HealingScorer {
         const ok = await this.verify();
         this.outcomeBaseline = ok; // the next hypothesis starts from this state
         return ok ? { score: 1.0, breakdown: { outcome: 1.0 }, metadata: { rule } } : { score: 0.0, breakdown: { outcome: 0.0 } };
+      }
+
+      if (trial) {
+        const after = await trialClick(this.targetLocator);
+        return after
+          ? { score: 1.0, breakdown: { trialBefore: 0.0, trialAfter: 1.0 }, metadata: { rule } }
+          : { score: 0.0, breakdown: { trialBefore: 0.0, trialAfter: 0.0 } };
       }
 
       const isVisible = await boundedCheck((o) => this.targetLocator.isVisible(o));
@@ -250,6 +287,18 @@ export class HealingService {
 
   async init() {
     await this.learningsStore.init();
+  }
+
+  /**
+   * Record the learning of the fix attemptHeal just returned. The caller
+   * runs this after its gated retry succeeded, so a rule that did not
+   * actually get the step done is never remembered.
+   */
+  async commit(rule) {
+    const pending = this.pendingLearning;
+    if (!pending || pending.rule?.id !== rule?.id) return;
+    this.pendingLearning = null;
+    await this.learningsStore.recordSuccess(pending.signature, pending.errorType, pending.rule);
   }
 
   /**
@@ -386,8 +435,9 @@ ${iclContext}${cloudContext}${relocateContext}${visualContextText}`;
           return { ...rule, locator: resolveElement(page, rule.descriptor) };
         }
         
-        // Record for future Site B "intuition"
-        await this.learningsStore.recordSuccess(signature, errorType, rule);
+        // Recorded for future Site B "intuition" only once the caller's
+        // retry has succeeded: see commit().
+        this.pendingLearning = { signature, errorType, rule };
         
         return rule;
       }
