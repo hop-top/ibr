@@ -19,6 +19,7 @@ import { generateAIResponse } from '../../src/ai/provider.js';
 import { CacheManager } from '../../src/cache/CacheManager.js';
 import { HealingService } from '../../src/services/HealingService.js';
 import { Operations } from '../../src/Operations.js';
+import logger from '../../src/utils/logger.js';
 
 CacheManager.mockImplementation(function () { return ({
     init: vi.fn().mockResolvedValue(undefined),
@@ -186,7 +187,24 @@ describe('Operations: wait with a non-numeric prompt is a condition', () => {
     const NOT_FOUND = aiResp(JSON.stringify({ elements: [], type: 'click', outcome: 'not_found' }));
     const clickTask = (prompt) => ({ url: 'https://example.com/', instructions: [{ name: 'click', prompt }] });
 
-    it('a click step that is wait-shaped with nothing to click runs as a wait', async () => {
+    it('a timed wait longer than 10 minutes is capped, with a warning', async () => {
+        const delays = [];
+        const realSetTimeout = global.setTimeout;
+        const spy = vi.spyOn(global, 'setTimeout').mockImplementation((fn, d, ...rest) => {
+            if (d >= 400) { delays.push(d); return realSetTimeout(fn, 0, ...rest); }
+            return realSetTimeout(fn, d, ...rest);
+        });
+        try {
+            await mk(makePage()).executeTask(task('2 hours'));
+        } finally {
+            spy.mockRestore();
+        }
+        expect(delays).toContain(600_000);
+        expect(delays).not.toContain(7_200_000);
+        expect(logger.warn.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/capped at 600s/);
+    });
+
+, async () => {
         generateAIResponse.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(FOUND);
 
         await expect(mk(makePage()).executeTask(clickTask('wait for the search results page to load'))).resolves.toBeUndefined();
@@ -222,6 +240,21 @@ describe('Operations: wait with a non-numeric prompt is a condition', () => {
 
         expect(page.getByRole().click).toHaveBeenCalledTimes(1);
         expect(generateAIResponse).toHaveBeenCalledTimes(1);
+    });
+
+    it('"wait for the popup then click Close": waits, then re-resolves and clicks once', async () => {
+        const CLOSE = aiResp(JSON.stringify({ elements: [{ role: 'button', name: 'Close' }], type: 'click' }));
+        generateAIResponse.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(FOUND).mockResolvedValueOnce(CLOSE);
+        const page = makePage();
+
+        await mk(page).executeTask(clickTask('wait for the popup to appear then click Close'));
+
+        const verdict = generateAIResponse.mock.calls[1][1].map((m) => m.content).join('\n');
+        expect(verdict).toMatch(/Condition: wait for the popup to appear/);
+        expect(verdict).not.toMatch(/click Close/);
+        const resolve = generateAIResponse.mock.calls[2][1].map((m) => m.content).join('\n');
+        expect(resolve).toMatch(/click Close/);
+        expect(page.getByRole().click).toHaveBeenCalledTimes(1);
     });
 
     it('a non-wait-shaped click with nothing to click still fails', async () => {

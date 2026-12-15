@@ -129,6 +129,8 @@ const fieldHint = (instruction) => (hasDeclaredFields(instruction)
 /** Condition waits: overall budget and poll interval (env-overridable). */
 const WAIT_CONDITION_TIMEOUT_MS = 30000;
 const WAIT_CONDITION_POLL_MS = 1000;
+/** Longest a timed wait sleeps; longer asks are capped with a warning. */
+const TIMED_WAIT_MAX_MS = 10 * 60_000;
 /** Model checks of a wait condition (the last is kept for the deadline). */
 const WAIT_CONDITION_MAX_CHECKS = 6;
 /** Longest gap the check backoff grows to. */
@@ -1835,10 +1837,16 @@ export class Operations {
             // it" still click.
             if (instruction.name === 'click' && !action?.elements?.length
                 && (action?.outcome === 'no_element_needed' || action?.outcome === 'not_found')) {
-                const asWait = waitPromptOf(instruction.prompt);
+                // "wait for the popup then click Close": the wait part, then the click.
+                const compound = /^(.*?)[\s,]+\b(?:then|and)\s+((?:click|press|tap|hit|select|choose|open|close|dismiss|submit|accept|confirm)\b.*)$/i.exec(instruction.prompt ?? '');
+                const asWait = waitPromptOf(compound ? compound[1] : instruction.prompt);
                 if (asWait) {
                     logger.info(`${context}: click step reads as a wait and has nothing to click, running it as a wait: ${instruction.prompt}`);
                     await this.#waitInstruction({ ...instruction, name: 'wait', prompt: asWait });
+                    if (compound) {
+                        logger.info(`${context}: the wait is over, now: ${compound[2]}`);
+                        await this.#actionInstruction({ ...instruction, prompt: compound[2] });
+                    }
                     return;
                 }
             }
@@ -3507,7 +3515,11 @@ export class Operations {
         const prompt = String(instruction.prompt ?? '').trim();
         const timedMs = parseWaitDuration(prompt);
         if (!prompt || timedMs !== null) {
-            const ms = prompt ? timedMs : 5000; // an empty wait keeps its 5 s default
+            let ms = prompt ? timedMs : 5000; // an empty wait keeps its 5 s default
+            if (ms > TIMED_WAIT_MAX_MS) {
+                logger.warn(`${context}: a timed wait of ${ms / 1000}s is capped at ${TIMED_WAIT_MAX_MS / 1000}s`, { prompt });
+                ms = TIMED_WAIT_MAX_MS;
+            }
             logger.info(`${context}: Waiting for ${ms / 1000} seconds`);
             if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
             logger.info(`${context} completed`);
