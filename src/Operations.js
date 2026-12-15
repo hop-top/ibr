@@ -42,6 +42,7 @@ import { createRequire } from 'module';
 import { waitActionable, narrowToActionable, firstActionable, describeCandidates, exactNameLocator } from './utils/actionable.js';
 import { readMsEnv, readIntEnv } from './utils/envMs.js';
 import { withTimeout } from './utils/withTimeout.js';
+import { fillTook } from './utils/fillTook.js';
 import { applyDeclaredFields } from './utils/declaredFields.js';
 import { parseWaitDuration, waitPromptOf } from './utils/waitDuration.js';
 import crypto from 'crypto';
@@ -69,20 +70,6 @@ const isEmptyValue = (v) =>
     || (typeof v === 'string' && v.trim() === '')
     || (Array.isArray(v) && v.every(isEmptyValue))
     || (typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(isEmptyValue));
-
-/**
- * Whether a field kept what was filled into it. Masks and separators are
- * ignored (a phone mask), and a shorter prefix counts (maxlength); an empty
- * or different value does not.
- */
-function fillTook(echoed, wanted) {
-    if (wanted === '') return true;
-    const alnum = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-    const got = alnum(echoed);
-    const want = alnum(wanted);
-    if (!want) return echoed.length > 0 || wanted.length === 0;
-    return got.length > 0 && (want.startsWith(got) || got.includes(want));
-}
 
 /** Compare field names ignoring case and `_` / `-` / space. */
 const normKey = (k) => String(k).toLowerCase().replace(/[\s_-]+/g, '');
@@ -711,19 +698,21 @@ export class Operations {
     async #typeInto(locator, method, value) {
         const resolved = this.#secretText(value);
         await this.#secretAct(async () => {
+            const read = async () => {
+                try { return await locator.inputValue({ timeout: 1000 }); } catch { return undefined; /* not an input */ }
+            };
+            const before = method === 'fill' ? await read() : undefined;
             await locator[method](resolved);
-            let echoed;
-            try {
-                echoed = await locator.inputValue({ timeout: 1000 });
-            } catch { /* not an input element: nothing to read back */ }
+            const echoed = await read();
+            // Redact whatever the field kept of a secret BEFORE judging it, so a
+            // reformatted secret is registered even when the fill then fails.
+            if (resolved !== value) this.#registerEcho(value, resolved, echoed);
             // A fill the page swallowed (a modal in front, a script resetting the
             // field) must not pass as done. Compared in place: neither value is
             // ever logged or put in the error.
-            if (method === 'fill' && typeof echoed === 'string' && !fillTook(echoed, resolved)) {
+            if (method === 'fill' && typeof echoed === 'string' && !fillTook(before, echoed, resolved)) {
                 throw new Error('fill did not take: the field does not hold the requested value (match=false)');
             }
-            if (resolved === value) return;
-            this.#registerEcho(value, resolved, echoed);
         });
     }
 
