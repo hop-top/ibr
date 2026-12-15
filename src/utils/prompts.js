@@ -1,3 +1,5 @@
+import { hasSecretPlaceholder } from './secrets.js';
+
 // ── Shared ─────────────────────────────────────────────────────────────────
 
 function makeTaskDescriptionMessage(userPrompt) {
@@ -7,9 +9,7 @@ function makeTaskDescriptionMessage(userPrompt) {
 
     A list of instructions (can be in paragraph or list form) that describe interactions with the page at the URL.
 
-Tokens of the form {{secret:NAME}} are opaque secret placeholders: copy them verbatim into the instruction prompts that use them, never expand or alter them.
-
-Your goal is to return a JSON object with the following structure:
+${hasSecretPlaceholder(userPrompt) ? `Tokens of the form {{secret:NAME}} are opaque secret placeholders: copy them verbatim into the instruction prompts that use them, never expand or alter them.\n\n` : ''}Your goal is to return a JSON object with the following structure:
 
 {
 "url": "", // the URL mentioned in the input text
@@ -121,7 +121,11 @@ const ACTION_OUTCOME_GUIDANCE = `4. outcome: which case this reply is — one of
 // Secret placeholders ({{secret:NAME}}): opaque tokens the caller wrote in the
 // task. The real value is substituted locally at fill time and must never be
 // guessed, expanded or altered by the model.
+// Added to a prompt ONLY when the task uses placeholders, so prompts (and the
+// recorded request cassettes keyed on them) are unchanged for every other run.
 const SECRET_PLACEHOLDER_GUIDANCE = `Placeholders of the form {{secret:NAME}} are opaque secret tokens. Copy them into "value" EXACTLY as written (for example "value": "{{secret:PASSWORD}}"); never expand, guess, shorten or alter them.`;
+
+const secretGuidance = (userPrompt) => (hasSecretPlaceholder(userPrompt) ? ` ${SECRET_PLACEHOLDER_GUIDANCE}` : '');
 
 function makeActionInstructionMessage(userPrompt, pageContext) {
   const systemPrompt = `You are helping the user automate the browser by finding elements based on what the user wants to act on in the page.
@@ -136,7 +140,7 @@ Return ONLY a valid JSON object with the following properties:
    - "name": accessible name or label of the element
    If no match, return an empty array.
 2. type: action to perform — "click", "fill", "type", "press", or "scroll"
-3. value: value to fill, type, or press (omit if not applicable). ${SECRET_PLACEHOLDER_GUIDANCE}
+3. value: value to fill, type, or press (omit if not applicable)${secretGuidance(userPrompt)}
 ${ACTION_OUTCOME_GUIDANCE}
 
 Example: {"elements": [{"role": "textbox", "name": "Email"}], "type": "fill", "value": "user@example.com", "outcome": "found"}
@@ -320,7 +324,7 @@ Return ONLY a valid JSON object with the following properties:
    - "x": the element reference — either an integer index (standard DOM) or a string like "c1" (pseudo-button, without leading @)
    If no match, return an empty array.
 2. type: action to perform — "click", "fill", "type", "press", or "scroll"
-3. value: value to fill, type, or press (omit if not applicable). ${SECRET_PLACEHOLDER_GUIDANCE}
+3. value: value to fill, type, or press (omit if not applicable)${secretGuidance(userPrompt)}
 ${ACTION_OUTCOME_GUIDANCE}
 
 Example: {"elements": [{"x": 5}], "type": "fill", "value": "user@example.com", "outcome": "found"}
@@ -438,7 +442,7 @@ The valid labels in this image are: ${labelList}
 
 Return ONLY a valid JSON array containing ONE object with the following properties:
   - "mark": the exact label text (a string, e.g. "@e2" or "r0c0") printed on the mark that matches the instruction — reproduce it verbatim, exactly as shown in the image. Do not invent a label that is not listed above, and do not renumber or reformat it.
-  - "value": the text to fill or type into that element, or the key to press (e.g. "user@example.com", "Enter"), taken from the instruction. Omit "value" entirely when the instruction is a plain click or needs no value. ${SECRET_PLACEHOLDER_GUIDANCE}
+  - "value": the text to fill or type into that element, or the key to press (e.g. "user@example.com", "Enter"), taken from the instruction. Omit "value" entirely when the instruction is a plain click or needs no value.${secretGuidance(userPrompt)}
 
 Example (fill/type/press): [{"mark":"@e2","value":"user@example.com"}]
 Example (click): [{"mark":"@e2"}]

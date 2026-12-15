@@ -639,3 +639,25 @@ describe('action prompts — outcome field (miss vs no-op)', () => {
     });
   }
 });
+
+describe('secret placeholder guidance is conditional', () => {
+  const P = { makeTaskDescriptionMessage, makeActionInstructionMessage, makeActionInstructionMessageDom, makeVisualFindMessage };
+  const text = (msgs) => msgs.map(m => (typeof m.content === 'string' ? m.content : '')).join('\n');
+
+  it('absent from every prompt when the task has no placeholder (recorded cassettes keep matching)', () => {
+    for (const msgs of [
+      P.makeTaskDescriptionMessage('url: https://x\ninstructions:\n  - fill the password field with hunter2'),
+      P.makeActionInstructionMessage('fill the field', 'ctx'),
+      P.makeActionInstructionMessageDom('fill the field', 'ctx'),
+      P.makeVisualFindMessage('fill the field', ['@e1']),
+    ]) expect(text(msgs)).not.toMatch(/secret/i);
+  });
+
+  it('present when the prompt carries a placeholder', () => {
+    const ph = 'fill with {{secret:PW}}';
+    expect(text(P.makeTaskDescriptionMessage(`url: https://x\n${ph}`))).toContain('{{secret:NAME}}');
+    expect(text(P.makeActionInstructionMessage(ph, 'ctx'))).toContain('{{secret:NAME}}');
+    expect(text(P.makeActionInstructionMessageDom(ph, 'ctx'))).toContain('{{secret:NAME}}');
+    expect(text(P.makeVisualFindMessage(ph, ['@e1']))).toContain('{{secret:NAME}}');
+  });
+});
