@@ -47,22 +47,44 @@ describe('page preparation is bounded', () => {
         delete process.env.IBR_HEAD_TIMEOUT_MS;
     });
 
-    it('stops scrolling a page whose scroll position never stops changing', async () => {
-        let y = 0;
-        const evaluate = vi.fn(async (fn) => (String(fn).includes('scrollY + ') ? undefined : (y += 500)));
-        const page = makePage(evaluate);
+    /** A scrollable page model: measure reads {y,h,vh}; scrollTo advances by 300. */
+    function scrollModel({ height, grows = false, vh = 800 }) {
+        const st = { y: 0, h: height, scrolls: 0, measures: 0 };
+        const evaluate = vi.fn(async (fn) => {
+            if (String(fn).includes('scrollTo')) {
+                st.scrolls++;
+                st.y = Math.min(st.y + 300, st.h - vh);
+                if (grows) st.h += 400;
+                return undefined;
+            }
+            st.measures++;
+            return { y: st.y, h: st.h, vh };
+        });
+        return { st, evaluate };
+    }
 
-        await run(page);
+    it('stops scrolling an endless page after the growth cap', async () => {
+        const { st, evaluate } = scrollModel({ height: 5000, grows: true });
 
-        // 6 steps x (read + scroll) at most
-        expect(evaluate.mock.calls.length).toBeLessThanOrEqual(12);
-        expect(evaluate.mock.calls.length).toBeGreaterThanOrEqual(4);
+        await run(makePage(evaluate));
+
+        expect(st.scrolls).toBeLessThanOrEqual(8); // cap 6 growth steps (+ the first measure)
+        expect(st.scrolls).toBeGreaterThanOrEqual(5);
     });
 
-    it('still stops early on a page that does settle', async () => {
-        const evaluate = vi.fn(async (fn) => (String(fn).includes('scrollY + ') ? undefined : 800));
+    it('scrolls a long FINITE page all the way down, past the growth cap', async () => {
+        const { st, evaluate } = scrollModel({ height: 100_000 });
+
         await run(makePage(evaluate));
-        expect(evaluate.mock.calls.length).toBeLessThanOrEqual(6);
+
+        expect(st.y + 800).toBeGreaterThanOrEqual(st.h - 1); // reached the bottom
+        expect(st.scrolls).toBeGreaterThan(100); // far more than the cap of 6
+    });
+
+    it('a short page that fits the viewport ends at once', async () => {
+        const { st, evaluate } = scrollModel({ height: 800 });
+        await run(makePage(evaluate));
+        expect(st.scrolls).toBeLessThanOrEqual(2);
     });
 
     it('gives up on a page that never answers the scroll call', async () => {

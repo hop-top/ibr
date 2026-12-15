@@ -41,4 +41,17 @@ describe('endless page', () => {
         // it did scroll before giving up
         expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     }, 30000);
+
+    it('a long finite page is still scrolled to its bottom, beyond the growth cap', async () => {
+        process.env.IBR_PREPARE_MAX_SCROLLS = '8';
+        const url = `${server.baseUrl}/long-finite.html`;
+        let page;
+        ({ page, cleanup } = await buildOperations(url));
+        const ops = new Operations({ aiProvider: { modelInstance: {}, provider: 'openai', model: 'test' }, page }, { mode: 'dom' });
+
+        await ops.executeTask({ url, instructions: [] });
+
+        const atBottom = await page.evaluate(() => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2);
+        expect(atBottom).toBe(true);
+    }, 60000);
 });
