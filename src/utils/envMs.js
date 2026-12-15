@@ -15,3 +15,12 @@ export function readMsEnv(name, def, { allowZero = true, env = process.env } = {
     if (v === 0 && !allowZero) return def;
     return v;
 }
+
+/**
+ * Read a non-negative integer setting from the environment; unset, junk or
+ * negative values fall back to `def`, `0` is kept.
+ */
+export function readIntEnv(name, def, { env = process.env } = {}) {
+    const v = readMsEnv(name, def, { env });
+    return Number.isInteger(v) ? v : Math.floor(v);
+}

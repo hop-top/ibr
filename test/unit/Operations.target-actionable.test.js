@@ -477,3 +477,59 @@ describe('Operations: key-driven widget (focusable, not editable)', () => {
         expect(healSpy).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('Operations: one heal budget per instruction', () => {
+    let page;
+    let healSpy;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        process.env.IBR_ACTIONABLE_TIMEOUT_MS = '50';
+        generateAIResponse.mockReset();
+        page = makePage();
+        healSpy = vi.spyOn(HealingService.prototype, 'attemptHeal').mockResolvedValue(null);
+    });
+
+    afterEach(() => {
+        healSpy.mockRestore();
+        delete process.env.IBR_ACTIONABLE_TIMEOUT_MS;
+        delete process.env.IBR_HEAL_BUDGET;
+    });
+
+    it('a spent budget means the healer is not called and the step fails', async () => {
+        process.env.IBR_HEAL_BUDGET = '0';
+        const el = makeEl({ visible: false });
+        resolveElement.mockReturnValue(el);
+        generateAIResponse.mockResolvedValueOnce(fillOn({ role: 'textbox', name: 'Email' }));
+
+        const err = await run(page).catch((e) => e);
+
+        expect(err).toBeInstanceOf(Error);
+        expect(healSpy).not.toHaveBeenCalled();
+        expect(el.fill).not.toHaveBeenCalled();
+    });
+
+    it('the budget resets for the next instruction', async () => {
+        process.env.IBR_HEAL_BUDGET = '1';
+        const [a, b] = [makeEl({ visible: false }), makeEl({ visible: false })];
+        resolveElement.mockReturnValueOnce(a).mockReturnValue(b);
+        generateAIResponse.mockResolvedValue(fillOn({ role: 'textbox', name: 'Email' }));
+        let healed = 0;
+        healSpy.mockImplementation(async () => {
+            (healed++ === 0 ? a : b).isVisible.mockResolvedValue(true);
+            return { id: 'r', urlPattern: '.', domMutations: { remove: ['#x'] } };
+        });
+        const upsert = vi.spyOn(augmentationEngine, 'upsertRule').mockResolvedValue(undefined);
+        const two = { url: 'https://example.com/', instructions: [
+            { name: 'fill', prompt: 'enter hello in the field' },
+            { name: 'fill', prompt: 'enter hello again in the field' },
+        ] };
+
+        await run(page, two);
+
+        expect(healSpy).toHaveBeenCalledTimes(2); // one per instruction, budget 1 each
+        expect(a.fill).toHaveBeenCalledTimes(1);
+        expect(b.fill).toHaveBeenCalledTimes(1);
+        upsert.mockRestore();
+    });
+});

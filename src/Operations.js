@@ -9,6 +9,8 @@ import {
     makeExtractInstructionMessageDom,
     makeVisualFindMessage,
     makeVisualExtractMessage,
+    makeConditionVerdictMessage,
+    parseConditionVerdict,
 } from "./utils/prompts.js";
 import { DomSimplifier } from './DomSimplifier.js';
 import { VisualRepresenter } from './VisualRepresenter.js';
@@ -38,6 +40,8 @@ import { noteIsolatedRuleScripts } from './browser/rule-script-notice.js';
 import { CliError, ensureCliError } from './utils/cliErrors.js';
 import { createRequire } from 'module';
 import { waitActionable, narrowToActionable, firstActionable, describeCandidates, exactNameLocator } from './utils/actionable.js';
+import { readMsEnv, readIntEnv } from './utils/envMs.js';
+import { parseWaitDuration, waitPromptOf } from './utils/waitDuration.js';
 import crypto from 'crypto';
 import { collectHead } from './utils/headMetadata.js';
 import { assertSecretsAvailable, substituteSecrets, findSecretNames, createSecretScope, redact, redactDeep, scrubError } from './utils/secrets.js';
@@ -75,6 +79,12 @@ function isEmptyExtract(extract, fields) {
 /** Condition waits: overall budget and poll interval (env-overridable). */
 const WAIT_CONDITION_TIMEOUT_MS = 30000;
 const WAIT_CONDITION_POLL_MS = 1000;
+/** Model checks of a wait condition (the last is kept for the deadline). */
+const WAIT_CONDITION_MAX_CHECKS = 6;
+/** Longest gap the check backoff grows to. */
+const WAIT_CONDITION_MAX_BACKOFF_MS = 8000;
+/** Healer calls allowed per instruction, across every rung (IBR_HEAL_BUDGET). */
+const HEAL_BUDGET_PER_STEP = 3;
 
 const VISUAL_ACTION_TYPES = new Set(['click', 'fill', 'type', 'press']);
 
@@ -405,6 +415,16 @@ export class Operations {
 
     async #executeInstruction(instruction) {
         if (PAGE_STEP_INSTRUCTIONS.has(instruction.name)) this._pageStepCount++;
+        this._healCalls = 0;
+        // A planner step labelled `click` whose prompt is a wait ("wait for the
+        // results page to load") has no element to click: run it as a wait.
+        if (instruction.name === 'click') {
+            const asWait = waitPromptOf(instruction.prompt);
+            if (asWait) {
+                logger.info(`click step reads as a wait, running it as one: ${instruction.prompt}`);
+                return await this.#waitInstruction({ ...instruction, name: 'wait', prompt: asWait });
+            }
+        }
         switch (instruction.name) {
             case 'loop':
                 return await this.#loopInstruction(instruction);
@@ -1006,7 +1026,15 @@ export class Operations {
                     await this.#waitJitteredDelay(INSTRUCTION_EXECUTION_DELAY_MS);
                     const extractsBefore = this.extracts.length;
                     const pageStepsBefore = this._pageStepCount;
-                    await this.#executeInstructions(instruction.instructions);
+                    try {
+                        await this.#executeInstructions(instruction.instructions);
+                    } catch (bodyError) {
+                        // A body step whose target is gone after re-ask and healing
+                        // ("click Load more" on the last page) ends the loop.
+                        if (bodyError?.code !== 'ELEMENT_NOT_FOUND') throw bodyError;
+                        logger.info(`${context}: Iteration ${iterationCount} ended the loop, target not found: ${String(bodyError.message).split('\n')[0]}`);
+                        break;
+                    }
 
                     const current = {
                         pageSteps: this._pageStepCount - pageStepsBefore,
@@ -1314,10 +1342,11 @@ export class Operations {
         );
         if (!this.ignoreAugmentations) {
             let healed = null;
-            const fix = await this.healingService.attemptHeal(
-                this.ctx.page, instruction, null, error, null,
+            const fix = await this.#healCall(
+                instruction, null, error,
                 {
                     allowRelocate: false,
+                    baseline: false, // the re-ask above just came back empty
                     verify: async () => {
                         const e = await this.#extractOnce(instruction, null);
                         if (isEmptyExtract(e, fields)) return false;
@@ -1911,13 +1940,7 @@ export class Operations {
                             // (mode !== 'auto', or auto with no escalation attempt)
                             // #resetVisualRepresentation() left this null, so the
                             // call stays the existing 4-arg call — unchanged.
-                            const fix = this._visualRepresentation
-                                ? await this.healingService.attemptHeal(this.ctx.page, instruction, locator, actionError, {
-                                    image: this._visualRepresentation.image,
-                                    mime: this._visualRepresentation.mime,
-                                    markMap: this._visualRepresentation.markMap,
-                                })
-                                : await this.healingService.attemptHeal(this.ctx.page, instruction, locator, actionError);
+                            const fix = await this.#healCall(instruction, locator, actionError);
                             if (fix?.action === 'relocate' && fix.locator) {
                                 // The target is gone; healing named its
                                 // replacement. Retry once there, not persisted.
@@ -2236,8 +2259,20 @@ export class Operations {
         throw ambiguous;
     }
 
-    /** attemptHeal, passing the cached visual frame when one exists. */
-    async #healCall(instruction, locator, error) {
+    /**
+     * attemptHeal for this instruction, passing the cached visual frame when
+     * one exists. One budget per instruction (HEAL_BUDGET_PER_STEP) caps the
+     * healer calls across every rung; spent, it returns null so the caller
+     * raises its own error. `opts` (outcome-verified heals) skips the frame.
+     */
+    async #healCall(instruction, locator, error, opts = null) {
+        const budget = readIntEnv('IBR_HEAL_BUDGET', HEAL_BUDGET_PER_STEP);
+        if ((this._healCalls ?? 0) >= budget) {
+            logger.info(`Heal budget spent (${budget} per instruction), not healing again: ${instruction.prompt}`);
+            return null;
+        }
+        this._healCalls = (this._healCalls ?? 0) + 1;
+        if (opts) return await this.healingService.attemptHeal(this.ctx.page, instruction, locator, error, null, opts);
         const visual = this._visualRepresentation;
         return visual
             ? await this.healingService.attemptHeal(this.ctx.page, instruction, locator, error, {
@@ -2299,12 +2334,7 @@ export class Operations {
         );
 
         if (!this.ignoreAugmentations) {
-            const visual = this._visualRepresentation;
-            const fix = visual
-                ? await this.healingService.attemptHeal(this.ctx.page, instruction, staleLocator, notFound, {
-                    image: visual.image, mime: visual.mime, markMap: visual.markMap,
-                })
-                : await this.healingService.attemptHeal(this.ctx.page, instruction, staleLocator, notFound);
+            const fix = await this.#healCall(instruction, staleLocator, notFound);
             // Only a relocation can help a target that matches nothing.
             if (fix?.action === 'relocate' && fix.locator) {
                 const locatorDesc = JSON.stringify(fix.descriptor);
@@ -3278,11 +3308,11 @@ export class Operations {
         });
 
         const prompt = String(instruction.prompt ?? '').trim();
-        const timed = /^(?:for\s+)?(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)?$/i.exec(prompt);
-        if (!prompt || timed) {
-            const seconds = (timed ? Number(timed[1]) : 0) || 5;
-            logger.info(`${context}: Waiting for ${seconds} seconds`);
-            await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+        const timedMs = parseWaitDuration(prompt);
+        if (!prompt || timedMs !== null) {
+            const ms = prompt ? timedMs : 5000; // an empty wait keeps its 5 s default
+            logger.info(`${context}: Waiting for ${ms / 1000} seconds`);
+            if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
             logger.info(`${context} completed`);
             return;
         }
@@ -3291,32 +3321,48 @@ export class Operations {
     }
 
     /**
-     * A non-numeric wait prompt is a condition ("until the results appear").
-     * Poll the page until the model confirms it holds (the model is only
-     * asked again after the snapshot changed). On timeout the step fails
-     * into healing — a hypothesis is accepted only if the condition then
-     * holds — and finally raises WAIT_CONDITION_TIMEOUT.
+     * A non-duration wait prompt is a condition, positive ("until the results
+     * appear") or negative ("until the spinner disappears"). The page is
+     * polled; the model gives a yes/no verdict, and is only asked again after
+     * the snapshot changed, at most WAIT_CONDITION_MAX_CHECKS times, with a
+     * doubling gap between asks (the last ask is kept for the deadline).
+     * On timeout the step fails into healing, whose hypothesis is accepted
+     * only when the condition flips from false to true, and finally raises
+     * WAIT_CONDITION_TIMEOUT.
      */
     async #waitForCondition(context, instruction) {
-        const timeoutMs = Number(process.env.IBR_WAIT_TIMEOUT_MS) || WAIT_CONDITION_TIMEOUT_MS;
-        const pollMs = Number(process.env.IBR_WAIT_POLL_MS) || WAIT_CONDITION_POLL_MS;
+        const timeoutMs = readMsEnv('IBR_WAIT_TIMEOUT_MS', WAIT_CONDITION_TIMEOUT_MS);
+        const pollMs = readMsEnv('IBR_WAIT_POLL_MS', WAIT_CONDITION_POLL_MS, { allowZero: false });
         logger.info(`${context}: Waiting until: ${instruction.prompt}`, { timeoutMs });
 
         let lastContext = null;
+        let checks = 0;
+        let nextCheckAt = 0;
         const holds = async ({ force = false } = {}) => {
             const { context: pageContext } = await this.#getPageContext();
-            if (!force && pageContext === lastContext) return false;
+            // An unchanged page already got its verdict (false).
+            if (pageContext === lastContext) return false;
+            if (!force && (checks >= WAIT_CONDITION_MAX_CHECKS - 1 || Date.now() < nextCheckAt)) return false;
             lastContext = pageContext;
-            const found = await this.#findElements(instruction.prompt);
-            return Array.isArray(found) && found.length > 0;
+            checks += 1;
+            nextCheckAt = Date.now() + Math.min(pollMs * 2 ** (checks - 1), WAIT_CONDITION_MAX_BACKOFF_MS);
+            const response = await generateAIResponse(
+                this.ctx.aiProvider.modelInstance,
+                makeConditionVerdictMessage(instruction.prompt, pageContext),
+                { temperature: this.temperature }
+            );
+            this.#updateTokenUsage(response.usage);
+            return parseConditionVerdict(response.content);
         };
 
         const deadline = Date.now() + timeoutMs;
         for (;;) {
             if (await holds()) return;
             if (Date.now() >= deadline) break;
-            await new Promise((resolve) => setTimeout(resolve, pollMs));
+            await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
         }
+        // The reserved last check, so a condition that came true late is seen.
+        if (timeoutMs > 0 && await holds({ force: true })) return;
 
         const timeout = new CliError(
             'WAIT_CONDITION_TIMEOUT',
@@ -3325,9 +3371,9 @@ export class Operations {
             { step: this.executionIndex, action: 'wait' }
         );
         if (!this.ignoreAugmentations) {
-            const fix = await this.healingService.attemptHeal(
-                this.ctx.page, instruction, null, timeout, null,
-                { verify: () => holds({ force: true }), allowRelocate: false },
+            const fix = await this.#healCall(
+                instruction, null, timeout,
+                { verify: () => holds({ force: true }), allowRelocate: false, baseline: false },
             );
             if (fix && fix.action !== 'switch_provider' && fix.action !== 'relocate') {
                 await this.augmentationEngine.upsertRule(fix);
