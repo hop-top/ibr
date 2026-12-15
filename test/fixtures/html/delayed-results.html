@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html>
+<head><title>Delayed results</title></head>
+<body>
+  <p>Searching</p>
+  <script>setTimeout(function () {
+    var h = document.createElement('h1'); h.textContent = 'Results'; document.body.appendChild(h);
+  }, 1500);</script>
+</body>
+</html>

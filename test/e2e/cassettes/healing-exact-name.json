@@ -1,0 +1,4 @@
+[
+  "{\"url\": \"{SERVER_URL}/continue-buttons.html\", \"instructions\": [{\"name\": \"click\", \"prompt\": \"click Continue\"}]}",
+  "{\"elements\": [{\"role\": \"button\", \"name\": \"Continue\"}], \"type\": \"click\"}"
+]

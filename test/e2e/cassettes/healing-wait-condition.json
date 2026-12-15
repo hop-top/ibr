@@ -1,0 +1,5 @@
+[
+  "{\"url\": \"{SERVER_URL}/delayed-results.html\", \"instructions\": [{\"name\": \"wait\", \"prompt\": \"until the results heading appears\"}]}",
+  "[]",
+  "[{\"role\": \"heading\", \"name\": \"Results\"}]"
+]
