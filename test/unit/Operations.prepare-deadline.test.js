@@ -4,10 +4,14 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+// A fractional delay: withTimeout arms whole milliseconds, so only the settle
+// helper can ever produce this value.
+const SETTLE_MS = vi.hoisted(() => 150.5);
+
 vi.mock('../../src/ai/provider.js');
 vi.mock('../../src/cache/CacheManager.js');
 vi.mock('../../src/utils/logger.js');
-vi.mock('../../src/utils/constants.js', async (orig) => ({ ...(await orig()), PAGE_LOADING_DELAY_MS: 150 }));
+vi.mock('../../src/utils/constants.js', async (orig) => ({ ...(await orig()), PAGE_LOADING_DELAY_MS: SETTLE_MS }));
 
 import { CacheManager } from '../../src/cache/CacheManager.js';
 import logger from '../../src/utils/logger.js';
@@ -45,7 +49,7 @@ function hugePage(lagMs) {
     } };
 }
 
-describe('preparation total time bound (settle delay 150 ms)', () => {
+describe('preparation total time bound (settle delay 150.5 ms)', () => {
     beforeEach(() => { vi.clearAllMocks(); process.env.IBR_PREPARE_MAX_MS = '600'; });
     afterEach(() => { delete process.env.IBR_PREPARE_MAX_MS; });
 
@@ -67,7 +71,7 @@ describe('preparation total time bound (settle delay 150 ms)', () => {
             let delays = 0;
             const realSetTimeout = global.setTimeout;
             const spy = vi.spyOn(global, 'setTimeout').mockImplementation((fn, d, ...rest) => {
-                if (d === 150) delays++; // the settle delay
+                if (d === SETTLE_MS) delays++; // the settle delay, nothing else arms this value
                 return realSetTimeout(fn, d, ...rest);
             });
             try {
