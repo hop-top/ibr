@@ -74,17 +74,17 @@ describe('registry — ENTRIES', () => {
     expect(lp.localProbe.win32).toEqual([]);
   });
 
-  it('playwright-chromium is bundled chromium-launch without a localProbe', () => {
+  it('playwright-chromium is bundled chromium-launch without a localProbe, installed by playwright-core', () => {
     const e = getEntry('playwright-chromium');
     expect(e).toMatchObject({
       id: 'playwright-chromium',
       kind: 'chromium-launch',
       bundled: true,
       downloadable: false,
+      installer: 'playwright',
       launcher: 'playwright-launch',
     });
     expect(e.localProbe).toBeUndefined();
-    expect(e.installer).toBeUndefined();
   });
 
   it('camoufox is a non-downloadable firefox-launch entry with its own installer', () => {

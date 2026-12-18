@@ -4,6 +4,9 @@
  * Calls resolver.resolveRecord(process.env), applies the implicit-default
  * policy (Camoufox installed or bundled Chromium), and prints the resolution
  * record along with the relevant env vars and the Camoufox install state.
+ * When the choice is Playwright's bundled Chromium, the record also carries
+ * the pinned chromium-headless-shell path, revision, versions and whether it
+ * is installed (read from the bundled playwright-core; nothing is fetched).
  * NEVER launches a browser or downloads.
  *
  * Flags:
@@ -15,6 +18,7 @@
 
 import * as resolver from '../../browser/resolver.js';
 import { describeInstall } from '../../browser/launchers/camoufox-launch.js';
+import { describeBundledChromium } from '../../browser/bundled-chromium.js';
 
 const HELP = [
   'Usage: ibr browser which [--json]',
@@ -34,6 +38,26 @@ const RELEVANT_ENV = [
   'BROWSER_VERSION',
   'BROWSER_DOWNLOAD_URL',
 ];
+
+/** Fill a bundled-Chromium record with the pinned build's details. */
+async function withBundledDetails(record) {
+  if (!record?.bundled) return record;
+  try {
+    const info = await describeBundledChromium();
+    return {
+      ...record,
+      browser: info.browser,
+      executablePath: info.executablePath,
+      revision: info.revision,
+      version: info.browserVersion,
+      playwrightVersion: info.playwrightVersion,
+      browsersPath: info.browsersPath,
+      installed: info.installed,
+    };
+  } catch (err) {
+    return { ...record, error: `cannot describe the bundled Chromium: ${err.message}` };
+  }
+}
 
 function summarizeEnv(env) {
   const out = {};
@@ -55,10 +79,9 @@ export async function run(args = []) {
   }
   const json = args.includes('--json');
 
-  const { record, channelId } = await resolver.applyDefaultPolicy(
-    resolver.resolveRecord(process.env),
-    process.env,
-  );
+  const resolved = await resolver.applyDefaultPolicy(resolver.resolveRecord(process.env), process.env);
+  const channelId = resolved.channelId;
+  const record = await withBundledDetails(resolved.record);
   const envSummary = summarizeEnv(process.env);
   const camoufox = await describeInstall(process.env);
   const camoufoxJson = camoufox.installed
@@ -104,8 +127,12 @@ export async function run(args = []) {
   } else {
     lines.push(`kind: ${record.kind ?? '(none)'}`);
     lines.push(`source: ${record.source ?? '(none)'}`);
+    if (record.browser) lines.push(`browser: ${record.browser}`);
+    if (record.revision != null) lines.push(`revision: ${record.revision}`);
     if (record.version != null) lines.push(`version: ${record.version}`);
     if (record.executablePath) lines.push(`executablePath: ${record.executablePath}`);
+    if (record.installed != null) lines.push(`installed: ${record.installed}`);
+    if (record.error) lines.push(`error: ${record.error}`);
     if (record.wsEndpoint) lines.push(`wsEndpoint: ${record.wsEndpoint}`);
   }
 

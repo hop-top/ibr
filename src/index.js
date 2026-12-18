@@ -656,6 +656,11 @@ function printUsage(stream = process.stdout) {
 
 
 async function run() {
+  // Standalone binary only: Playwright's browser installer forks
+  // process.execPath (this binary) as its download worker.
+  const { serveDownloadWorker } = await import('./browser/bundled-chromium.js');
+  if (await serveDownloadWorker({ sea: _isSea })) return;
+
   const rawArgs = process.argv.slice(2);
 
   // Subcommand: ibr browser <subcmd> — dispatch early, no banner, no AI setup.
