@@ -800,7 +800,7 @@ camoufox fetch              # or: ibr browser pull camoufox
 | `BROWSER_CHANNEL` | Browser | Install |
 |-------------------|---------|---------|
 | `camoufox` | Camoufox (Firefox, fingerprint spoofing) | you: `npm i -g camoufox && camoufox fetch` |
-| `playwright-chromium` | Playwright's bundled Chromium | `npm run browser:install` |
+| `playwright-chromium` | Playwright's bundled Chromium | `ibr browser pull playwright-chromium` (or `npm run browser:install`) |
 | `chromium` | system Chromium | your OS package manager |
 | `chrome` / `msedge` / `brave` / `arc` / `comet` | system browser | the vendor installer |
 | `lightpanda` | Lightpanda | ibr auto-download |
@@ -951,10 +951,57 @@ BROWSER_CHANNEL=brave \
 
 ```
 ibr browser list                     Show registry + cache state (Camoufox: installed version)
-ibr browser pull [channel] [version] Pre-warm browser cache (camoufox: runs camoufox fetch)
+ibr browser pull [channel] [version] Pre-warm browser cache (camoufox: runs camoufox fetch;
+                                     playwright-chromium: pinned headless-shell)
 ibr browser prune [--older-than]     GC old cache entries
 ibr browser which                    Print resolver decision + Camoufox install state
 ```
+
+### Pinned bundled Chromium (`browser pull playwright-chromium`)
+
+`BROWSER_CHANNEL=playwright-chromium` (and the default without Camoufox) runs
+Playwright's `chromium-headless-shell` at the revision the bundled Playwright
+pins. Install exactly that build, and nothing else:
+
+```bash
+ibr browser pull playwright-chromium              # download if missing
+ibr browser pull playwright-chromium --with-deps  # Linux: also apt system packages (needs root/sudo)
+ibr browser which --json                          # .record.executablePath, .record.revision, .record.installed
+```
+
+- Destination: `PLAYWRIGHT_BROWSERS_PATH` if set, else Playwright's default
+  cache (`~/Library/Caches/ms-playwright`, `~/.cache/ms-playwright`,
+  `%LOCALAPPDATA%\ms-playwright`).
+- Only headless-shell: full Chromium (Chrome for Testing) is a signed macOS
+  `.app` that leaves code-sign clones in the temp dir when killed;
+  headless-shell is a plain binary. Other cached builds are never removed.
+- Idempotent: with that revision installed, nothing is done and it exits 0
+  (`browser.pull.skipped`). `--with-deps` still runs the system-package step.
+- `version` may be omitted, `stable`, `latest`, the pinned revision or the
+  pinned Chromium version; anything else exits 2. There is no other version to
+  pull: the pin moves with ibr's Playwright pin.
+- Works from the standalone `dist/ibr` binary too.
+- Download progress goes to stderr. `--json` prints one line on stdout:
+
+```json
+{"event":"browser.pull.complete","channel":"playwright-chromium","source":"playwright","browser":"chromium-headless-shell","version":"151.0.7922.34","revision":"1234","playwrightVersion":"1.62.1","executablePath":"…/chromium_headless_shell-1234/chrome-headless-shell-mac-arm64/chrome-headless-shell","browsersPath":"…/ms-playwright","message":"…"}
+```
+
+  (`"event":"browser.pull.skipped"` when already installed; same fields.) With
+  `--with-deps` on Linux the system package manager writes to stdout too; the
+  JSON result is then the last line.
+
+`browser which --json` on bundled Chromium adds, without launching or
+downloading anything: `browser`, `executablePath` (where the pinned build
+is or will be), `revision`, `version` (Chromium), `playwrightVersion`,
+`browsersPath`, `installed`.
+
+| Exit | `browser pull` |
+|------|----------------|
+| 0 | installed, or already present |
+| 2 | bad arguments: missing channel, unknown flag, channel not pullable, a `playwright-chromium` version other than the pin, `--with-deps` on another channel |
+| 3 | install failed: download, system dependencies, or the bundled installer could not load |
+| 4 | unknown channel |
 
 ---
 

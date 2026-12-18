@@ -12,6 +12,14 @@ npm run browser:install         # install Playwright browser
 ibr version                     # verify install
 ```
 
+Pinned Chromium only (CI; honours `PLAYWRIGHT_BROWSERS_PATH`):
+
+```bash
+ibr browser pull playwright-chromium              # pinned headless-shell; no-op when present
+ibr browser pull playwright-chromium --with-deps  # Linux: + system packages
+ibr browser which --json                          # .record.executablePath / .revision / .installed
+```
+
 Optional Camoufox (default once installed; else Chromium, silently; Node >= 22.15):
 
 ```bash
@@ -537,7 +545,7 @@ OBEY_ROBOTS=true ibr "url: https://example.com ..." || exit 1
 | Prompt rejected (no URL) | Include `url:` field or a bare `https://` in prompt |
 | robots.txt abort | Remove `--obey-robots` or target a different URL |
 | `CONFIG_ERROR`: URL "current" needs a connected browser with an open page | `current` + `BROWSER_REUSE_PAGE=true` only reuse a tab in a browser attached via `BROWSER_CDP_URL`; open the page there (or fix `BROWSER_TAB_INDEX`), or pass a real URL |
-| "No usable Chromium browser found" | Run `npx playwright install chromium`, or set `BROWSER_CHANNEL=chrome` (ibr auto-tries cached + system builds first) |
+| "No usable Chromium browser found" | Run `ibr browser pull playwright-chromium` (or `npx playwright install chromium`), or set `BROWSER_CHANNEL=chrome` (ibr auto-tries cached + system builds first) |
 | "Camoufox is not available" | Only with `BROWSER_CHANNEL=camoufox`: `npm i -g camoufox && camoufox fetch`; package elsewhere → `CAMOUFOX_MODULE_PATH` |
 | `camoufox fetch` fails with 403 | GitHub API rate limit on a shared IP; set `GITHUB_TOKEN` |
 | First Camoufox run slow (8-14 s) | One-time host GPU probe per process; later launches ~0.6 s; daemon mode amortises it; `CAMOUFOX_CANVAS_NOISE=true` skips the probe (~2 s, canvas reads as privacy-hardened) |

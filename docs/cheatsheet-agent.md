@@ -579,7 +579,7 @@ error object and NDJSON events still come through.
 | Per-action timeout | `RUNTIME_ERROR` | Increase `BROWSER_TIMEOUT`; retry with backoff |
 | Global run timeout | `TIMEOUT` | Raise `EXECUTION_TIMEOUT_MS` or trim the workflow |
 | robots.txt blocked | `ROBOTS_DISALLOWED` | Remove `--obey-robots` or change target URL |
-| No usable Chromium | `RUNTIME_ERROR` | Message names the fix: `npx playwright install chromium` or `BROWSER_CHANNEL=chrome`; ibr already tried cached + system builds |
+| No usable Chromium | `RUNTIME_ERROR` | `ibr browser pull playwright-chromium` (message names `npx playwright install chromium`) or `BROWSER_CHANNEL=chrome`; ibr already tried cached + system builds |
 | `BROWSER_CHANNEL=camoufox`, not installed | `BROWSER_NOT_FOUND` | No fallback on an explicit channel. Install (`npm i -g camoufox && camoufox fetch`) or drop the channel to get the default |
 | "wait for me to …" on piped stdin | `WAIT_FOR_HUMAN_NO_TTY` | Rephrase as a timed wait, or set `IBR_WAIT_FOR_HUMAN_ALLOW_PIPED=true` |
 | Piped stdin closed mid-wait | `WAIT_FOR_HUMAN_STDIN_CLOSED` | Feed a line on stdin, or drop the human-wait step |
@@ -613,6 +613,32 @@ snap flags: `--aria` (semantic ARIA YAML), `-i` (interactive only), `-d N`
 (depth, dom mode), `-s <selector>` (scope, dom mode), `-a` (annotated screenshot
 → `/tmp/ibr-dom-annotated.png`). Node keys: `x` index, `n` tag, `t` text,
 `a` attrs, `c` children.
+
+---
+
+## Pinned bundled Chromium
+
+`ibr browser pull playwright-chromium [--json] [--with-deps]` installs Playwright's
+`chromium-headless-shell` at the bundled Playwright's pinned revision, only that
+build, into `PLAYWRIGHT_BROWSERS_PATH` (else Playwright's default cache).
+
+| Exit | Meaning |
+|------|---------|
+| 0 | installed (`browser.pull.complete`) or already present (`browser.pull.skipped`, nothing done) |
+| 2 | bad args: unknown flag, version other than the pin (`stable`/`latest`/revision/Chromium version accepted), `--with-deps` on another channel |
+| 3 | install failed: download, system deps, installer unavailable |
+| 4 | unknown channel |
+
+`--json` stdout = one line (progress on stderr; with `--with-deps` on Linux, apt output may precede it):
+
+```json
+{"event":"browser.pull.complete","channel":"playwright-chromium","source":"playwright","browser":"chromium-headless-shell","version":"<chromium>","revision":"<rev>","playwrightVersion":"<pw>","executablePath":"<path>","browsersPath":"<dir>","message":"..."}
+```
+
+`ibr browser which --json` (bundled Chromium chosen) → `.record` gains
+`browser`, `executablePath`, `revision`, `version`, `playwrightVersion`,
+`browsersPath`, `installed`. No launch, no download. On a lookup failure
+`.record.error` is set and `executablePath` stays `null`.
 
 ---
 
@@ -663,7 +689,8 @@ dependency.
 - Pin an engine: `BROWSER_CHANNEL=camoufox` (missing → `BROWSER_NOT_FOUND`) or
   `BROWSER_CHANNEL=playwright-chromium`
 - Dry run: `ibr browser which --json` → `.channel`, `.record.kind`,
-  `.camoufox.installed`, `.camoufox.version`
+  `.camoufox.installed`, `.camoufox.version`; on bundled Chromium also
+  `.record.executablePath`, `.record.revision`, `.record.installed`
 - First launch per process 8-14 s, later ~0.6 s; daemon start waits up to 30 s
 - `CAMOUFOX_CANVAS_NOISE=true`: first launch ~2 s (no host GPU probe); canvas reads as privacy-hardened, Camoufox warns on stderr. Default false
 - `BROWSER_ARGS` ignored; random window size per launch; fingerprint OS = host OS
