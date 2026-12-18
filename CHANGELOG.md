@@ -9,6 +9,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Added
 
+- **`ibr browser pull playwright-chromium`** installs Playwright's
+  `chromium-headless-shell` at the revision the bundled Playwright pins, and
+  only that build (no full Chromium / Chrome for Testing `.app`), through the
+  bundled installer. Honours `PLAYWRIGHT_BROWSERS_PATH`; `--with-deps` passes
+  through on Linux; idempotent (`browser.pull.skipped`, exit 0); works from the
+  standalone binary. Exit codes 0/2/3/4 documented. Previously exited 2 (not
+  downloadable).
+- **`ibr browser which --json`** reports `executablePath`, `revision`,
+  `version`, `playwrightVersion`, `browsersPath` and `installed` for bundled
+  Chromium, without launching anything (`executablePath` was `null`).
 - **Secret placeholders**: `{{secret:NAME}}` in a task is filled/typed from env var
   `IBR_SECRET_NAME` (only that prefix is readable) locally at the Playwright call; the model, plan/action caches, logs, NDJSON
   stream, observability buffer, extracts, daemon responses and error messages only

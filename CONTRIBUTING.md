@@ -115,6 +115,13 @@ BROWSER_E2E=camoufox npm run test:e2e        # adds test/e2e/camoufox.happy-path
 See [docs/testing-camoufox.md](docs/testing-camoufox.md). Lightpanda has its
 own gate (`BROWSER_E2E=lightpanda`, [docs/testing-lightpanda.md](docs/testing-lightpanda.md)).
 
+The real `ibr browser pull playwright-chromium` download (~95 MB into a temp
+`PLAYWRIGHT_BROWSERS_PATH`) needs the network, so it is opt-in too:
+
+```bash
+IBR_TEST_NETWORK=1 npm run test:integration
+```
+
 ### Known failures
 
 None: the full suite is expected to pass on a clean checkout of `main`. The

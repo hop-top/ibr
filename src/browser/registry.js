@@ -51,12 +51,13 @@ export const ALIASES = {
 //   nativeChannel optional Playwright `channel:` string passthrough
 //   localProbe    { [os.platform()]: string[] } — ordered candidate exec paths
 //                 (omitted when `bundled` is true)
-//   bundled       bool — the build Playwright itself pins and installs
-//                 (`npx playwright install chromium`); no probe, no download
+//   bundled       bool — the build Playwright itself pins and launches
+//                 (chromium-headless-shell); no probe, no ibr download
 //   downloadable  bool (T-0026)
 //   installer     optional id of an external installer that owns fetching the
-//                 browser (e.g. 'camoufox' = the camoufox package's own fetch);
-//                 used instead of ibr's downloader
+//                 browser, used instead of ibr's downloader: 'camoufox' = the
+//                 camoufox package's own fetch; 'playwright' = the bundled
+//                 playwright-core installer (pinned chromium-headless-shell)
 //   launcher      module name under ./launchers/
 //   urlTemplate   (for cloud-server) template for WebSocket URL
 
@@ -93,6 +94,7 @@ export const ENTRIES = {
     kind: 'chromium-launch',
     bundled: true,
     downloadable: false,
+    installer: 'playwright',
     launcher: 'playwright-launch',
   },
 

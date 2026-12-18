@@ -12,8 +12,23 @@ const launcherMock = vi.hoisted(() => ({
   describeInstall: vi.fn(),
 }));
 
+const bundledMock = vi.hoisted(() => ({
+  describeBundledChromium: vi.fn(),
+}));
+
 vi.mock('../../../../src/browser/resolver.js', () => resolverMock);
 vi.mock('../../../../src/browser/launchers/camoufox-launch.js', () => launcherMock);
+vi.mock('../../../../src/browser/bundled-chromium.js', () => bundledMock);
+
+const BUNDLED = {
+  browser: 'chromium-headless-shell',
+  revision: '1234',
+  browserVersion: '151.0.7922.34',
+  playwrightVersion: '1.62.1',
+  executablePath: '/pw/chromium_headless_shell-1234/chrome-headless-shell-mac-arm64/chrome-headless-shell',
+  browsersPath: '/pw',
+  installed: true,
+};
 
 const NOT_INSTALLED = {
   installed: false,
@@ -32,6 +47,7 @@ beforeEach(async () => {
   resolverMock.resolveRecord.mockReset();
   resolverMock.applyDefaultPolicy.mockReset().mockImplementation(async (resolution) => resolution);
   launcherMock.describeInstall.mockReset().mockResolvedValue(NOT_INSTALLED);
+  bundledMock.describeBundledChromium.mockReset().mockResolvedValue(BUNDLED);
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   whichCmd = await import('../../../../src/commands/browser/which.js');
   origEnv = { ...process.env };
@@ -239,6 +255,68 @@ describe('browser which', () => {
       version: null,
       executablePath: null,
       reason: 'The camoufox package is not installed or not resolvable.',
+    });
+  });
+
+  describe('bundled Chromium', () => {
+    const bundledRecord = {
+      kind: 'chromium-launch', source: 'probe', version: null, channel: null, executablePath: null, bundled: true,
+    };
+
+    it('--json reports the pinned build path, revision and install state', async () => {
+      resolverMock.resolveRecord.mockReturnValue({ record: bundledRecord, channelId: 'playwright-chromium' });
+      const code = await whichCmd.run(['--json']);
+      expect(code).toBe(0);
+      const parsed = JSON.parse(stdoutSpy.mock.calls.map((c) => c[0]).join(''));
+      expect(parsed.record).toMatchObject({
+        kind: 'chromium-launch',
+        bundled: true,
+        browser: 'chromium-headless-shell',
+        executablePath: BUNDLED.executablePath,
+        revision: '1234',
+        version: '151.0.7922.34',
+        playwrightVersion: '1.62.1',
+        browsersPath: '/pw',
+        installed: true,
+      });
+    });
+
+    it('reports the path even when the build is not installed yet', async () => {
+      bundledMock.describeBundledChromium.mockResolvedValue({ ...BUNDLED, installed: false });
+      resolverMock.resolveRecord.mockReturnValue({ record: bundledRecord, channelId: 'playwright-chromium' });
+      await whichCmd.run(['--json']);
+      const parsed = JSON.parse(stdoutSpy.mock.calls.map((c) => c[0]).join(''));
+      expect(parsed.record.executablePath).toBe(BUNDLED.executablePath);
+      expect(parsed.record.installed).toBe(false);
+    });
+
+    it('text output carries path, revision and install state', async () => {
+      resolverMock.resolveRecord.mockReturnValue({ record: bundledRecord, channelId: 'playwright-chromium' });
+      await whichCmd.run([]);
+      const out = stdoutSpy.mock.calls.map((c) => c[0]).join('');
+      expect(out).toContain(`executablePath: ${BUNDLED.executablePath}`);
+      expect(out).toContain('revision: 1234');
+      expect(out).toContain('version: 151.0.7922.34');
+      expect(out).toContain('installed: true');
+    });
+
+    it('does not look up the bundled build for other browsers', async () => {
+      resolverMock.resolveRecord.mockReturnValue({
+        record: { kind: 'firefox-launch', source: 'default', version: null, executablePath: null, channel: 'camoufox' },
+        channelId: 'camoufox',
+      });
+      await whichCmd.run(['--json']);
+      expect(bundledMock.describeBundledChromium).not.toHaveBeenCalled();
+    });
+
+    it('still answers when the bundled build cannot be described', async () => {
+      bundledMock.describeBundledChromium.mockRejectedValue(new Error('no registry'));
+      resolverMock.resolveRecord.mockReturnValue({ record: bundledRecord, channelId: 'playwright-chromium' });
+      const code = await whichCmd.run(['--json']);
+      expect(code).toBe(0);
+      const parsed = JSON.parse(stdoutSpy.mock.calls.map((c) => c[0]).join(''));
+      expect(parsed.record.executablePath).toBeNull();
+      expect(parsed.record.error).toContain('no registry');
     });
   });
 });
