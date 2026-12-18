@@ -6,16 +6,17 @@
  * on the bytes that actually left the process.
  */
 
-import { readFileSync, statSync, existsSync, unlinkSync, openSync, readSync, closeSync } from 'fs';
-import { fileURLToPath } from 'url';
-import { resolve as resolvePath, dirname } from 'path';
+import { readFileSync, statSync, existsSync, unlinkSync, openSync, readSync, closeSync, mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startFakeAIServerE2E } from '../helpers/fakeAIServerE2E.js';
 import { startStaticServer } from '../helpers/staticServer.js';
 import { startDaemon, stopDaemon } from '../helpers/daemon.js';
 
-const CWD = resolvePath(dirname(fileURLToPath(import.meta.url)), '../..');
-const COMBINED_LOG = resolvePath(CWD, 'logs', 'combined.log');
+// File logs are opt-in (IBR_LOG_DIR); the daemon writes them to a throwaway dir.
+const LOG_DIR = mkdtempSync(join(tmpdir(), 'ibr-e2e-daemon-logs-'));
+const COMBINED_LOG = join(LOG_DIR, 'combined.log');
 const SECRET = 'Daem0n-s3cret/never&leaks';
 
 const stateFile = `/tmp/ibr-e2e-daemon-secrets-${Date.now()}-${Math.random().toString(36).slice(2)}.json`;
@@ -78,6 +79,7 @@ describe('daemon: secret placeholders + head metadata', () => {
       BROWSER_CHANNEL: 'playwright-chromium',
       // the daemon must never read secrets from its own environment, even IBR_SECRET_*
       IBR_SECRET_SITE_PASSWORD: 'daemon-env-value-must-not-be-used',
+      IBR_LOG_DIR: LOG_DIR,
     });
   }, 40000);
 
@@ -86,6 +88,7 @@ describe('daemon: secret placeholders + head metadata', () => {
     if (existsSync(stateFile)) unlinkSync(stateFile);
     await ai?.close();
     await web?.close();
+    rmSync(LOG_DIR, { recursive: true, force: true });
   });
 
   it('daemon ignores its own environment: no secrets map means SECRET_MISSING', async () => {

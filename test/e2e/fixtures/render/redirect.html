@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html>
+<head><title>render: script redirect</title></head>
+<body>
+<p>redirecting</p>
+<script>
+  window.addEventListener('load', () => {
+    setTimeout(() => { location.href = 'async.html'; }, 200);
+  });
+</script>
+</body>
+</html>

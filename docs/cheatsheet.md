@@ -275,6 +275,42 @@ ibr snap https://example.com -a           # annotated screenshot → /tmp/ibr-do
 
 ---
 
+## Plain Renderer (`ibr render`)
+
+Rendered DOM after JavaScript, as HTML. No AI, no simplifier; stdout is only the payload.
+
+```bash
+ibr render https://example.com                      # whole document → stdout
+ibr render https://example.com --wait-for '#list'   # wait until #list is attached (survives redirects)
+ibr render https://example.com -s 'main'            # outerHTML of the first match only
+ibr render https://example.com -o page.html         # to a file (parents created), stdout empty
+ibr render file:///tmp/r.html --settle-ms 0         # local file, skip the network-idle wait
+ibr render https://example.com --timeout 10000 --json   # one deadline; JSON error on stderr
+```
+
+| Flag | Meaning |
+|------|---------|
+| `-o, --output <path>` | write to file instead of stdout |
+| `-s, --selector <css>` | first match's outerHTML; no match → exit 5 |
+| `--wait-for <css>` | wait until attached |
+| `--timeout <ms>` | deadline for the whole run (default 30000) |
+| `--settle-ms <n>` | network-idle cap after load / wait (default 3000, `0` = skip) |
+| `--json` | error as `{"error":{...}}` on stderr |
+
+| Exit | Meaning |
+|------|---------|
+| 0 | ok |
+| 1 | internal error (incl. unwritable `-o`) |
+| 2 | usage error |
+| 3 | browser could not start |
+| 4 | navigation failed (DNS, refused, unsafe port, missing file, HTTP ≥ 400) |
+| 5 | not ready: `--wait-for` timeout, `-s` no match, `--timeout` passed |
+| 130 / 143 | SIGINT / SIGTERM — browser closed first |
+
+Default browser: bundled headless shell (not a signed app). Every exit closes it via `browser.close()`; nothing left running or in `$TMPDIR`.
+
+---
+
 ## Tool Runner (`ibr tool`)
 
 Run pre-packaged YAML-defined workflows.
@@ -371,6 +407,9 @@ ibr upgrade --quiet          # suppress output
 ibr upgrade preamble         # emit agent skill preamble fragment
 ```
 
+Startup update check (stderr notice) runs only on an interactive terminal: skipped with
+`IBR_NO_UPDATE_CHECK=1`, `CI` set, or stdout not a TTY. `ibr render` never checks.
+
 ---
 
 ## Key Environment Variables
@@ -402,8 +441,10 @@ ibr upgrade preamble         # emit agent skill preamble fragment
 | `VISUAL_AI_MODEL` | _(AI_MODEL)_ | Vision model for visual mode only (overrides AI_MODEL when vision-based) |
 | `VISUAL_MAX_ESCALATIONS` | `3` | Auto-escalation cap (explicit --mode visual ignores) |
 | `VISUAL_GRID` | `8x8` | Grid fallback dimensions (RxC format) |
+| `IBR_LOG_DIR` | _(unset)_ | Write JSON file logs here; unset = no log files (never `logs/` in the cwd) |
+| `IBR_NO_UPDATE_CHECK` | _(unset)_ | `1` = skip the startup update check (also skipped on CI / non-TTY stdout) |
 
-Console logs (info/debug, colorized) go to **stdout**; progress + structured
+Console logs (info/debug, colorized) go to **stdout** (`ibr render`: stderr); progress + structured
 events go to **stderr**. Verbosity is `debug` unless `NODE_ENV=production` (then
 `info`). See `.env.example` for the full ~40-var list.
 

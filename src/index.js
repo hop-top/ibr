@@ -12,7 +12,7 @@ import { wsmAdapter } from './services/WsmAdapter.js';
 import { infraManager } from './browser/resolvers/InfraManager.js';
 import { CliError, ensureCliError, serializeCliError } from './utils/cliErrors.js';
 import { readPromptFromStdin } from './utils/stdinPrompt.js';
-import { fatalExit } from './utils/fatalExit.js';
+import { fatalExit, flushStream } from './utils/fatalExit.js';
 import { createUpgrader } from './utils/upgrader.js';
 import { resolveBrowser } from './browser/index.js';
 import { createLaunchGuard, parseLaunchTimeoutMs, playwrightLaunchTimeout, LAUNCH_TIMEOUT_CODE } from './browser/launchTimeout.js';
@@ -542,6 +542,7 @@ function printUsage(stream = process.stdout) {
     '  ibr [--cookies <browser>[:<domain,...>]] [--mode aria|dom|auto|visual] [--annotate] "<user_prompt>"',
     '  ibr [--daemon] "<user_prompt>"  - use persistent daemon (faster warm invocations)',
     '  ibr snap <url> [flags]          - inspect DOM at URL',
+    '  ibr render <url> [flags]        - write the rendered DOM (no AI); see ibr render --help',
     '  ibr tool <name> [--param k=v]   - run a YAML-defined tool',
     '  ibr tool --list                 - list available tools',
     '  ibr upgrade [--auto] [--quiet]  - check for and install updates',
@@ -671,6 +672,16 @@ async function run() {
       emitStructuredError(cliError);
       process.exit(1);
     }
+  }
+  // Subcommand: ibr render <url> — plain renderer. Dispatched before the
+  // banner and the update check: stdout carries only the payload, and the
+  // only network request is the target. Logs go to stderr.
+  if (rawArgs[0] === 'render') {
+    routeLogsToStderr();
+    const { renderCommand } = await import('./commands/render.js');
+    const code = await renderCommand(rawArgs.slice(1));
+    await Promise.all([flushStream(process.stdout), flushStream(process.stderr)]);
+    process.exit(code);
   }
   // Short-circuit info subcommands before any logger output.
   if (rawArgs.includes('--help') || rawArgs.includes('-h') || rawArgs[0] === 'help') {

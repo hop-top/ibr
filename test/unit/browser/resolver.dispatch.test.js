@@ -117,6 +117,18 @@ describe('dispatch — chromium-launch', () => {
 });
 
 // ── firefox-launch (camoufox) ────────────────────────────────────────────────
+describe('dispatch — chromium-launch signal handling', () => {
+  it('passes handleSIGINT/SIGTERM/SIGHUP to launch() (caller owns shutdown)', async () => {
+    await resolve(
+      { BROWSER_EXECUTABLE_PATH: '/opt/brave' },
+      { headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false },
+    );
+    expect(launchMock.mock.calls[0][0].launchOptions).toMatchObject({
+      headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+    });
+  });
+});
+
 describe('dispatch — firefox-launch', () => {
   it('BROWSER_CHANNEL=camoufox launches via camoufox-launch, ownership=launch, kind=firefox-launch', async () => {
     const env = { BROWSER_CHANNEL: 'camoufox' };

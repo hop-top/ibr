@@ -36,7 +36,7 @@ describe('createUpgrader with @hop/upgrade installed', () => {
     vi.stubGlobal('fetch', fetchMock);
     const up = createUpgrader({ binary: 'ibr', githubRepo: 'hop-top/ibr' });
 
-    await expect(up.notifyIfAvailable('1.0.0')).resolves.toBe('notified');
+    await expect(up.notifyIfAvailable('1.0.0', { env: {}, isTTY: true })).resolves.toBe('notified');
 
     expect(externalCreateUpgrader).toHaveBeenCalledWith({ binary: 'ibr', githubRepo: 'hop-top/ibr' });
     expect(nativeUpgrader.notifyIfAvailable).toHaveBeenCalledWith('1.0.0');

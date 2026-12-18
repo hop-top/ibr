@@ -16,6 +16,9 @@ import {
   resetUpgradeTestState,
 } from '../../src/utils/upgrader.js';
 
+// The check runs only on an interactive terminal with no opt-out.
+const ON_TTY = { env: {}, isTTY: true };
+
 const RELEASE_URL = 'https://raw.githubusercontent.com/hop-top/ibr/main/upgrade.json';
 
 function releaseResponse(payload, { ok = true, status = 200 } = {}) {
@@ -139,7 +142,7 @@ describe('createUpgrader().notifyIfAvailable', () => {
     vi.stubGlobal('fetch', fetchMock);
     const up = createUpgrader({ binary: 'ibr', githubRepo: 'hop-top/ibr' });
 
-    await up.notifyIfAvailable('1.0.0');
+    await up.notifyIfAvailable('1.0.0', ON_TTY);
 
     expect(fetchMock.mock.calls[0][0]).toBe(RELEASE_URL);
     expect(written(stderr)).toBe(
@@ -149,7 +152,7 @@ describe('createUpgrader().notifyIfAvailable', () => {
 
   it('stays silent when up to date', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(releaseResponse({ version: '1.0.0' })));
-    await createUpgrader({ binary: 'ibr', githubRepo: 'hop-top/ibr' }).notifyIfAvailable('1.0.0');
+    await createUpgrader({ binary: 'ibr', githubRepo: 'hop-top/ibr' }).notifyIfAvailable('1.0.0', ON_TTY);
     expect(stderr).not.toHaveBeenCalled();
   });
 
@@ -159,7 +162,7 @@ describe('createUpgrader().notifyIfAvailable', () => {
     const up = createUpgrader({ binary: 'ibr', githubRepo: 'hop-top/ibr' });
     up.snooze(60_000);
 
-    await up.notifyIfAvailable('1.0.0');
+    await up.notifyIfAvailable('1.0.0', ON_TTY);
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(stderr).not.toHaveBeenCalled();
@@ -168,7 +171,7 @@ describe('createUpgrader().notifyIfAvailable', () => {
   it('swallows fetch failures so startup never blocks', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     await expect(
-      createUpgrader({ binary: 'ibr', githubRepo: 'hop-top/ibr' }).notifyIfAvailable('1.0.0')
+      createUpgrader({ binary: 'ibr', githubRepo: 'hop-top/ibr' }).notifyIfAvailable('1.0.0', ON_TTY)
     ).resolves.toBeUndefined();
     expect(stderr).not.toHaveBeenCalled();
   });

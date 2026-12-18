@@ -48,7 +48,7 @@ const fileFormat = winston.format.combine(
 // module-load failure (e.g. a missing node_modules beside the SEA binary)
 // used to end as a silent exit with no terminal output. This listener runs
 // first (prependListener) and writes synchronously to stderr, with a hint for
-// dependency-load errors; winston still logs to file and performs the exit.
+// dependency-load errors; the exit follows (see onFatal below).
 const DEP_LOAD_ERROR = /Cannot find module|MODULE_NOT_FOUND|ERR_DLOPEN_FAILED|NODE_MODULE_VERSION/;
 
 export function formatFatal(kind, err) {
@@ -68,14 +68,25 @@ function writeFatal(kind, err) {
     // stderr unusable; nothing more to do.
   }
 }
-process.prependListener('uncaughtException', (err) => writeFatal('uncaughtException', err));
-process.prependListener('unhandledRejection', (err) => writeFatal('unhandledRejection', err));
 
-// Create logs directory before File transports open their streams
-const logsDir = path.join(process.cwd(), 'logs');
-if (!existsSync(logsDir)) {
-  mkdirSync(logsDir, { recursive: true });
+// File logs are opt-in: written only under IBR_LOG_DIR, never into the
+// working directory. Without it the console transport is the only sink.
+const logDir = process.env.IBR_LOG_DIR ? path.resolve(process.env.IBR_LOG_DIR) : null;
+if (logDir && !existsSync(logDir)) {
+  mkdirSync(logDir, { recursive: true });
 }
+const logFile = (name) => path.join(logDir, name);
+
+// With file logs, winston's exception/rejection handlers log and exit 1.
+// Without them nothing else would end the process, so exit here.
+function onFatal(kind) {
+  return (err) => {
+    writeFatal(kind, err);
+    if (!logDir) process.exit(1);
+  };
+}
+process.prependListener('uncaughtException', onFatal('uncaughtException'));
+process.prependListener('unhandledRejection', onFatal('unhandledRejection'));
 
 // Create logger instance
 // Scrub secret values (see utils/secrets.js) from every record before any
@@ -102,32 +113,18 @@ const logger = winston.createLogger({
   ),
   defaultMeta: { service: 'ibr' },
   transports: [
-    // Console transport
     new winston.transports.Console({
       format: consoleFormat,
     }),
-    // File transport for errors
-    new winston.transports.File({
-      filename: path.join(process.cwd(), 'logs/error.log'),
-      level: 'error',
-      format: fileFormat,
-    }),
-    // File transport for all logs
-    new winston.transports.File({
-      filename: path.join(process.cwd(), 'logs/combined.log'),
-      format: fileFormat,
-    }),
+    ...(logDir ? [
+      new winston.transports.File({ filename: logFile('error.log'), level: 'error', format: fileFormat }),
+      new winston.transports.File({ filename: logFile('combined.log'), format: fileFormat }),
+    ] : []),
   ],
-  exceptionHandlers: [
-    new winston.transports.File({
-      filename: path.join(process.cwd(), 'logs/exceptions.log'),
-    }),
-  ],
-  rejectionHandlers: [
-    new winston.transports.File({
-      filename: path.join(process.cwd(), 'logs/rejections.log'),
-    }),
-  ],
+  ...(logDir ? {
+    exceptionHandlers: [new winston.transports.File({ filename: logFile('exceptions.log') })],
+    rejectionHandlers: [new winston.transports.File({ filename: logFile('rejections.log') })],
+  } : {}),
 });
 
 export default logger;
