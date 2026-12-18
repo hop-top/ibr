@@ -56,6 +56,9 @@ you need to parse the result programmatically.
 Every failure path exits `1`; discriminate the failure *type* via the
 `error.code` field in the stderr JSON object.
 
+Exception: **`ibr render`** has its own exit-code table (0/1/2/3/4/5/130/143);
+see [Plain Renderer](#plain-renderer-ibr-render).
+
 A browser launch/acquire failure is guaranteed to write a non-empty structured
 error to stderr and exit non-zero **before** the process ends — it can no longer
 be a silent 0-byte exit on a piped/backpressured stream.
@@ -560,6 +563,8 @@ routed through it. Use stateless invocation for those.
 | `VISUAL_AI_MODEL=<model>` | Use stronger vision model for `--mode visual` or auto-escalation; text remains on `AI_MODEL` |
 | `VISUAL_MAX_ESCALATIONS=3` | Limit auto-escalation to visual per run (explicit `--mode visual` ignores) |
 | `VISUAL_GRID=8x8` | Grid fallback dimensions (RxC) when no interactive elements detected |
+| `IBR_NO_UPDATE_CHECK=1` | No startup update check (a GitHub request). Also skipped when `CI` is set or stdout is not a TTY, so a subprocess normally never makes it |
+| `IBR_LOG_DIR=<dir>` | JSON file logs under `<dir>`. Unset: no log files; ibr never creates `logs/` in the cwd |
 
 Use `--quiet` to drop progress lines from stderr in a subprocess; the structured
 error object and NDJSON events still come through.
@@ -586,6 +591,52 @@ error object and NDJSON events still come through.
 | `scroll` (or other non-actionable type) reached the explicit `--mode visual` path | `UNSUPPORTED_VISUAL_ACTION` (+ `step`/`action`) | Always an error, never a silent skip — the run aborts at that instruction. Do **not** retry as-is; it is refused by design, never substituted. Re-run that instruction under `--mode auto`/`aria`/`dom` (a page-level scroll needs no element), or restate it as a `click`/`fill`/`type`/`press` on a real target |
 | `fill`/`type`/`press` on a grid cell with no value | `MISSING_ACTION_VALUE` (+ `step`/`action`) | Put the literal text or key in the instruction (`type 'hello' into the canvas field`); a grid cell has no element to infer a value from |
 | Run exits 0 but a step clearly did not do what was asked | no error code — check `visual.escalation_failed` / `visualEscalationFailures` | An auto-escalation error was absorbed and healing carried the run. The event's `phase`/`code`/`target` name the real fault; a `resolution` phase points at the vision provider, an `execution` phase at the page |
+
+---
+
+## Plain Renderer (`ibr render`)
+
+Rendered DOM after JavaScript (`page.content()`), attributes kept. No AI, no API
+key, no simplifier, no update check. The parse-friendly way to get HTML.
+
+```
+ibr render <url> [-o <path>] [-s <css>] [--wait-for <css>] [--timeout <ms>] [--settle-ms <n>] [--json]
+```
+
+| Stream | Carries |
+|--------|---------|
+| **stdout** | The payload only: the document (or the `-s` match), byte for byte, no trailing newline. Empty with `-o` |
+| **stderr** | Logs, `{"event":"browser.resolved",...}`, and on failure one plain line (`ibr render: …`) or, with `--json`, `{"error":{"code","message"}}` as the last line |
+
+Run order: launch → `goto` (wait for `load`) → `--wait-for` (state `attached`,
+survives navigations) → network-idle settle (`--settle-ms`, default 3000) →
+write. `--timeout` (default 30000) is one deadline over all of it.
+
+| Exit | `error.code` | When | Agent action |
+|------|--------------|------|--------------|
+| `0` | — | payload written | parse stdout / the `-o` file |
+| `1` | `RUNTIME_ERROR` | internal error, unwritable `-o` | report; do not retry blindly |
+| `2` | `USAGE` | bad/unknown flag, missing URL, non http/https/file scheme, invalid selector | fix the invocation |
+| `3` | `BROWSER_LAUNCH_FAILED` / `BROWSER_NOT_FOUND` / `BROWSER_LAUNCH_TIMEOUT` | browser could not start | install the browser (`npx playwright install --only-shell chromium`) or retry once (cold start) |
+| `4` | `NAVIGATION_FAILED` | DNS, refused, unsafe port, missing file, HTTP status ≥ 400 (nothing written) | check the target; never a config error |
+| `5` | `WAIT_TIMEOUT` | `--wait-for` not attached in time; the document as it stood **is** written | inspect the written DOM; raise `--timeout` or fix the selector |
+| `5` | `SELECTOR_NOT_FOUND` | `-s` matched nothing (nothing written) | add `--wait-for` with the same selector |
+| `5` | `TIMEOUT` | `--timeout` passed (launch / navigation / settle) | raise `--timeout` |
+| `130` / `143` | `INTERRUPTED` | SIGINT / SIGTERM; browser closed before exit | — |
+
+Shutdown guarantee: every exit closes the browser via `browser.close()`
+(Playwright's own signal handlers are off), so no browser process and no
+temp profile are left. Default browser is the bundled headless shell (never a
+signed macOS app); an explicit signed Chrome-family app on macOS logs a warning.
+
+```bash
+html=$(ibr render "$url" --wait-for '#app[data-ready]' --timeout 15000 --json 2>err.log)
+case $? in
+  0) printf '%s' "$html" > page.html ;;
+  4) echo "unreachable: $(tail -1 err.log | jq -r .error.message)" ;;
+  5) echo "not ready in time" ;;
+esac
+```
 
 ---
 

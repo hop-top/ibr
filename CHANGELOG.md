@@ -9,6 +9,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Added
 
+- **`ibr render <url>`**: plain renderer. Writes the rendered DOM
+  (`page.content()`, attributes kept; no AI, no simplifier) to stdout, or to a
+  file with `-o`. `-s <css>` writes the first match's `outerHTML`;
+  `--wait-for <css>` waits until attached (survives navigations);
+  `--timeout <ms>` bounds the whole run; `--settle-ms <n>` per call; `--json`
+  for the `{"error":{...}}` envelope on stderr. `http`, `https` and `file`
+  targets. stdout carries only the payload; logs go to stderr. Own exit codes:
+  0 ok, 1 internal, 2 usage, 3 browser could not start, 4 navigation failed
+  (HTTP status >= 400 included), 5 not ready (`WAIT_TIMEOUT`,
+  `SELECTOR_NOT_FOUND`, `TIMEOUT`), 130/143 on SIGINT/SIGTERM. Every exit path
+  closes the browser through `browser.close()` (Playwright's signal handlers
+  off); default browser is the bundled headless shell; macOS warning for a
+  signed Chrome-family app.
+- **`IBR_NO_UPDATE_CHECK=1`** skips the startup update check. It is also
+  skipped when `CI` is set or stdout is not a terminal.
+- **`IBR_LOG_DIR`**: directory for JSON file logs.
+
 - **Secret placeholders**: `{{secret:NAME}}` in a task is filled/typed from env var
   `IBR_SECRET_NAME` (only that prefix is readable) locally at the Playwright call; the model, plan/action caches, logs, NDJSON
   stream, observability buffer, extracts, daemon responses and error messages only
@@ -116,6 +133,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) / [Conventional
 
 ### Changed
 
+- **No `logs/` in the working directory**: file logs are written only when
+  `IBR_LOG_DIR` is set. Without it, uncaught errors still reach stderr and exit 1.
 - **Default browser**: with no browser configured, ibr runs Camoufox when it is
   installed and Playwright's bundled Chromium otherwise, silently.
   `browser.resolved` carries `"channel":"camoufox"` on the Camoufox default path.

@@ -764,6 +764,94 @@ ibr snap https://example.com -i -a > dom.json
 
 ---
 
+## Plain Renderer (`ibr render`)
+
+Load a page in a headless browser and write the rendered DOM: the document as
+the browser serialises it after scripts ran (`page.content()`), attributes
+included. No AI step, no API key, no DOM simplifier. Built for scripts and
+tests that need "the HTML after JavaScript" and a contract they can rely on.
+
+```
+ibr render <url> [flags]
+```
+
+`<url>` is `http://`, `https://` or `file://`. render makes no network request
+other than loading the target (no update check); what the page itself loads is
+up to the page and the network you give it.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `-o, --output <path>` | Write the payload to `<path>` (parent dirs created) instead of stdout |
+| `-s, --selector <css>` | Write the `outerHTML` of the first matching element instead of the whole document. No match: nothing is written, exit `5` (`SELECTOR_NOT_FOUND`) |
+| `--wait-for <css>` | Wait until an element matching `<css>` is attached to the DOM. Keeps waiting across navigations (script redirects, sign-in chains) |
+| `--timeout <ms>` | One deadline for the whole run: launch, navigation, wait, output. Default `30000` |
+| `--settle-ms <n>` | Cap on the network-idle wait after `load` (and after `--wait-for`). Default `BROWSER_SETTLE_MS` (3000); `0` skips it |
+| `--json` | On failure, write `{"error":{"code":"…","message":"…"}}` as the last stderr line instead of a plain message |
+| `-h, --help` | Show render usage |
+
+Order of a run: launch → navigate (wait for `load`) → `--wait-for` → settle → write.
+
+### Output contract
+
+- **stdout carries only the payload**: the document (or the `-s` match), byte
+  for byte, no trailing newline, no header. With `-o` stdout stays empty.
+- **Logs go to stderr**, along with the `browser.resolved` event and the error.
+- **No files** are written besides `-o`: no `logs/` directory (see `IBR_LOG_DIR`).
+- An HTTP status of 400 or more on the top-level document is a navigation
+  failure: nothing is written.
+- On a `--wait-for` timeout the document as it stood is still written (the
+  `-s` match if there is one), so the caller can see what rendered instead.
+
+### Exit codes
+
+| Code | `error.code` | Meaning |
+|------|--------------|---------|
+| `0` | — | Payload written |
+| `1` | `RUNTIME_ERROR` | Internal error, including an unwritable `-o` path |
+| `2` | `USAGE` | Bad or unknown flag, missing URL, scheme other than http/https/file, invalid CSS selector |
+| `3` | `BROWSER_LAUNCH_FAILED`, `BROWSER_NOT_FOUND`, `BROWSER_LAUNCH_TIMEOUT` | The browser could not be started |
+| `4` | `NAVIGATION_FAILED` | DNS failure, connection refused, unsafe port, missing `file://`, HTTP status ≥ 400 |
+| `5` | `WAIT_TIMEOUT`, `SELECTOR_NOT_FOUND`, `TIMEOUT` | Content not ready: `--wait-for` timed out, `-s` matched nothing, or `--timeout` passed |
+| `130` | `INTERRUPTED` | SIGINT; the browser was closed first |
+| `143` | `INTERRUPTED` | SIGTERM; the browser was closed first |
+
+A navigation failure is never reported as a configuration error.
+
+### Clean shutdown
+
+On every exit path (success, failure, `--timeout`, SIGTERM, SIGINT) render
+closes the browser through Playwright (`browser.close()`), waits for it to
+exit, and lets Playwright remove its temporary profile. Playwright's own
+signal handlers are turned off for render, so nothing kills the browser
+before that close. Nothing is left running and nothing is left in `$TMPDIR`.
+
+With no browser configured, render uses Playwright's bundled headless shell
+(`BROWSER_CHANNEL=playwright-chromium`), a plain binary, not a signed macOS
+app, so it leaves no code-sign clone behind. An explicit `BROWSER_CHANNEL` /
+`BROWSER_EXECUTABLE_PATH` is respected; on macOS render logs a warning when it
+is a signed Chrome-family app.
+
+### Examples
+
+```bash
+# Rendered DOM of a page whose content arrives after load
+ibr render https://example.com/app --wait-for '#results' > page.html
+
+# One element only, written to a file
+ibr render https://example.com -s 'main' -o out/main.html
+
+# A local file, no settle wait
+ibr render file:///tmp/report.html --settle-ms 0
+
+# Tight deadline, machine-readable failure
+ibr render http://127.0.0.1:4000/ --wait-for 'body[data-ready]' --timeout 10000 --json
+echo $?   # 0 ok, 4 navigation failed, 5 not ready in time, ...
+```
+
+---
+
 ## Camoufox — default when installed
 
 [Camoufox](https://github.com/daijro/camoufox): patched Firefox with
@@ -1440,6 +1528,8 @@ Now you can watch exactly what the script is doing and see where it fails.
 ### Observability
 | Variable | Values | Default | Purpose |
 |----------|--------|---------|---------|
+| `IBR_LOG_DIR` | path | _(unset)_ | Write JSON file logs (`combined.log`, `error.log`, `exceptions.log`, `rejections.log`) under this directory. Unset: no log files; ibr never creates `logs/` in the working directory |
+| `IBR_NO_UPDATE_CHECK` | 1/true/yes | _(unset)_ | Skip the startup update check (a request to GitHub). The check is also skipped when `CI` is set or stdout is not a terminal; `ibr render` never runs it |
 | `NDJSON_STREAM` | true/false | false | Stream browser events as NDJSON to stdout |
 | `ANNOTATED_SCREENSHOTS_ON_FAILURE` | true/false | false | Auto-capture annotated PNG on action failure |
 
@@ -1872,6 +1962,11 @@ ibr upgrade --auto           # non-interactive install
 ibr upgrade --quiet          # suppress output (use exit code only)
 ibr upgrade preamble         # emit agent skill preamble fragment (for AI agent configs)
 ```
+
+On start, ibr checks GitHub for a newer release and prints a one-line notice
+on stderr. The check runs only on an interactive terminal: it is skipped when
+`IBR_NO_UPDATE_CHECK=1`, when `CI` is set, or when stdout is not a terminal
+(piped, captured by a script or an agent). `ibr render` never runs it.
 
 ---
 
