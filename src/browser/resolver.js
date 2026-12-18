@@ -303,6 +303,9 @@ const LAUNCH_ONLY_KEYS = new Set([
   'executablePath',
   'channel',
   'args',
+  'handleSIGINT',
+  'handleSIGTERM',
+  'handleSIGHUP',
 ]);
 const INTERNAL_OVERRIDE_KEYS = new Set(['BROWSER_CHANNEL']);
 function splitOverrides(overrides = {}) {

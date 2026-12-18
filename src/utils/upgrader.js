@@ -157,6 +157,26 @@ function getDefaultReleaseUrl(githubRepo) {
   return `https://raw.githubusercontent.com/${githubRepo}/main/upgrade.json`;
 }
 
+const TRUTHY = /^(1|true|yes|on)$/i;
+
+/**
+ * The startup update check is a network request; run it only for an
+ * interactive human. `<BINARY>_NO_UPDATE_CHECK=1` opts out, and so does a
+ * CI environment or a stdout that is not a terminal (an agent, a script or
+ * CI cannot act on the notice).
+ *
+ * @param {string} binary
+ * @param {NodeJS.ProcessEnv} env
+ * @param {boolean|undefined} isTTY  stdout is a terminal
+ * @returns {boolean}
+ */
+export function updateCheckDisabled(binary, env, isTTY) {
+  const optOut = env[`${binary.toUpperCase()}_NO_UPDATE_CHECK`];
+  if (optOut && TRUTHY.test(optOut.trim())) return true;
+  if (env.CI && !/^(0|false)$/i.test(env.CI.trim())) return true;
+  return isTTY !== true;
+}
+
 export function createUpgrader({ binary, githubRepo }) {
   const releaseUrl = getDefaultReleaseUrl(githubRepo);
 
@@ -171,7 +191,10 @@ export function createUpgrader({ binary, githubRepo }) {
     writeState(binary, state);
   }
 
-  async function notifyIfAvailable(currentVersion) {
+  async function notifyIfAvailable(currentVersion, { env = process.env, isTTY = process.stdout.isTTY } = {}) {
+    if (updateCheckDisabled(binary, env, isTTY)) {
+      return;
+    }
     if (isSnoozed()) {
       return;
     }

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head><title>render: content after load</title></head>
+<body data-state="loading">
+<main id="main"><p id="out">pending</p></main>
+<script>
+  // Content arrives after the load event, through fetch.
+  window.addEventListener('load', () => {
+    setTimeout(() => {
+      fetch('data.json')
+        .then((r) => r.json())
+        .then((d) => {
+          document.getElementById('out').textContent = d.message;
+          const done = document.createElement('section');
+          done.id = 'done';
+          done.setAttribute('data-kind', 'late');
+          done.textContent = 'ready';
+          document.getElementById('main').appendChild(done);
+          document.body.dataset.state = 'done';
+        });
+    }, 300);
+  });
+</script>
+</body>
+</html>
