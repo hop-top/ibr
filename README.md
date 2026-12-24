@@ -548,7 +548,7 @@ ibr "url: https://example.com\ninstructions:\n  - extract title"
 ibr --daemon "url: https://example.com\ninstructions:\n  - extract title"
 
 # Start the server manually (optional — auto-started on first call)
-npm run server
+pnpm run server
 ```
 
 ### How It Works
@@ -1826,13 +1826,13 @@ Scores E2E extraction results against fixture ground-truth using an LLM judge (0
 
 ```bash
 # Run after E2E tests have written results to test/results/e2e/
-npm run judge:e2e
+pnpm run judge:e2e
 
 # Options
-npm run judge:e2e -- --threshold 8          # fail if mean < 8 (default 7)
-npm run judge:e2e -- --validate             # 3-run variance check
-npm run judge:e2e -- --run-id my-run        # label the report
-npm run judge:e2e -- --output-dir /tmp/out  # custom results dir
+pnpm run judge:e2e --threshold 8          # fail if mean < 8 (default 7)
+pnpm run judge:e2e --validate             # 3-run variance check
+pnpm run judge:e2e --run-id my-run        # label the report
+pnpm run judge:e2e --output-dir /tmp/out  # custom results dir
 ```
 
 Writes `<runId>-quality.json` and `<runId>-summary.md` to the output dir.

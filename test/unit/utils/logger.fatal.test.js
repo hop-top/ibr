@@ -32,7 +32,7 @@ describe('logger fatal handlers', () => {
       throw e;`);
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("Cannot find module 'better-sqlite3'");
-    expect(r.stderr).toContain('npm ci');
+    expect(r.stderr).toContain('pnpm install');
   });
 
   it('prints unhandled rejection to stderr and exits non-zero', () => {

@@ -55,7 +55,7 @@ export function formatFatal(kind, err) {
   const detail = (err && err.stack) || (err && err.message) || String(err);
   let out = `${kind}: ${detail}\n`;
   if (DEP_LOAD_ERROR.test(`${err && err.code} ${detail}`)) {
-    out += 'hint: runtime dependency failed to load; run "npm ci" (or "npm rebuild") ' +
+    out += 'hint: runtime dependency failed to load; run "pnpm install" in a checkout (or "npm rebuild" for a global install) ' +
       'in the directory holding node_modules beside the ibr binary\n';
   }
   return out;

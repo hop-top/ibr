@@ -4,7 +4,7 @@ The Camoufox backend (`BROWSER_CHANNEL=camoufox`, and the implicit default when
 Camoufox is installed) is covered by a **gated** e2e suite that drives the real
 browser: resolve, launch, navigate, extract, close.
 
-Off by default. `npm test`, `npm run test:unit` and `npm run test:e2e` skip it
+Off by default. `pnpm test`, `pnpm run test:unit` and `pnpm run test:e2e` skip it
 unless `BROWSER_E2E=camoufox` is set. The rest of the suite is pinned to
 `BROWSER_CHANNEL=playwright-chromium` (`test/vitest.config.js`), so a host with
 Camoufox installed runs the same default suite as one without.
@@ -39,7 +39,7 @@ BROWSER_E2E=camoufox \
     test/e2e/camoufox.happy-path.test.js
 ```
 
-Or the whole e2e directory with the gate: `BROWSER_E2E=camoufox npm run test:e2e`.
+Or the whole e2e directory with the gate: `BROWSER_E2E=camoufox pnpm run test:e2e`.
 
 ## Environment variables
 

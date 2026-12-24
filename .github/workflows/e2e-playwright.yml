@@ -22,13 +22,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6.1.0
+
       - uses: actions/setup-node@v7
         with:
           node-version: "22.x"
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       # Cache Playwright browser binaries keyed on Playwright version +
       # browser list; avoids re-downloading ~100 MB per run.
@@ -40,14 +42,14 @@ jobs:
             ~/.cache/ms-playwright
             ~/Library/Caches/ms-playwright
             %LOCALAPPDATA%\ms-playwright
-          key: pw-${{ matrix.os }}-${{ hashFiles('package-lock.json') }}
+          key: pw-${{ matrix.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install Playwright chromium
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: npm run browser:install
+        run: pnpm run browser:install
 
       - name: Run fast e2e
-        run: npm run test:e2e:fast
+        run: pnpm run test:e2e:fast
 
   e2e-full:
     name: "e2e:full — ubuntu"
@@ -58,24 +60,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6.1.0
+
       - uses: actions/setup-node@v7
         with:
           node-version: "22.x"
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Cache Playwright browsers
         uses: actions/cache@v6
         id: pw-cache
         with:
           path: ~/.cache/ms-playwright
-          key: pw-ubuntu-latest-${{ hashFiles('package-lock.json') }}
+          key: pw-ubuntu-latest-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install Playwright chromium
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: npm run browser:install
+        run: pnpm run browser:install
 
       - name: Run full e2e suite
-        run: npm run test:e2e
+        run: pnpm run test:e2e

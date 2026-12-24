@@ -4,7 +4,7 @@ The `BROWSER_CHANNEL=lightpanda` happy path is covered by a **gated** e2e
 suite that exercises the real browser-manager: download, spawn, Playwright
 CDP connect, and the fallback / strict-refuse paths.
 
-The suite is **off by default**. `npm test` and `npm run test:unit`
+The suite is **off by default**. `pnpm test` and `pnpm run test:unit`
 never run it, so the unit baseline stays fast and hermetic.
 
 ## Running the gated suite

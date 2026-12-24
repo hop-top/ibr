@@ -29,11 +29,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # ── install Node deps ───────────────────────────────────────────────────────
-COPY package.json ./
-RUN npm install --omit=dev
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager")"
+RUN pnpm install --prod --frozen-lockfile
 
 # ── install Playwright Chromium ─────────────────────────────────────────────
-RUN npx playwright install chromium --with-deps
+RUN pnpm exec playwright install chromium --with-deps
 
 # ── copy source ─────────────────────────────────────────────────────────────
 COPY src/ ./src/

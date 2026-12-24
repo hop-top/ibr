@@ -1,0 +1,6 @@
+# dependencies whose install scripts may run
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  # telemetry
+  '@scarf/scarf': false
