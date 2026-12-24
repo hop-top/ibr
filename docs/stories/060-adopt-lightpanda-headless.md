@@ -52,7 +52,7 @@ consume less shared runner capacity.
 ## E2E Coverage
 
 > **Gated / opt-in.** The suite below is **not** part of the default run.
-> `npm test`, `npm run test:unit`, and `npm run test:e2e` all skip it unless
+> `pnpm test`, `pnpm run test:unit`, and `pnpm run test:e2e` all skip it unless
 > `BROWSER_E2E=lightpanda` is exported (and the host is not Windows). See
 > [testing-lightpanda.md](../testing-lightpanda.md) for the invocation and
 > prerequisites. A reader should treat this coverage as validated only when the

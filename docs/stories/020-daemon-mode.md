@@ -14,7 +14,7 @@ where the same browser context is reused.
 - As an automated workflow, I set `IBR_DAEMON=true` so ibr connects to a
   background server instead of launching a new browser each call.
 - As an automated workflow, the daemon auto-starts on the first call when
-  no live server exists; I don't need to run `npm run server` manually.
+  no live server exists; I don't need to run `pnpm run server` manually.
 - As an automated workflow, subsequent calls connect to the running server
   and complete significantly faster than a cold-start invocation.
 - As an AI coding assistant, I use `--daemon` per-invocation to opt into

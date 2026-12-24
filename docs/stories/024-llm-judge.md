@@ -14,7 +14,7 @@ Non-deterministic AI output can't be exact-matched; semantic comparison required
 
 ## Acceptance Criteria
 
-- `npm run judge:e2e` reads `test/results/e2e/*.json`, scores each against
+- `pnpm run judge:e2e` reads `test/results/e2e/*.json`, scores each against
   `fixture.expectedExtracts`, writes quality report
 - Score 0-10 per fixture; holistic rubric (not per-field)
 - Missing `expectedExtracts` → skipped, no CI failure

@@ -9,7 +9,8 @@ getting set up, running the tests, and submitting a change.
   `package.json`. CI runs the test matrix on 22.x and 24.x across Linux, macOS
   and Windows, so those two are what a change is actually verified against;
   newer versions should work but are not covered.
-- **npm** (the repo ships a `package-lock.json`; use `npm ci` for a
+- **pnpm**, at the version `packageManager` in `package.json` names (the repo
+  ships a `pnpm-lock.yaml`; use `pnpm install --frozen-lockfile` for a
   reproducible install).
 - **Chromium**, installed through Playwright — needed for the browser-backed
   tests and to run the CLI against a real page.
@@ -18,17 +19,17 @@ getting set up, running the tests, and submitting a change.
   engine. With it installed, `node src/index.js ...` with no `BROWSER_CHANNEL`
   runs on Camoufox; without it, on Chromium.
 
-Optionally, [Task](https://taskfile.dev) — `Taskfile.yml` wraps the common npm
-scripts (`task test`, `task build`, `task bench`), but every one of them has a
-plain `npm run` equivalent, and this guide uses those.
+Optionally, [Task](https://taskfile.dev) — `Taskfile.yml` wraps the common
+`package.json` scripts (`task test`, `task build`, `task bench`), but every one of them has a
+plain `pnpm run` equivalent, and this guide uses those.
 
 ## Setup
 
 ```bash
 git clone https://github.com/hop-top/ibr
 cd ibr
-npm ci
-npm run browser:install    # installs Playwright's chromium
+pnpm install --frozen-lockfile
+pnpm run browser:install    # installs Playwright's chromium
 ```
 
 To actually run the CLI you need an AI provider key. Copy the example
@@ -55,7 +56,7 @@ instructions:
   - extract the page title"
 ```
 
-`npm start` is the same entry point, and `npm run dev` runs it under
+`pnpm start` is the same entry point, and `pnpm run dev` runs it under
 `node --watch`.
 
 `ibr snap` needs no API key and no AI call, which makes it the quickest way to
@@ -70,16 +71,16 @@ node src/index.js snap https://example.com -i
 The suites split by directory:
 
 ```bash
-npm test               # everything
-npm run test:unit      # test/unit/       — no browser
-npm run test:integration
-npm run test:e2e       # test/e2e/        — real Chromium
-npm run test:e2e:fast  # the "fast" tagged e2e subset (E2E_TAGS=fast)
-npm run test:coverage
+pnpm test               # everything
+pnpm run test:unit      # test/unit/       — no browser
+pnpm run test:integration
+pnpm run test:e2e       # test/e2e/        — real Chromium
+pnpm run test:e2e:fast  # the "fast" tagged e2e subset (E2E_TAGS=fast)
+pnpm run test:coverage
 ```
 
-`npm run test:unit` is the fast inner loop and the one to run constantly.
-`npm run test:watch` keeps vitest running against the whole suite.
+`pnpm run test:unit` is the fast inner loop and the one to run constantly.
+`pnpm run test:watch` keeps vitest running against the whole suite.
 
 ### Browser-backed tests are gated, and gate *silently*
 
@@ -90,11 +91,11 @@ to launch headless Chromium once. If that fails, the config **adds
 do not run and do not fail. A green run is therefore not proof the
 browser-backed suites passed; check the reported file count.
 
-If you expected e2e to run and it did not, run `npm run browser:install` and
+If you expected e2e to run and it did not, run `pnpm run browser:install` and
 try again. The same probe sets `PLAYWRIGHT_BROWSER_TESTS` for tests that branch
 on browser availability.
 
-Because the filter is an exclude list, running `npm run test:e2e` with no
+Because the filter is an exclude list, running `pnpm run test:e2e` with no
 usable Chromium matches zero files and vitest exits non-zero — that failure is
 about the missing browser, not about your change.
 
@@ -109,7 +110,7 @@ Camoufox install check; none may depend on what the host has installed.
 Camoufox coverage is opt-in:
 
 ```bash
-BROWSER_E2E=camoufox npm run test:e2e        # adds test/e2e/camoufox.happy-path.test.js
+BROWSER_E2E=camoufox pnpm run test:e2e        # adds test/e2e/camoufox.happy-path.test.js
 ```
 
 See [docs/testing-camoufox.md](docs/testing-camoufox.md). Lightpanda has its
@@ -174,7 +175,7 @@ Keep the subject imperative and specific about what changed. `git log
 
 1. Branch off `main`.
 2. Make the change, with tests and doc updates alongside it.
-3. Run `npm run test:unit` at minimum; run the browser-backed suites too if
+3. Run `pnpm run test:unit` at minimum; run the browser-backed suites too if
    your change touches browser behaviour.
 4. Open a pull request describing what changed and why. If the change is
    user-visible, say what a user will now see differently.

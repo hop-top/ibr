@@ -15,14 +15,14 @@ AI without mocking.
 
 ## Behaviour
 
-- `npm run test:e2e` — runs all fixtures (real AI calls; ~$0.01–0.10 per fixture)
-- `npm run test:e2e:fast` — runs `@fast`-tagged fixtures only (commit-hook safe)
+- `pnpm run test:e2e` — runs all fixtures (real AI calls; ~$0.01–0.10 per fixture)
+- `pnpm run test:e2e:fast` — runs `@fast`-tagged fixtures only (commit-hook safe)
 - Per-fixture result file written to `test/results/e2e/<category>-<name>.json`
 - Structural match asserted (not value-exact); value diffs flagged for T-0016
 
 ## Acceptance Criteria
 
-- `npm run test:e2e` executes the loaded fixture suite end-to-end.
+- `pnpm run test:e2e` executes the loaded fixture suite end-to-end.
 - `E2E_TAGS` filtering limits execution to matching tagged fixtures.
 - Each fixture writes a result artifact under `test/results/e2e/`.
 - Structural parse/extract mismatches fail the run; value-only diffs are
