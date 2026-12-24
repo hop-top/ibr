@@ -5,8 +5,8 @@
  * Task:  T-0034
  *
  * GATED: these tests only run when BROWSER_E2E=lightpanda is set in
- * the environment. By default they are skipped so `npm test` /
- * `npm run test:unit` stay fast and hermetic.
+ * the environment. By default they are skipped so `pnpm test` /
+ * `pnpm run test:unit` stay fast and hermetic.
  *
  * Run with:
  *   BROWSER_E2E=lightpanda node node_modules/vitest/vitest.mjs run \
@@ -38,7 +38,7 @@ const E2E_ENABLED = isE2EEnabled();
 if (!E2E_ENABLED) {
   // eslint-disable-next-line no-console
   console.info(
-    'Lightpanda e2e tests skipped. Enable with: BROWSER_E2E=lightpanda npm run test:e2e',
+    'Lightpanda e2e tests skipped. Enable with: BROWSER_E2E=lightpanda pnpm run test:e2e',
   );
 }
 

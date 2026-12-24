@@ -15,9 +15,9 @@
  *   7. recordTestResult(...)
  *
  * Tag-based filtering (via E2E_TAGS env var):
- *   npm run test:e2e                        # all fixtures
- *   npm run test:e2e:fast                   # E2E_TAGS=fast — fast subset only
- *   E2E_TAGS=extraction npm run test:e2e   # extraction subset
+ *   pnpm run test:e2e                        # all fixtures
+ *   pnpm run test:e2e:fast                   # E2E_TAGS=fast — fast subset only
+ *   E2E_TAGS=extraction pnpm run test:e2e   # extraction subset
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';

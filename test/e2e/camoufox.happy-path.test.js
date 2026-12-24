@@ -31,7 +31,7 @@ const CWD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 if (!E2E_ENABLED) {
   // eslint-disable-next-line no-console
-  console.info('Camoufox e2e tests skipped. Enable with: BROWSER_E2E=camoufox npm run test:e2e');
+  console.info('Camoufox e2e tests skipped. Enable with: BROWSER_E2E=camoufox pnpm run test:e2e');
 }
 
 // Cold Camoufox launch runs a host GPU probe first (8-14 s measured).

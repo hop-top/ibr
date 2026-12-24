@@ -39,13 +39,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6.1.0
+
       - uses: actions/setup-node@v7
         with:
           node-version: "22.x"
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       # Brave requires an extra apt step; Chrome/Chromium/Edge use Playwright.
       - name: Install Brave (Linux)
@@ -63,16 +65,16 @@ jobs:
         id: pw-cache
         with:
           path: ~/.cache/ms-playwright
-          key: pw-ubuntu-${{ matrix.browser_channel }}-${{ hashFiles('package-lock.json') }}
+          key: pw-ubuntu-${{ matrix.browser_channel }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install Playwright browser
         if: steps.pw-cache.outputs.cache-hit != 'true' && matrix.browser_channel != 'brave'
-        run: npm run browser:install
+        run: pnpm run browser:install
 
       - name: Run e2e (full)
         env:
           BROWSER_CHANNEL: ${{ matrix.browser_channel }}
-        run: npm run test:e2e
+        run: pnpm run test:e2e
 
   # ──────────────────────────────────────────────────────────────────────────
   # macOS — Chrome, Brave, Edge (Arc/Comet deferred)
@@ -89,13 +91,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6.1.0
+
       - uses: actions/setup-node@v7
         with:
           node-version: "22.x"
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install Brave (macOS)
         if: matrix.browser_channel == 'brave'
@@ -106,16 +110,16 @@ jobs:
         id: pw-cache
         with:
           path: ~/Library/Caches/ms-playwright
-          key: pw-macos-${{ matrix.browser_channel }}-${{ hashFiles('package-lock.json') }}
+          key: pw-macos-${{ matrix.browser_channel }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install Playwright browser
         if: steps.pw-cache.outputs.cache-hit != 'true' && matrix.browser_channel != 'brave'
-        run: npm run browser:install
+        run: pnpm run browser:install
 
       - name: Run e2e (full)
         env:
           BROWSER_CHANNEL: ${{ matrix.browser_channel }}
-        run: npm run test:e2e
+        run: pnpm run test:e2e
 
   # ──────────────────────────────────────────────────────────────────────────
   # macOS Arc — DEFERRED (self-hosted / manual only)
@@ -170,26 +174,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6.1.0
+
       - uses: actions/setup-node@v7
         with:
           node-version: "22.x"
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Cache Playwright browsers
         uses: actions/cache@v6
         id: pw-cache
         with:
           path: "%LOCALAPPDATA%\\ms-playwright"
-          key: pw-windows-${{ matrix.browser_channel }}-${{ hashFiles('package-lock.json') }}
+          key: pw-windows-${{ matrix.browser_channel }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install Playwright browser
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: npm run browser:install
+        run: pnpm run browser:install
 
       - name: Run e2e (full) — expected partial failure on cookie import
         env:
           BROWSER_CHANNEL: ${{ matrix.browser_channel }}
-        run: npm run test:e2e
+        run: pnpm run test:e2e

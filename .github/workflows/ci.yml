@@ -27,29 +27,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: pnpm/action-setup@v6.1.0
+
       - name: Setup Node ${{ matrix.node }}
         uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       # Integration tests exercise real Playwright flows; install the
       # bundled chromium so vitest.config.js#detectBrowserSupport() returns
       # true and test/integration/** is included (otherwise the filter hits
       # zero files and vitest exits 1).
       - name: Install Playwright chromium
-        run: npx playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium
 
       - name: Unit tests
-        run: npm run test:unit
+        run: pnpm run test:unit
 
       - name: Integration tests
-        run: npm run test:integration
+        run: pnpm run test:integration
 
       # Build bundle only (not SEA) — keeps CI fast and avoids platform
       # binary signing requirements that belong in build-artifacts.yml.
       - name: Build bundle
-        run: npm run build:bundle
+        run: pnpm run build:bundle

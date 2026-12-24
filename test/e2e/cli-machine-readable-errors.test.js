@@ -115,8 +115,8 @@ describe('cli machine-readable errors (story 015)', () => {
     expect(jsonLine).toBeDefined();
   }, 30000);
 
-  // TODO(pre-existing): passes under `npm run test:e2e:fast` in isolation
-  // on ubuntu + macos but fails under `npm run test:coverage` (runs the
+  // TODO(pre-existing): passes under `pnpm run test:e2e:fast` in isolation
+  // on ubuntu + macos but fails under `pnpm run test:coverage` (runs the
   // whole suite in one process). Likely coverage instrumentation slows
   // the spawned ibr subprocess past the fake-AI timeout. Skip under
   // coverage via IBR_SKIP_FLAKY_COVERAGE env set from coverage.yml.

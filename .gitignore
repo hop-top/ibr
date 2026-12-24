@@ -1,8 +1,8 @@
 # Dependencies
 node_modules
-# package-lock.json is tracked — required by CI (actions/setup-node cache: npm)
+# pnpm-lock.yaml is tracked — required by CI (actions/setup-node cache: pnpm)
 # and for reproducible installs. Only one lockfile format allowed at a time.
-pnpm-lock.yaml
+package-lock.json
 yarn.lock
 
 # Environment variables
